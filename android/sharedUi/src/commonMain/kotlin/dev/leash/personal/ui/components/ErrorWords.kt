@@ -60,7 +60,14 @@ import dev.leash.personal.ui.res.call_nobody_holds
 import dev.leash.personal.ui.res.call_not_a_file
 import dev.leash.personal.ui.res.call_not_attached
 import dev.leash.personal.ui.res.call_nothing_to_approve
-import dev.leash.personal.ui.res.call_projects_elsewhere
+import dev.leash.personal.ui.res.call_no_project
+import dev.leash.personal.ui.res.call_no_task
+import dev.leash.personal.ui.res.call_no_report
+import dev.leash.personal.ui.res.call_project_archived
+import dev.leash.personal.ui.res.call_context_changed
+import dev.leash.personal.ui.res.call_task_busy
+import dev.leash.personal.ui.res.call_worktree_unmerged
+import dev.leash.personal.ui.res.call_merge_conflict
 import dev.leash.personal.ui.res.call_outside_home
 import dev.leash.personal.ui.res.call_reattach
 import dev.leash.personal.ui.res.call_requests_pending
@@ -262,9 +269,14 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             CallFailure.NoSchedule -> s(Res.string.call_no_schedule)
             CallFailure.ScheduleStarting -> s(Res.string.call_schedule_starting)
             CallFailure.NothingToApprove -> s(Res.string.call_nothing_to_approve)
-            // Projects are on the Apple apps only so far
-            CallFailure.NoProject, CallFailure.NoTask, CallFailure.NoReport, CallFailure.ProjectArchived, CallFailure.ContextChanged,
-            CallFailure.TaskBusy, CallFailure.WorktreeUnmerged, CallFailure.MergeConflict -> s(Res.string.call_projects_elsewhere)
+            CallFailure.NoProject -> s(Res.string.call_no_project)
+            CallFailure.NoTask -> s(Res.string.call_no_task)
+            CallFailure.NoReport -> s(Res.string.call_no_report)
+            CallFailure.ProjectArchived -> s(Res.string.call_project_archived)
+            CallFailure.ContextChanged -> s(Res.string.call_context_changed)
+            CallFailure.TaskBusy -> s(Res.string.call_task_busy)
+            CallFailure.WorktreeUnmerged -> s(Res.string.call_worktree_unmerged)
+            CallFailure.MergeConflict -> s(Res.string.call_merge_conflict)
         }
     }
 
@@ -377,7 +389,14 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             Res.string.call_no_schedule,
             Res.string.call_schedule_starting,
             Res.string.call_nothing_to_approve,
-            Res.string.call_projects_elsewhere,
+            Res.string.call_no_project,
+            Res.string.call_no_task,
+            Res.string.call_no_report,
+            Res.string.call_project_archived,
+            Res.string.call_context_changed,
+            Res.string.call_task_busy,
+            Res.string.call_worktree_unmerged,
+            Res.string.call_merge_conflict,
         )
     }
 }

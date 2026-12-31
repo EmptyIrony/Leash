@@ -96,5 +96,12 @@
     <string name="call_no_schedule">这个定时任务已经不存在了。</string>
     <string name="call_schedule_starting">它已经在启动了。</string>
     <string name="call_nothing_to_approve">这个 thread 里没有等待批准的内容。</string>
-    <string name="call_projects_elsewhere">请在 iPhone 或 Mac 的“项目”里操作。</string>
+    <string name="call_no_project">这个项目已经不在了。</string>
+    <string name="call_no_task">这个任务已经不在了。</string>
+    <string name="call_no_report">这份报告已经不在了。</string>
+    <string name="call_project_archived">这个项目已归档，请先恢复。</string>
+    <string name="call_context_changed">你编辑期间备忘录被改过了。</string>
+    <string name="call_task_busy">任务正在启动或转交，稍后再试。</string>
+    <string name="call_worktree_unmerged">这个 worktree 里还有没合并的改动。</string>
+    <string name="call_merge_conflict">这个 branch 没法干净合并，什么都没动。</string>
 </resources>

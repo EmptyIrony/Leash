@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,11 +50,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.BridgeError
 import dev.leash.personal.core.archiveProject
 import dev.leash.personal.core.loadProjectContext
 import dev.leash.personal.core.loadProjectReport
+import dev.leash.personal.core.protocol.CallFailure
 import dev.leash.personal.core.protocol.Project
-import dev.leash.personal.core.protocol.ProjectContextResult
 import dev.leash.personal.core.protocol.ProjectReport
 import dev.leash.personal.core.protocol.ProjectTask
 import dev.leash.personal.core.protocol.ProjectTaskStatus
@@ -72,19 +74,27 @@ import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.chat.DesktopChatView
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.proj_archive
+import dev.leash.personal.desktop.res.proj_archive_ask
+import dev.leash.personal.desktop.res.proj_archive_detail
 import dev.leash.personal.desktop.res.proj_archived_section
 import dev.leash.personal.desktop.res.proj_close
 import dev.leash.personal.desktop.res.proj_coordinator_retry
 import dev.leash.personal.desktop.res.proj_coordinator_starting
 import dev.leash.personal.desktop.res.proj_empty_body
 import dev.leash.personal.desktop.res.proj_empty_title
+import dev.leash.personal.desktop.res.proj_fresh_ask
+import dev.leash.personal.desktop.res.proj_fresh_confirm
 import dev.leash.personal.desktop.res.proj_fresh_coordinator
+import dev.leash.personal.desktop.res.proj_fresh_detail
 import dev.leash.personal.desktop.res.proj_home_subtitle
 import dev.leash.personal.desktop.res.proj_home_title
 import dev.leash.personal.desktop.res.proj_new
+import dev.leash.personal.desktop.res.proj_notes_conflict
 import dev.leash.personal.desktop.res.proj_notes_empty
+import dev.leash.personal.desktop.res.proj_notes_keep_mine
 import dev.leash.personal.desktop.res.proj_notes_save
 import dev.leash.personal.desktop.res.proj_notes_saved
+import dev.leash.personal.desktop.res.proj_notes_take_theirs
 import dev.leash.personal.desktop.res.proj_reports_empty
 import dev.leash.personal.desktop.res.proj_restore
 import dev.leash.personal.desktop.res.proj_resume
@@ -112,6 +122,7 @@ import dev.leash.personal.desktop.res.proj_wt_merged
 import dev.leash.personal.desktop.res.proj_wt_remove
 import dev.leash.personal.desktop.res.proj_wt_removed
 import dev.leash.personal.desktop.settings.FormField
+import dev.leash.personal.desktop.team.TeamConfirmDialog
 import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.DesktopSheet
@@ -120,12 +131,17 @@ import dev.leash.personal.desktop.ui.DesktopToolbarItems
 import dev.leash.personal.desktop.ui.SheetBanner
 import dev.leash.personal.desktop.ui.SheetFooter
 import dev.leash.personal.desktop.ui.SheetHeader
+import dev.leash.personal.desktop.ui.ToastTint
 import dev.leash.personal.desktop.ui.ToolbarIconButton
+import dev.leash.personal.desktop.ui.desktopErrorText
 import dev.leash.personal.ui.design.Leash
+import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.LeashButton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -291,7 +307,12 @@ private fun ProjectsHome(onNew: () -> Unit) {
                     Text(stringResource(Res.string.proj_tasks_count, a.tasks), style = DeskType.of(11.5f), color = c.textTertiary)
                     LeashButton(
                         stringResource(Res.string.proj_restore),
-                        { scope.launch { runCatching { shell.model.restoreProject(a.id) } } },
+                        {
+                            scope.launch {
+                                runCatching { shell.model.restoreProject(a.id) }
+                                    .onFailure { DesktopToasts.show(desktopErrorText(it), LeashIcons.warning, ToastTint.Danger) }
+                            }
+                        },
                         style = ButtonStyle.Plain,
                         size = ButtonSize.Small,
                     )
@@ -311,6 +332,14 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
 
     var tab by remember(project.id) { mutableStateOf(ProjectSideTab.Tasks) }
     var actionError by remember(project.id) { mutableStateOf<String?>(null) }
+    var askArchive by remember(project.id) { mutableStateOf(false) }
+    var askFresh by remember(project.id) { mutableStateOf(false) }
+    val drafts = shell.projectDrafts(project.id)
+
+    fun act(block: suspend () -> Unit) {
+        actionError = null
+        scope.launch { runCatching { block() }.onFailure { actionError = desktopErrorText(it) } }
+    }
 
     val ws = project.workspace
     val peerTag = ws?.let { " · ${it.peerName ?: it.peerId}" }.orEmpty()
@@ -321,23 +350,38 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
         if (project.wakes.held) {
             LeashButton(
                 stringResource(Res.string.proj_resume),
-                { scope.launch { runCatching { shell.model.resumeProject(project.id) }.onFailure { actionError = it.message } } },
+                { act { shell.model.resumeProject(project.id) } },
                 style = ButtonStyle.Tinted,
                 size = ButtonSize.Small,
             )
         }
-        ToolbarIconButton(Icons.Outlined.Refresh, stringResource(Res.string.proj_fresh_coordinator)) {
-            scope.launch { runCatching { shell.model.resetProjectCoordinator(project.id) }.onFailure { actionError = it.message } }
-        }
+        ToolbarIconButton(Icons.Outlined.Refresh, stringResource(Res.string.proj_fresh_coordinator)) { askFresh = true }
         ToolbarIconButton(Icons.Outlined.Tune, stringResource(Res.string.proj_settings), onClick = onOpenSettings)
-        ToolbarIconButton(Icons.Outlined.Archive, stringResource(Res.string.proj_archive)) {
-            scope.launch {
-                runCatching { shell.model.archiveProject(project.id) }
-                    .onSuccess { nav.openProjects() }
-                    .onFailure { actionError = it.message }
-            }
-        }
+        ToolbarIconButton(Icons.Outlined.Archive, stringResource(Res.string.proj_archive)) { askArchive = true }
     }
+    TeamConfirmDialog(
+        visible = askFresh,
+        title = stringResource(Res.string.proj_fresh_ask),
+        message = stringResource(Res.string.proj_fresh_detail),
+        confirm = stringResource(Res.string.proj_fresh_confirm),
+        destructive = false,
+        onConfirm = { act { shell.model.resetProjectCoordinator(project.id) } },
+        onDismiss = { askFresh = false },
+    )
+    TeamConfirmDialog(
+        visible = askArchive,
+        title = stringResource(Res.string.proj_archive_ask, project.name),
+        message = stringResource(Res.string.proj_archive_detail),
+        confirm = stringResource(Res.string.proj_archive),
+        destructive = true,
+        onConfirm = {
+            act {
+                shell.model.archiveProject(project.id)
+                nav.openProjects()
+            }
+        },
+        onDismiss = { askArchive = false },
+    )
 
     Row(Modifier.fillMaxSize()) {
         // Left: Coordinator live chat
@@ -362,7 +406,7 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
                         Spacer(Modifier.height(12.dp))
                         LeashButton(
                             stringResource(Res.string.proj_coordinator_retry),
-                            { scope.launch { runCatching { shell.model.resumeProject(project.id) } } },
+                            { act { shell.model.resumeProject(project.id) } },
                             style = ButtonStyle.Tinted,
                             size = ButtonSize.Regular,
                         )
@@ -390,7 +434,7 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
                     Text(stringResource(Res.string.proj_wakes_held), style = DeskType.of(11.5f, FontWeight.Medium), color = c.attention, modifier = Modifier.weight(1f))
                     LeashButton(
                         stringResource(Res.string.proj_resume),
-                        { scope.launch { runCatching { shell.model.resumeProject(project.id) } } },
+                        { act { shell.model.resumeProject(project.id) } },
                         style = ButtonStyle.Plain,
                         size = ButtonSize.Small,
                     )
@@ -407,8 +451,8 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Desk.colors.hairline))
 
             when (tab) {
-                ProjectSideTab.Tasks -> TasksPane(project, onError = { actionError = it })
-                ProjectSideTab.Notes -> NotesPane(project, onError = { actionError = it })
+                ProjectSideTab.Tasks -> TasksPane(project, drafts, onError = { actionError = it })
+                ProjectSideTab.Notes -> NotesPane(project, drafts, onError = { actionError = it })
                 ProjectSideTab.Reports -> ReportsPane(project, onError = { actionError = it })
             }
         }
@@ -435,7 +479,7 @@ private fun SideTabPill(label: String, selected: Boolean, modifier: Modifier, on
 }
 
 @Composable
-private fun TasksPane(project: Project, onError: (String?) -> Unit) {
+private fun TasksPane(project: Project, drafts: ProjectDrafts, onError: (String?) -> Unit) {
     val shell = LocalDesktopShell.current
     val nav = shell.navigation
     val state by shell.model.state.collectAsState()
@@ -459,10 +503,24 @@ private fun TasksPane(project: Project, onError: (String?) -> Unit) {
                 projectId = project.id,
                 task = task,
                 agentLabel = state.agentLabel(task.agent),
+                reply = drafts.replies[task.id].orEmpty(),
+                onReplyChange = { drafts.replies[task.id] = it },
+                sending = task.id in drafts.sending,
+                onSend = { text ->
+                    onError(null)
+                    drafts.sending += task.id
+                    // Not this pane's scope: the reply goes out, and its field is cleared, also when the user moves on.
+                    shell.scope.launch {
+                        runCatching { shell.model.replyProjectTask(project.id, task.id, text) }
+                            .onSuccess { if (drafts.replies[task.id]?.trim() == text) drafts.replies.remove(task.id) }
+                            .onFailure { onError(desktopErrorText(it)) }
+                        drafts.sending -= task.id
+                    }
+                },
                 onOpenChat = { task.sessionId?.let { nav.openConversation(it) } },
                 onAction = { block ->
                     onError(null)
-                    scope.launch { runCatching { block() }.onFailure { onError(it.message) } }
+                    scope.launch { runCatching { block() }.onFailure { onError(desktopErrorText(it)) } }
                 },
             )
         }
@@ -474,12 +532,15 @@ private fun TaskCard(
     projectId: String,
     task: ProjectTask,
     agentLabel: String,
+    reply: String,
+    onReplyChange: (String) -> Unit,
+    sending: Boolean,
+    onSend: (String) -> Unit,
     onOpenChat: () -> Unit,
     onAction: (suspend () -> Unit) -> Unit,
 ) {
     val shell = LocalDesktopShell.current
     val c = Leash.colors
-    var replyText by remember(task.id) { mutableStateOf("") }
     var askForceRemove by remember(task.id) { mutableStateOf(false) }
 
     val (statusLabel, statusColor) = when (task.status) {
@@ -561,7 +622,7 @@ private fun TaskCard(
                             onAction {
                                 runCatching { shell.model.worktreeProjectTask(projectId, task.id, ProjectWorktreeAction.Remove) }
                                     .onFailure { err ->
-                                        if (err.message?.contains("unmerged", ignoreCase = true) == true) askForceRemove = true
+                                        if ((err as? BridgeError)?.problem?.kind == CallFailure.WorktreeUnmerged) askForceRemove = true
                                         throw err
                                     }
                             }
@@ -584,71 +645,71 @@ private fun TaskCard(
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(1f)) {
-                FormField(replyText, { replyText = it }, stringResource(Res.string.proj_task_reply_hint))
+                FormField(reply, onReplyChange, stringResource(Res.string.proj_task_reply_hint))
             }
             LeashButton(
                 stringResource(Res.string.proj_task_send),
-                {
-                    val msg = replyText.trim()
-                    if (msg.isNotEmpty()) {
-                        replyText = ""
-                        onAction { shell.model.replyProjectTask(projectId, task.id, msg) }
-                    }
-                },
+                { onSend(reply.trim()) },
                 style = ButtonStyle.Plain,
                 size = ButtonSize.Small,
-                enabled = replyText.isNotBlank(),
+                enabled = reply.isNotBlank() && !sending,
             )
         }
     }
 }
 
 @Composable
-private fun NotesPane(project: Project, onError: (String?) -> Unit) {
+private fun NotesPane(project: Project, drafts: ProjectDrafts, onError: (String?) -> Unit) {
     val shell = LocalDesktopShell.current
-    val scope = rememberCoroutineScope()
+    val c = Leash.colors
     val savedToast = stringResource(Res.string.proj_notes_saved)
-    var loaded by remember(project.id) { mutableStateOf<ProjectContextResult?>(null) }
-    var draft by remember(project.id) { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
+    val draft = drafts.notes
 
     LaunchedEffect(project.id, project.context.revision) {
         runCatching { shell.model.loadProjectContext(project.id) }
             .onSuccess { res ->
-                loaded = res
-                draft = res.markdown
+                // While a save is under way this may be the user's own text coming back: its answer goes first.
+                snapshotFlow { drafts.savingNotes }.first { !it }
+                drafts.notes = drafts.notes.arrived(res)
             }
-            .onFailure { onError(it.message) }
+            .onFailure { if (it !is CancellationException) onError(desktopErrorText(it)) }
+    }
+
+    fun save() {
+        val sent = drafts.notes.text
+        val from = drafts.notes.loaded ?: return
+        drafts.savingNotes = true
+        onError(null)
+        // Not this pane's scope: a save that began is finished also when the user moves on.
+        shell.scope.launch {
+            runCatching { shell.model.saveProjectContext(project.id, sent, from.info.revision) }
+                .onSuccess { res ->
+                    drafts.notes = drafts.notes.saved(sent, res)
+                    DesktopToasts.show(savedToast)
+                }
+                .onFailure { onError(desktopErrorText(it)) }
+            drafts.savingNotes = false
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (draft.newer != null) {
+            SheetBanner(stringResource(Res.string.proj_notes_conflict), Icons.Outlined.ErrorOutline, c.attention)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                LeashButton(stringResource(Res.string.proj_notes_take_theirs), { drafts.notes = drafts.notes.takeNewer() }, style = ButtonStyle.Plain, size = ButtonSize.Small)
+                LeashButton(stringResource(Res.string.proj_notes_keep_mine), { drafts.notes = drafts.notes.keepMine() }, style = ButtonStyle.Tinted, size = ButtonSize.Small)
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            FormField(draft, { draft = it }, stringResource(Res.string.proj_notes_empty), singleLine = false, minLines = 12, maxLines = 28)
+            FormField(draft.text, { drafts.notes = drafts.notes.copy(text = it) }, stringResource(Res.string.proj_notes_empty), singleLine = false, minLines = 12, maxLines = 28)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            val rev = loaded?.info?.revision ?: project.context.revision
             LeashButton(
                 stringResource(Res.string.proj_notes_save),
-                {
-                    saving = true
-                    onError(null)
-                    scope.launch {
-                        runCatching { shell.model.saveProjectContext(project.id, draft, rev) }
-                            .onSuccess { res ->
-                                loaded = res
-                                draft = res.markdown
-                                saving = false
-                                DesktopToasts.show(savedToast)
-                            }
-                            .onFailure { e ->
-                                saving = false
-                                onError(e.message)
-                            }
-                    }
-                },
+                ::save,
                 style = ButtonStyle.Prominent,
                 size = ButtonSize.Small,
-                enabled = !saving && draft != loaded?.markdown,
+                enabled = !drafts.savingNotes && draft.canSave,
             )
         }
     }
@@ -678,7 +739,7 @@ private fun ReportsPane(project: Project, onError: (String?) -> Unit) {
                             scope.launch {
                                 runCatching { shell.model.loadProjectReport(project.id, head.id) }
                                     .onSuccess { openReport = it }
-                                    .onFailure { onError(it.message) }
+                                    .onFailure { onError(desktopErrorText(it)) }
                             }
                         }
                         .padding(10.dp),
