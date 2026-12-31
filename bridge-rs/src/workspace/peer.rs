@@ -60,7 +60,7 @@ impl PeerCallError {
         let msg = self.to_string();
         match self {
             PeerCallError::Offline { peer_id, .. } => {
-                RpcError::of(-32006, CallProblem { path: Some(peer_id), ..CallFailure::WorkspaceOffline.into() }, msg)
+                RpcError::of(-32060, CallProblem { path: Some(peer_id), ..CallFailure::WorkspaceOffline.into() }, msg)
             }
             PeerCallError::TimedOut { .. } => RpcError::of(-32098, CallFailure::TimedOut, msg),
             PeerCallError::Cancelled | PeerCallError::Other(_) => RpcError::internal(msg),
@@ -307,9 +307,12 @@ impl WorkspacePeers {
         protocol::push("workspaces", &WorkspacesPush { peers: self.peers() })
     }
 
-    /// Persist a conversation's desktop workspace binding (atomically, without holding the registry lock during I/O).
+    /// Persist a conversation's desktop workspace binding atomically.
+    /// Acquires `saving` BEFORE snapshotting `st` (BR R2) so two concurrent bindings can never write an older
+    /// snapshot over a newer one, while still dropping `st` before any disk I/O.
     pub fn bind_session(&self, session_id: &str, binding: SessionWorkspaceRef) {
         if session_id.is_empty() { return; }
+        let _one = self.saving.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot = {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
             st.sessions.retain(|(sid, _)| sid != session_id);
@@ -326,7 +329,7 @@ impl WorkspacePeers {
             })
         };
         if let Some(text) = snapshot {
-            self.write_snapshot(&text);
+            self.write_snapshot_locked(&text);
         }
     }
 
@@ -358,9 +361,8 @@ impl WorkspacePeers {
         }
     }
 
-    fn write_snapshot(&self, text: &str) {
+    fn write_snapshot_locked(&self, text: &str) {
         let Some(ref file) = self.state_file else { return };
-        let _one = self.saving.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(dir) = std::path::Path::new(file).parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -939,11 +941,12 @@ mod tests {
     #[test]
     fn call_peer_returns_typed_offline_and_timeout_rpc_problems_and_orders_cancel_after_request() {
         let peers = WorkspacePeers::new(None);
-        // Offline peer returns CallFailure::WorkspaceOffline (BR S7).
+        // Offline peer returns CallFailure::WorkspaceOffline with its own error code -32060 (BR S7, R5).
         let err = peers
             .call_peer_typed("missing-pc", WorkspaceRequestKind::Browse, Some("/app"), obj! {}, 1000, None)
             .unwrap_err()
             .into_rpc_error();
+        assert_eq!(err.code, -32060);
         assert_eq!(err.problem.as_ref().map(|p| p.kind), Some(CallFailure::WorkspaceOffline));
 
         // Connected peer that never answers returns CallFailure::TimedOut (BR S7).
@@ -1034,6 +1037,36 @@ mod tests {
         assert!(!entries.iter().any(|n| n.ends_with(".tmp")), "no temp file left behind: {:?}", entries);
         let reloaded = WorkspacePeers::new(Some(&tmp.to_string_lossy()));
         assert_eq!(reloaded.session_workspace("s-new"), Some(ws_ref));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn concurrent_bind_session_preserves_both_bindings_on_disk() {
+        let tmp = std::env::temp_dir().join(format!("leash-ws-race-{}", crate::crypto::uuid()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let peers = WorkspacePeers::new(Some(&dir));
+        let mk = |root: &str| SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("PC".into()), root: root.into(),
+            mcp_servers: None, skills: None,
+        };
+        for round in 0..20 {
+            let sid_a = format!("s-a-{}", round);
+            let sid_b = format!("s-b-{}", round);
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let (p1, b1, sa) = (peers.clone(), barrier.clone(), sid_a.clone());
+            let (p2, b2, sb) = (peers.clone(), barrier.clone(), sid_b.clone());
+            let wa = mk(&format!("D:\\A\\{}", round));
+            let wb = mk(&format!("D:\\B\\{}", round));
+            let (wa2, wb2) = (wa.clone(), wb.clone());
+            let t1 = std::thread::spawn(move || { b1.wait(); p1.bind_session(&sa, wa2); });
+            let t2 = std::thread::spawn(move || { b2.wait(); p2.bind_session(&sb, wb2); });
+            t1.join().unwrap();
+            t2.join().unwrap();
+            let reloaded = WorkspacePeers::new(Some(&dir));
+            assert_eq!(reloaded.session_workspace(&sid_a), Some(wa), "round {} lost sid_a", round);
+            assert_eq!(reloaded.session_workspace(&sid_b), Some(wb), "round {} lost sid_b", round);
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
