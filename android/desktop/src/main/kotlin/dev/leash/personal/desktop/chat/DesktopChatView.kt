@@ -3,6 +3,7 @@ package dev.leash.personal.desktop.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,8 +36,11 @@ import dev.leash.personal.core.j
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.UndoKind
 import dev.leash.personal.core.workspaceOf
+import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.core.folderShown
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.projects.LocalProjectThreads
+import dev.leash.personal.desktop.projects.projectThreadCapsuleAnchor
 import dev.leash.personal.desktop.res.chatd_btw_command_hint
 import dev.leash.personal.desktop.res.chatd_btw_full
 import dev.leash.personal.desktop.res.chatd_btw_status
@@ -131,7 +135,7 @@ internal fun DesktopChatView(
         onDispose { model.unwatch(store) }
     }
 
-    val items = remember(version, state.sessions) { store.displayItems() }
+    val items = remember(store, version, state.sessions) { store.displayItems() }
     val cwd = store.cwd
     val agent = store.agent
     val pending = state.pendingFor(sessionId)
@@ -230,9 +234,37 @@ internal fun DesktopChatView(
     val chooseTitle = stringResource(Res.string.chatd_choose_files_title)
     fun pickFiles() { takeFiles(DesktopAttachmentLoader.pickFiles(chooseTitle)) }
 
-    var pinned by remember(sessionId) { mutableStateOf(true) }
+    val savedPlace = remember(sessionId) {
+        shell.transcriptPlace(sessionId)?.takeIf { !store.loading && items.isNotEmpty() }
+    }
+    val pinnedState = remember(sessionId) { mutableStateOf(savedPlace?.pinned ?: true) }
+    var pinned by pinnedState
+    // what TranscriptPinController says (onPinnedChange), or the saved place until it runs
+    val projectThreads = LocalProjectThreads.current
+    LaunchedEffect(projectThreads, pinned) {
+        projectThreads?.reportTranscriptPinned(pinned)
+    }
     var scrollToEndTick by remember(sessionId) { mutableIntStateOf(0) }
-    val listState = remember(sessionId) { androidx.compose.foundation.lazy.LazyListState() }
+    val listState = remember(sessionId) {
+        if (savedPlace != null && !savedPlace.pinned) {
+            androidx.compose.foundation.lazy.LazyListState(savedPlace.index, savedPlace.offset)
+        } else if (!store.loading && items.isNotEmpty()) {
+            val header = if (store.hasMoreHistory || store.loadingMoreHistory) 1 else 0
+            androidx.compose.foundation.lazy.LazyListState(header + items.lastIndex, Int.MAX_VALUE / 4)
+        } else {
+            androidx.compose.foundation.lazy.LazyListState()
+        }
+    }
+    DisposableEffect(sessionId, store, listState, pinnedState) {
+        onDispose {
+            if (!store.loading && listState.layoutInfo.totalItemsCount > 0) {
+                shell.saveTranscriptPlace(
+                    sessionId,
+                    TranscriptPlace(pinnedState.value, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset),
+                )
+            }
+        }
+    }
 
     fun sent() { pinned = true; scrollToEndTick++; cs.launchTick++ }
 
@@ -355,6 +387,10 @@ internal fun DesktopChatView(
                 onForkAnswer = { seq, messageId -> forkConversation(seq, messageId) },
                 onOpenSubagent = { subagentOpen = it },
                 onStarter = { prompt -> if (composerEnabled) { model.send(store, prompt); sent() } },
+                onOpenProjectTask = { projectId, taskId ->
+                    nav.selection = DesktopNavigation.projectTag(projectId)
+                    shell.projectDrafts(projectId).openTask(taskId)
+                },
                 modifier = Modifier.weight(1f),
             )
             // the dock: requests, running agents, side questions, the queue, the palette, then the composer card
@@ -392,7 +428,9 @@ internal fun DesktopChatView(
                         cs.requestFocus()
                     }
                 }
-                LiveTelemetryPill(store = store, composerFocused = cs.focused, trayVisible = trayVisible, settleTick = cs.settleTick, onTap = { telemetryOpen = true })
+                Box(Modifier.projectThreadCapsuleAnchor(sessionId)) {
+                    LiveTelemetryPill(store = store, composerFocused = cs.focused, trayVisible = trayVisible, settleTick = cs.settleTick, onTap = { telemetryOpen = true })
+                }
                 val promptSuggestion = store.promptSuggestions.firstOrNull()?.takeIf { composerEnabled && !running && !trayVisible && queued.isEmpty() }
                 DesktopComposer(
                     store = store, cs = cs, placeholder = placeholder, kind = kind, enabled = canWrite, canSend = canSend,

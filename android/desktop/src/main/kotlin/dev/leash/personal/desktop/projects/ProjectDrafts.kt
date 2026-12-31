@@ -5,15 +5,87 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.leash.personal.core.protocol.ProjectContextResult
+import dev.leash.personal.core.protocol.ProjectTaskDetail
 
-/** What the user is writing in one project. The shell keeps it: another tab, a scroll or a look at a task's chat loses nothing. */
+internal enum class ProjectSideTab { Tasks, Notes, Reports }
+
+/** Pending confirmation for removing a task's worktree (`unmerged` = second ask after bridge refused). */
+internal data class WorktreeRemovalAsk(val projectId: String, val taskId: String, val unmerged: Boolean = false)
+
+/** Optimistic reply shown dimmed in the task record until the bridge echoes it. */
+internal data class SentProjectReply(val id: String, val text: String, val atMs: Long)
+
+/** Short-lived Undo banner after marking a task done (ios `ProjectTaskPresenter.Undo`). */
+internal data class UndoDoneOffer(val id: String, val taskId: String, val title: String)
+
+/**
+ * Per-project UI state and drafts kept on [dev.leash.personal.desktop.app.DesktopShell]: moving between tabs,
+ * opening a task's conversation, or switching projects loses nothing (ios `ProjectsModel` + `MacProjectsState`).
+ */
 internal class ProjectDrafts {
+    var tab by mutableStateOf(ProjectSideTab.Tasks)
+    var openTaskId by mutableStateOf<String?>(null)
+    var leftTaskId by mutableStateOf<String?>(null)
+    var cursorTaskId by mutableStateOf<String?>(null)
+
+    /** Task whose reply box should open and take focus when its detail page opens. */
+    var pendingReplyTaskId by mutableStateOf<String?>(null)
+
+    /** Tasks whose reply field is currently open on their detail page. */
+    var replyOpenTasks by mutableStateOf(emptySet<String>())
+
+    /** Folded state of the Done group (null = auto: open only when every task is done). */
+    var doneOpen by mutableStateOf<Boolean?>(null)
+    var showsAllDone by mutableStateOf(false)
+
+    /** Folded state of the hero dispatch graph card. */
+    var heroCollapsed by mutableStateOf(false)
+
+    /** Reports opened by the user on this device (clears the new-report dot on the Reports tab). */
+    var seenReports by mutableStateOf(emptySet<String>())
+
     var notes by mutableStateOf(NotesDraft())
     var savingNotes by mutableStateOf(false)
     val replies = mutableStateMapOf<String, String>()
 
     /** The tasks whose reply is on its way. */
     var sending by mutableStateOf(emptySet<String>())
+
+    /** Per-card/task in-flight bridge RPCs and errors. */
+    var busy by mutableStateOf(emptySet<String>())
+    val cardErrors = mutableStateMapOf<String, String>()
+
+    /** Cached task detail records (`projects/task`). */
+    val details = mutableStateMapOf<String, ProjectTaskDetail>()
+    val sentReplies = mutableStateMapOf<String, List<SentProjectReply>>()
+
+    var removalAsk by mutableStateOf<WorktreeRemovalAsk?>(null)
+    var undoDone by mutableStateOf<UndoDoneOffer?>(null)
+
+    fun openTab(next: ProjectSideTab) {
+        tab = next
+    }
+
+    fun openTask(taskId: String, openReply: Boolean = false) {
+        tab = ProjectSideTab.Tasks
+        if (openReply) {
+            pendingReplyTaskId = taskId
+            replyOpenTasks = replyOpenTasks + taskId
+        }
+        openTaskId = taskId
+    }
+
+    fun closeTask() {
+        leftTaskId = openTaskId
+        if (cursorTaskId != null && openTaskId != null) cursorTaskId = openTaskId
+        openTaskId = null
+    }
+
+    fun markReportSeen(reportId: String) {
+        if (reportId !in seenReports) seenReports = seenReports + reportId
+    }
+
+    fun hasReplyDraft(taskId: String): Boolean = !replies[taskId].isNullOrBlank()
 }
 
 /**

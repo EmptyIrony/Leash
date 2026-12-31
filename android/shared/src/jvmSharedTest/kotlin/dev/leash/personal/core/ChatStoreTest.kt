@@ -547,4 +547,28 @@ class ChatStoreTest {
         assertNull(s.userTurnIndex(users[2]))
         assertEquals(1, s.userTurnIndex(users[3]))
     }
+
+    @Test fun isStreamingMessageClosesWhenFollowedByToolPlanOrOutgoingTurn() {
+        val s = ChatStore("s1")
+        s.running = true
+        s.feed(chunk("user_message_chunk", "go", "u1"), chunk("agent_message_chunk", "Let me check.", "a1"))
+        val answer = (s.entries.last() as ChatEntry.Message).item
+        assertTrue(s.isStreamingMessage(answer))
+
+        // While awaiting echo for a new outgoing prompt, the previous answer is not streaming.
+        s.sends(MessageItem(MessageItem.Role.User, "next", null))
+        assertFalse(s.isStreamingMessage(answer))
+        s.outgoing = emptyList()
+        assertTrue(s.isStreamingMessage(answer))
+
+        // While loading history, nothing is streaming.
+        s.loading = true
+        assertFalse(s.isStreamingMessage(answer))
+        s.loading = false
+        assertTrue(s.isStreamingMessage(answer))
+
+        // A plan or tool call after the answer closes it even if Answer stays last in displayItems.
+        s.feed(jsonObj("sessionUpdate" to "plan", "entries" to listOf(jsonObj("content" to "step 1", "status" to "in_progress"))))
+        assertFalse(s.isStreamingMessage(answer))
+    }
 }

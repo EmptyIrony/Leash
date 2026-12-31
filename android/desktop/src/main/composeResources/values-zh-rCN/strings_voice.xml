@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Voice input and the ambient floating pill (ios LeashMac Voice/, App/MacAmbientPill*). -->
+<!-- Voice input (ios LeashMac Voice/). -->
 <resources>
     <string name="voice_help_ai_studio">AI Studio 实时转写 (Ctrl+Shift+M)</string>
     <string name="voice_help_stop">停止语音输入 (Ctrl+Shift+M)</string>
@@ -17,36 +17,4 @@
     <string name="voice_capture_lost">麦克风已停止响应</string>
     <string name="voice_device_changed">音频设备已切换，语音输入已停止</string>
     <string name="voice_mic_timeout">连接麦克风超时，请检查音频输入设备</string>
-    <string name="pill_ready">Leash · 就绪</string>
-    <string name="pill_offline">Leash · 离线</string>
-    <string name="pill_approval_count">审批 · %1$d</string>
-    <string name="pill_approval_needed">需要审批</string>
-    <string name="pill_input_needed">需要输入</string>
-    <string name="pill_working_count">工作中 · %1$d</string>
-    <string name="pill_tps">%1$s tok/s</string>
-    <string name="pill_speed_count">%1$s · %2$d</string>
-    <string name="pill_pin">固定灵动胶囊 (Ctrl+Shift+P)</string>
-    <string name="pill_unpin">取消固定灵动胶囊 (Ctrl+Shift+P)</string>
-    <string name="pill_deny">拒绝</string>
-    <string name="pill_allow">允许</string>
-    <string name="pill_decline">拒绝</string>
-    <string name="pill_answer">在 Leash 中回答</string>
-    <string name="pill_title_approval">请求审批</string>
-    <string name="pill_title_active">进行中的会话</string>
-    <string name="pill_title_leash">Leash</string>
-    <string name="pill_disconnected">未连接</string>
-    <string name="pill_badge_more">+%1$d</string>
-    <string name="pill_badge_active">%1$d 个运行中</string>
-    <string name="pill_subagent">子 Agent · %1$s</string>
-    <string name="pill_subagent_plain">子 Agent</string>
-    <string name="pill_streaming_tokens">输出中 · %1$s tok</string>
-    <string name="pill_streaming">正在输出回复…</string>
-    <string name="pill_running_tool">正在执行工具…</string>
-    <string name="pill_thinking">思考中…</string>
-    <string name="pill_working">Agent 工作中…</string>
-    <string name="pill_waiting_bridge">等待连接 Bridge</string>
-    <plurals name="pill_agents_ready">
-        <item quantity="other">%1$d 个 Agent 就绪 · 点击打开</item>
-    </plurals>
-    <string name="pill_connected_open">已连接 · 点击打开</string>
 </resources>

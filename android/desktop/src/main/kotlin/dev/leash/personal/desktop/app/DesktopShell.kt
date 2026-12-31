@@ -7,8 +7,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.team.TeamController
-import dev.leash.personal.desktop.ambient.AmbientPill
-import dev.leash.personal.desktop.ambient.DesktopAmbientPill
 import dev.leash.personal.desktop.ui.DesktopTextScale
 import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.desktop.voice.DesktopVoiceInput
@@ -25,7 +23,6 @@ class DesktopShell(
     val team: TeamController = TeamController(model),
     val navigation: DesktopNavigation = DesktopNavigation(prefs),
     val textScale: DesktopTextScale = DesktopTextScale(prefs),
-    val ambientPill: AmbientPill = DesktopAmbientPill(prefs),
     val coldIgnition: Boolean = true,
 ) {
     val toolbar = ToolbarHost()
@@ -40,6 +37,17 @@ class DesktopShell(
 
     /** The unsent replies and notes of a project. */
     internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts() }
+
+    private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
+
+    /** Where a conversation's transcript was left, so switching back lands there (ios MacTranscriptCoordinator). */
+    internal fun transcriptPlace(sessionId: String): dev.leash.personal.desktop.chat.TranscriptPlace? = transcriptPlaces[sessionId]
+
+    internal fun saveTranscriptPlace(sessionId: String, place: dev.leash.personal.desktop.chat.TranscriptPlace) {
+        transcriptPlaces.remove(sessionId)
+        transcriptPlaces[sessionId] = place
+        if (transcriptPlaces.size > 64) transcriptPlaces.remove(transcriptPlaces.keys.first())
+    }
 
     /** Brings the window back from the tray (the Mac's openWindow(id: "main")). */
     var showWindow: () -> Unit = {}

@@ -2,6 +2,7 @@ package dev.leash.personal.core
 
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.platform.randomUuid
+import dev.leash.personal.core.protocol.ProjectEvent
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 import kotlinx.coroutines.Deferred
@@ -78,6 +79,8 @@ class ChatStore(
     var queued: List<QueuedMessage> by tracked(emptyList())
     var removedQueued: RemovedQueued? by tracked(null)
     var removedPrompt: Deferred<List<JsonElement>?>? = null
+    /** Fires once when a live `ProjectNoteKind.Events` message first arrives on this session (never on history/replay). */
+    var onLiveProjectEvents: ((sessionId: String, messageId: PlatformUuid, events: List<ProjectEvent>) -> Unit)? = null
     var sideQuestions: List<SideQuestion> by tracked(emptyList())
     /** The outbox's messages drawn after the transcript ([AppModel.syncOutgoing]). */
     var outgoing: List<OutgoingMessage> by tracked(emptyList())

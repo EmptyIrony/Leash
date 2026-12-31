@@ -249,3 +249,10 @@ private fun liveTimeline(g: ActivityGroup): List<DisplayItem> {
     flushRun(true)
     return items
 }
+
+/** True while [item] is the live tail message still open to incoming chunks (mirrors iOS ChatView+Transcript). */
+fun ChatStore.isStreamingMessage(item: MessageItem): Boolean {
+    if (!running || loading || outgoing.any { it.opensTurn }) return false
+    val last = entries.lastOrNull() as? ChatEntry.Message ?: return false
+    return last.item === item
+}

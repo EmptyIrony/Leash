@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class DesktopLocalWorkspaceTest {
@@ -373,8 +374,11 @@ class DesktopLocalWorkspaceTest {
             val secret = File(outside, "secret.txt").apply { writeText("keep-me") }
             val linkToOutside = File(root, "escape.txt").toPath()
             val danglingLink = File(root, "dangling.txt").toPath()
-            Files.createSymbolicLink(linkToOutside, secret.toPath())
-            Files.createSymbolicLink(danglingLink, File(outside, "new-outside.txt").toPath())
+            val links = runCatching {
+                Files.createSymbolicLink(linkToOutside, secret.toPath())
+                Files.createSymbolicLink(danglingLink, File(outside, "new-outside.txt").toPath())
+            }
+            assumeTrue("Windows lets only some users make links", links.isSuccess)
 
             val executor = DesktopLocalWorkspaceExecutor()
             val mcp = DesktopLocalMcpManager()

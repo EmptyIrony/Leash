@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
+import dev.leash.personal.core.isStreamingMessage
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.semibold
@@ -71,8 +72,8 @@ fun DisplayRow(
         is DisplayItem.Activity -> ActivityRow(item.group, store, blocked = item.group.live && blocked, onOpenSubagent = onOpenSubagent)
         is DisplayItem.Segment -> SegmentRow(item.segment, store, blocked = item.segment.liveLine != null && blocked, onOpenSubagent = onOpenSubagent)
         is DisplayItem.Checklist -> LiveChecklistRow(item.checklist, store)
-        is DisplayItem.Thought -> ThoughtRow(item.item, live = liveTail, translateToTarget = store.isGemini, translator = store.thoughtTranslator, onUpdated = { store.touch() })
-        is DisplayItem.Answer -> AnswerView(item.item, live = liveTail, onFork = onForkAnswer)
+        is DisplayItem.Thought -> ThoughtRow(item.item, live = liveTail && store.isStreamingMessage(item.item), translateToTarget = store.isGemini, translator = store.thoughtTranslator, onUpdated = { store.touch() })
+        is DisplayItem.Answer -> AnswerView(item.item, live = liveTail && store.isStreamingMessage(item.item), onFork = onForkAnswer)
         is DisplayItem.Stats -> Unit
         is DisplayItem.Notice -> NoticeView(item.notice)
         is DisplayItem.PlanDoc -> PlanCard(item.plan)

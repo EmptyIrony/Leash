@@ -56,7 +56,7 @@ object MarkdownParser {
         val blocks = mutableListOf<Block>()
         val para = mutableListOf<String>()
         var code: MutableList<String>? = null
-        var lang = ""
+        var openFence: CodeFence? = null
         fun flush() { if (para.isNotEmpty()) { blocks += Block.Paragraph(para.joinToString("\n")); para.clear() } }
         val lines = text.split("\n")
         var i = 0
@@ -96,11 +96,24 @@ object MarkdownParser {
                 blocks += Block.Table(header, rows, align)
                 continue
             }
-            if (code != null) {
-                if (trimmed.startsWith("```")) { blocks += Block.Code(code.joinToString("\n"), lang); code = null } else code.add(line)
+            val activeCode = code
+            val activeFence = openFence
+            if (activeCode != null && activeFence != null) {
+                if (activeFence.isClosedBy(line)) {
+                    blocks += Block.Code(activeCode.joinToString("\n"), activeFence.lang)
+                    code = null
+                    openFence = null
+                } else {
+                    activeCode.add(line)
+                }
                 continue
             }
-            if (trimmed.startsWith("```")) { flush(); code = mutableListOf(); lang = trimmed.substring(3).trim(); continue }
+            CodeFence.parseOpening(line)?.let { fence ->
+                flush()
+                code = mutableListOf()
+                openFence = fence
+                continue
+            }
             MarkdownImages.pieces(line)?.let { pieces ->
                 for (p in pieces) when (p) {
                     is MarkdownImages.Piece.Text -> para += p.text
@@ -138,10 +151,12 @@ object MarkdownParser {
             }
             para += line
         }
-        code?.let {
+        val trailingCode = code
+        val trailingFence = openFence
+        if (trailingCode != null && trailingFence != null) {
             // While streaming, wait until at least one non-empty line is present before materializing the code card.
-            if (!streaming || it.any { line -> line.isNotBlank() }) {
-                blocks += Block.Code(it.joinToString("\n"), lang)
+            if (!streaming || trailingCode.any { line -> line.isNotBlank() }) {
+                blocks += Block.Code(trailingCode.joinToString("\n"), trailingFence.lang)
             }
         }
         flush()
@@ -152,32 +167,25 @@ object MarkdownParser {
      * Finds the last safe `\n\n` block boundary outside any fenced code block so streaming responses only re-parse
      * the active tail instead of the entire document on every chunk (mirrors iOS `MarkdownView.StreamingCache`).
      */
-    fun lastSafeSplitIndex(text: String): Int {
-        var inFence = false
+    fun lastSafeSplitIndex(text: String): Int = lastSafeSplitIndex(text, startIndex = 0)
+
+    internal fun lastSafeSplitIndex(text: String, startIndex: Int): Int {
+        var openFence: CodeFence? = null
         var lastSplit = 0
-        var i = 0
-        var lineStart = true
-        while (i < text.length) {
-            if (lineStart) {
-                var j = i
-                while (j < text.length && text[j] == ' ') j++
-                if (j + 2 < text.length && text[j] == '`' && text[j + 1] == '`' && text[j + 2] == '`') {
-                    inFence = !inFence
+        var lineStart = startIndex
+        while (lineStart < text.length) {
+            val nl = text.indexOf('\n', lineStart)
+            val lineEnd = if (nl >= 0) nl else text.length
+            openFence = CodeFence.update(openFence, text, lineStart, lineEnd)
+            if (nl < 0) break
+            if (openFence == null && nl + 1 < text.length && text[nl + 1] == '\n') {
+                // Only split if not directly before a table continuation
+                val after = nl + 2
+                if (after < text.length && text[after] != '|') {
+                    lastSplit = after
                 }
             }
-            if (text[i] == '\n') {
-                if (!inFence && i + 1 < text.length && text[i + 1] == '\n') {
-                    // Only split if not directly before a table continuation or list continuation
-                    val after = i + 2
-                    if (after < text.length && text[after] != '|') {
-                        lastSplit = after
-                    }
-                }
-                lineStart = true
-            } else {
-                lineStart = false
-            }
-            i++
+            lineStart = nl + 1
         }
         return lastSplit
     }
@@ -207,7 +215,7 @@ class StreamingMarkdownCache {
             prefixLen = 0; prefixText = ""; prefixBlocks = emptyList()
             seenImages = mutableSetOf(); shownMentions = 0
         }
-        val split = MarkdownParser.lastSafeSplitIndex(text)
+        val split = MarkdownParser.lastSafeSplitIndex(text, prefixLen)
         if (split > prefixLen) {
             val newPrefix = text.substring(0, split)
             val delta = newPrefix.substring(prefixLen)

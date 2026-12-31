@@ -90,8 +90,12 @@ val screens: List<ScreenSpec> = listOf(
     // the same composer while the microphone opens: empty, then slow under typed text
     ScreenSpec("voice-connecting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.connecting) }),
     ScreenSpec("voice-waiting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.waiting) }),
-    // the floating status pill in each state, drawn without its window
-    ScreenSpec("ambient-pill", content = { VoiceScreens.Pills(it) }),
+    // the Windows project side pane (Mac port): 440 px & 300 px min width, task detail page, ProjectNoteRow cards, thread flight frames
+    ScreenSpec("project-pane", content = { ProjectScreens.Pane(it, 440.dp) }),
+    ScreenSpec("project-pane-min", content = { ProjectScreens.Pane(it, 300.dp) }),
+    ScreenSpec("project-task-detail", content = { ProjectScreens.TaskDetail(it) }),
+    ScreenSpec("project-notes-card", content = { ProjectScreens.NoteCards(it) }),
+    ScreenSpec("project-thread-flight", content = { ProjectScreens.ThreadFlightFrames(it) }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

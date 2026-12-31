@@ -87,6 +87,9 @@ class AppModel(
     /** Sessions the user wrote into directly on this device (so a task conversation behaves like an ordinary one). */
     internal val userPromptedSessions = mutableSetOf<String>()
     internal var projectAlertState = ProjectAlertPolicy.AlertState()
+    /** Live project thread animation hooks (never fired on initial load, reconnect, refresh, or history). */
+    var onLiveBoardTasksAdded: ((projectId: String, taskIds: List<String>, project: dev.leash.personal.core.protocol.Project) -> Unit)? = null
+    var onLiveProjectEvents: ((sessionId: String, messageId: dev.leash.personal.core.platform.PlatformUuid, events: List<dev.leash.personal.core.protocol.ProjectEvent>) -> Unit)? = null
     fun turnStartedAtMs(sessionId: String): Long? = turnStarts[sessionId]
     internal var listVersion = 0
     var queueUndoWindowMs = 4_000L
@@ -291,6 +294,7 @@ class AppModel(
         deskWhy = why
         link.desk = attended
         link.deskWhy = why
+        if (s.localDeskAttended != attended) set { copy(localDeskAttended = attended) }
     }
 
     fun sceneChanged(active: Boolean) {
@@ -475,6 +479,7 @@ class AppModel(
         knownAgent(id)?.let { st.agent = it }
         st.running = id in s.running
         st.onEcho = { promptId -> echoed(st, promptId) }
+        st.onLiveProjectEvents = { sid, mid, evs -> onLiveProjectEvents?.invoke(sid, mid, evs) }
         stores[id] = st
         syncOutgoing(st)
         return st

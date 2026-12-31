@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,15 +23,13 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
-import dev.leash.personal.desktop.ambient.DeskPresence
-import dev.leash.personal.desktop.ambient.DesktopAmbientPill
-import dev.leash.personal.desktop.ambient.DesktopAmbientPillWindow
 import dev.leash.personal.desktop.app.AppIcon
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.WindowChrome
 import dev.leash.personal.desktop.app.runShortcut
+import dev.leash.personal.desktop.notify.bringToFront
 import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.desktop.res.Res
@@ -40,12 +39,12 @@ import dev.leash.personal.desktop.res.tray_quit
 import dev.leash.personal.desktop.res.tray_show
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.awt.Dimension
-import java.awt.EventQueue
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 
 /** `--demo`: run on the scripted demo bridge (settings in memory, the real settings.json untouched). */
@@ -55,24 +54,33 @@ fun main(args: Array<String>) {
     System.err.println("Leash desktop pid=" + ProcessHandle.current().pid())
     val app = DesktopApp(demo = "--demo" in args)
     val shell = app.shell
+    // Seed desktop presence before connecting so alertsHere knows this is a desktop from the first frame.
+    val initialAway = DeskPresence.reasonAway()
+    val canAlertAtStart = app.hooks.canAlert
+    val initialDesk = (initialAway == null && canAlertAtStart) to (initialAway?.log ?: if (canAlertAtStart) null else NOTIFICATIONS_OFF)
+    app.model.deskChanged(initialDesk.first, initialDesk.second)
     app.start()
     application {
         val windowState = rememberWindowState(size = savedSize(app.prefs), position = savedPosition(app.prefs))
         // closing the window hides it to the tray (the Mac keeps running with no window); without a tray it quits
         var visible by remember { mutableStateOf(true) }
         var settingsOpen by remember { mutableStateOf(false) }
-        val pill = shell.ambientPill as? DesktopAmbientPill
-        // someone at this PC (unlocked, this session connected, display on, no screen saver; ios DeskPresence): a locked PC
-        // with Leash in front must not count as reading the chat. Only the display announces itself, so look every 15 s too
-        var present by remember { mutableStateOf(DeskPresence.isPresent) }
+        // someone at this PC (unlocked, this session connected, display on, no screen saver, keyboard/mouse input within
+        // IDLE_TIMEOUT_MS): a locked or idle PC with Leash in front must not count as reading the chat. Display changes wake
+        // immediately; otherwise sleep until the idle edge (capped at 15 s) and poll every 1 s only while idle.
+        val presenceWake = remember { Channel<Unit>(Channel.CONFLATED) }
+        var away by remember { mutableStateOf(initialAway) }
         LaunchedEffect(Unit) {
-            DeskPresence.start { EventQueue.invokeLater { present = DeskPresence.isPresent } }
+            DeskPresence.start { presenceWake.trySend(Unit) }
             while (true) {
-                delay(PRESENCE_CLOCK_MS)
-                present = DeskPresence.isPresent
+                val snap = DeskPresence.sample()
+                away = snap.away
+                // with someone here, whether Windows would show them an alert: they may have just switched it off or on
+                if (snap.away == null) app.hooks.refreshCanAlert()
+                withTimeoutOrNull(snap.nextCheckDelayMs) { presenceWake.receive() }
             }
         }
-        // which Leash window has the keyboard (the pill never takes it): together, the Mac's "the app is active"
+        // which Leash window has the keyboard: together, the Mac's "the app is active"
         var mainFocused by remember { mutableStateOf(false) }
         var settingsFocused by remember { mutableStateOf(false) }
         var activity by remember { mutableStateOf(WindowActivity(appActive = false, mainShown = true)) }
@@ -86,30 +94,29 @@ fun main(args: Array<String>) {
                 .distinctUntilChanged()
                 .collect {
                     activity = it
-                    present = DeskPresence.isPresent
+                    away = DeskPresence.reasonAway()
+                    presenceWake.trySend(Unit)
                 }
         }
-        LaunchedEffect(activity, present) {
-            // the main window shown with Leash in front (ios refreshActivity: the app active with a main window on screen)
-            val inFront = activity.appActive && activity.mainShown
-            // the pill steps aside while any Leash window has the keyboard, Settings too (ios MacAmbientPillController)
-            pill?.isAppActive = activity.appActive
-            // only the app coming forward reconnects; someone back at an unlocked PC only makes the open chat count as seen
-            app.model.activityChanged(activity.appActive, inView = inFront && present)
-            // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back
-            val away = DeskPresence.reasonAway()
-            val canAlert = isTraySupported
-            app.model.deskChanged(away == null && (inFront || canAlert), away?.log ?: if (inFront || canAlert) null else NOTIFICATIONS_OFF)
+        val presenceDispatcher = remember {
+            PresenceDispatcher(
+                initialDesk = initialDesk,
+                // only the app coming forward reconnects; someone back at an unlocked PC only makes the open chat count as seen
+                onActivity = { appActive, inView -> app.model.activityChanged(appActive, inView = inView) },
+                // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back
+                onDesk = { attended, why -> app.model.deskChanged(attended, why) },
+            )
+        }
+        val offByUser by app.hooks.offByUser.collectAsState()
+        LaunchedEffect(activity, away, offByUser) {
+            presenceDispatcher.update(activity.appActive, activity.mainShown, away, app.hooks.canAlert, NOTIFICATIONS_OFF)
         }
         // the AWT window, for bringing it to the front from the tray or an open request
         val frame = remember { arrayOfNulls<ComposeWindow>(1) }
         val show: () -> Unit = {
             visible = true
             windowState.isMinimized = false
-            frame[0]?.let { w ->
-                w.toFront()
-                w.requestFocus()
-            }
+            frame[0]?.let(::bringToFront)
         }
         // a notification click or a leash:// link brings the window back even from the tray, where its content does not
         // recompose; DesktopRoot then opens the conversation
@@ -164,8 +171,6 @@ fun main(args: Array<String>) {
                 DesktopRoot(shell)
             }
         }
-        // the floating status pill (ios MacAmbientPillController): its own always-on-top window
-        if (pill != null) DesktopAmbientPillWindow(shell, pill)
         if (settingsOpen) {
             // ios MacSettingsView: a fixed 560 x 600 content area; the window fits its frame around it
             Window(
@@ -197,9 +202,8 @@ private data class WindowActivity(val appActive: Boolean, val mainShown: Boolean
 private const val MIN_WIDTH = 760
 private const val MIN_HEIGHT = 560
 private const val BOUNDS_SAVE_DELAY_MS = 500L
-private const val PRESENCE_CLOCK_MS = 15_000L
 private const val FOCUS_SETTLE_MS = 150L
-/** For the bridge's log only (ios "notifications off"): no tray, so nothing here can alert. */
+/** For the bridge's log only (ios "notifications off"): no tray, or switched off in Windows, so nothing here can alert. */
 private const val NOTIFICATIONS_OFF = "notifications off"
 
 /** The window's last size (1100 x 860 the first time), as the Mac's frame autosave. */

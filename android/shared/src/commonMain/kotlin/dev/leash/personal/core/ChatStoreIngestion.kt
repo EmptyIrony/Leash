@@ -182,7 +182,15 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
             if (!shell) resetTurnPlans()
             appendText(MessageItem.Role.User, u["content"] ?: JsonNull, u["messageId"].string, seq, synthetic, promptId = leash?.promptId).also {
                 val note = leash?.project
-                if (note != null && note.kind != ProjectNoteKind.Reply) (entries.lastOrNull() as? ChatEntry.Message)?.item?.fromProject = true
+                val sent = (entries.lastOrNull() as? ChatEntry.Message)?.item
+                if (note != null && sent != null && sent.role == MessageItem.Role.User) {
+                    val isFirst = sent.project == null
+                    sent.project = note
+                    val evs = note.events
+                    if (live && isFirst && note.kind == ProjectNoteKind.Events && !evs.isNullOrEmpty()) {
+                        onLiveProjectEvents?.invoke(sessionId, sent.id, evs)
+                    }
+                }
             }
         }
         "agent_message_chunk" -> {

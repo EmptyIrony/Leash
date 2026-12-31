@@ -21,7 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -221,35 +221,44 @@ fun MarkdownView(
     val cache = remember { StreamingMarkdownCache() }
     val pacer = remember { StreamPacer() }
     var active by remember { mutableStateOf(false) }
-    var frontState by remember { mutableDoubleStateOf(0.0) }
+    var frameTick by remember { mutableLongStateOf(0L) }
     var initialized by remember { mutableStateOf(false) }
+    var wasLive by remember { mutableStateOf(false) }
 
     LaunchedEffect(live, animateEntrance, text.length, reduced) {
         if (!initialized) {
             initialized = true
+            wasLive = live
             when {
                 reduced -> { pacer.seedSettled(text.length, live); active = false }
-                live && text.length <= 48 -> { pacer.updateTarget(text.length, live = true, reducedMotion = false); active = true }
-                live -> { pacer.seedSettled(text.length, live = true); active = true }
-                animateEntrance && text.isNotEmpty() -> { pacer.startEntrance(text.length); active = true }
+                live && text.length <= 48 -> { pacer.updateTarget(text.length, live = true, reducedMotion = false); active = !pacer.isSettled }
+                live -> { pacer.seedSettled(text.length, live = true); active = false }
+                animateEntrance && text.isNotEmpty() -> { pacer.startEntrance(text.length); active = !pacer.isSettled }
                 else -> { pacer.seedSettled(text.length, live = false); active = false }
             }
-            frontState = pacer.front
+            frameTick++
         } else if (reduced) {
+            wasLive = live
             pacer.seedSettled(text.length, live)
             active = false
-            frontState = pacer.front
+            frameTick++
         } else if (live) {
-            if (!active) {
-                active = true
+            if (!wasLive) {
+                wasLive = true
                 if (text.length <= 48) pacer.updateTarget(text.length, live = true, reducedMotion = false)
                 else pacer.seedSettled(text.length, live = true)
             } else {
                 pacer.updateTarget(text.length, live = true, reducedMotion = false)
             }
-        } else if (active) {
+            active = !pacer.isSettled
+            frameTick++
+        } else if (wasLive || active) {
+            wasLive = false
             pacer.updateTarget(text.length, live = false, reducedMotion = false)
-            if (pacer.isSettled) active = false
+            active = !pacer.isSettled
+            frameTick++
+        } else {
+            pacer.seedSettled(text.length, live = false)
         }
     }
 
@@ -258,52 +267,70 @@ fun MarkdownView(
         while (active) {
             withFrameNanos { nanos ->
                 val keepGoing = pacer.tick(nanos / 1_000_000_000.0, reducedMotion = false)
-                frontState = pacer.front
                 if (!keepGoing) active = false
+                frameTick++
             }
         }
     }
 
+    // Read frameTick so Compose recomposes while the soft edge is settling even after front reaches text.length.
+    @Suppress("UNUSED_VARIABLE")
+    val tick = frameTick
     val animating = active && !reduced && !pacer.isSettled
-    val shownText = if (animating) {
-        val cut = pacer.shownCount.coerceIn(0, text.length)
-        if (cut < text.length) text.substring(0, cut) else text
-    } else text
+    val shownCount = if (animating) pacer.shownCount.coerceIn(0, text.length) else text.length
+    val shownText = if (shownCount < text.length) text.substring(0, shownCount) else text
     val sanitized = remember(shownText, live || animating) {
         if (live || animating) MarkdownStreamSanitizer.sanitizeDocument(shownText) else shownText
     }
     val blocks = remember(sanitized, live || animating) { cache.parse(sanitized, live = live || animating) }
-    val tailEdgeChars = if (animating) 16 else 0
-    val edgeProgress = if (animating) (frontState - kotlin.math.floor(frontState)).toFloat() else 1f
+    val edgePacer = if (animating && pacer.activeEdgeCount > 0) pacer else null
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { idx, b ->
-            val isEdgeBlock = animating && idx == blocks.lastIndex
-            MarkdownBlock(b, onOpenFile, textColor, softEdgeChars = if (isEdgeBlock) tailEdgeChars else 0, edgePhase = edgeProgress)
+            val isEdgeBlock = edgePacer != null && idx == blocks.lastIndex
+            MarkdownBlock(b, onOpenFile, textColor, softEdgePacer = if (isEdgeBlock) edgePacer else null, shownCount = shownCount)
         }
     }
 }
 
 @Composable
-private fun applySoftEdge(annotated: AnnotatedString, baseColor: Color, edgeChars: Int, edgePhase: Float): AnnotatedString {
-    if (edgeChars <= 0 || annotated.isEmpty()) return annotated
-    val accent = Leash.colors.accent
+private fun applySoftEdge(annotated: AnnotatedString, baseColor: Color, pacer: StreamPacer?, shownCount: Int): AnnotatedString {
+    if (pacer == null) return annotated
+    return applySoftEdge(annotated, baseColor, Leash.colors.accent, Leash.colors.codeInk, pacer, shownCount)
+}
+
+internal fun applySoftEdge(
+    annotated: AnnotatedString,
+    baseColor: Color,
+    accent: Color,
+    codeInk: Color,
+    pacer: StreamPacer,
+    shownCount: Int,
+): AnnotatedString {
+    val edgeCount = pacer.activeEdgeCount
+    if (edgeCount <= 0 || annotated.isEmpty()) return annotated
     val len = annotated.length
-    val start = (len - edgeChars).coerceAtLeast(0)
+    val start = (len - edgeCount).coerceAtLeast(0)
     return buildAnnotatedString {
         append(annotated)
         for (i in start until len) {
-            val dist = (len - i).toFloat() - (1f - edgePhase)
-            val norm = (dist / edgeChars.toFloat()).coerceIn(0f, 1f)
-            val alpha = (0.28f + 0.72f * (1f - norm)).coerceIn(0.18f, 1f)
-            val tint = lerp(baseColor, accent, 0.38f * norm * norm)
-            addStyle(SpanStyle(color = tint.copy(alpha = alpha)), i, i + 1)
+            val globalIndex = shownCount - (len - i)
+            val alpha = pacer.alphaForChar(globalIndex)
+            val tintWeight = pacer.tintWeightForChar(globalIndex)
+            if (alpha >= 1f && tintWeight <= 0f) continue
+            val charBase = when {
+                annotated.getLinkAnnotations(i, i + 1).isNotEmpty() -> accent
+                annotated.getStringAnnotations(CODE_TAG, i, i + 1).isNotEmpty() -> codeInk
+                else -> baseColor
+            }
+            val tinted = if (tintWeight > 0f) lerp(charBase, accent, tintWeight) else charBase
+            addStyle(SpanStyle(color = tinted.copy(alpha = alpha)), i, i + 1)
         }
     }
 }
 
 @Composable
-private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, softEdgeChars: Int = 0, edgePhase: Float = 1f) {
+private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, softEdgePacer: StreamPacer? = null, shownCount: Int = 0) {
     val c = Leash.colors
     val body = Leash.type.reading
     when (b) {
@@ -313,11 +340,11 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
                 2 -> Leash.type.headline.copy(fontSize = Leash.type.headline.fontSize * 1.0625f, lineHeight = Leash.type.title3.lineHeight)
                 else -> Leash.type.headline
             }
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgeChars, edgePhase)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
             InlineText(inline, style.semibold(), color, Modifier.padding(top = 6.dp))
         }
         is Block.Paragraph -> {
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgeChars, edgePhase)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
             InlineText(inline, body, color)
         }
         is Block.Bullet -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
@@ -325,17 +352,17 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
             Box(Modifier.width(20.dp).height(with(androidx.compose.ui.platform.LocalDensity.current) { body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
                 Box(Modifier.padding(start = 4.dp).size(4.dp).clip(LeashShapes.capsule).background(c.textTertiary))
             }
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgeChars, edgePhase)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
             InlineText(inline, body, color, Modifier.weight(1f))
         }
         is Block.Numbered -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
             Text(b.number + ".", Modifier.width(26.dp), style = body.copy(fontFeatureSettings = "tnum"), color = c.textSecondary)
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgeChars, edgePhase)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
             InlineText(inline, body, color, Modifier.weight(1f))
         }
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.padding(vertical = 2.dp).width(2.dp).fillMaxHeight().clip(LeashShapes.capsule).background(c.accent.copy(alpha = 0.35f)))
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, c.textSecondary), c.textSecondary, softEdgeChars, edgePhase)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, c.textSecondary), c.textSecondary, softEdgePacer, shownCount)
             InlineText(inline, body, c.textSecondary, Modifier.padding(start = 12.dp))
         }
         is Block.Code -> CodeBlock(b.code, b.lang)

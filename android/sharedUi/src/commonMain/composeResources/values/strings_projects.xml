@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proj_note_start">Briefed by Leash</string>
+    <string name="proj_note_brief">Brief from the Coordinator</string>
+    <string name="proj_note_message">From the Coordinator</string>
+    <string name="proj_note_reply">You, from the Project</string>
+    <string name="proj_note_events">Task Updates</string>
+    <string name="proj_note_handoff">Handed Over</string>
+    <string name="proj_note_show_more">Show more</string>
+    <string name="proj_note_show_less">Show less</string>
+    <string name="proj_note_status_working">Working</string>
+    <string name="proj_note_status_waiting">Waiting on You</string>
+    <string name="proj_note_status_review">Ready for Review</string>
+    <string name="proj_note_status_done">Done</string>
+    <string name="proj_note_wait_permission">Needs Permission</string>
+    <string name="proj_note_wait_question">Asked a Question</string>
+    <string name="proj_note_wait_decision">Needs a Decision</string>
+    <string name="proj_note_wait_failed">Failed</string>
+    <string name="proj_note_wait_agent_down">Agent Not Running</string>
+    <string name="proj_note_wait_stopped">Stopped</string>
+</resources>

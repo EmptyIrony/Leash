@@ -218,7 +218,17 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         }
         "projects" -> {
             val push = decodeOrReport<ProjectsPush>(m, "projects push") ?: return
-            if (push.board != s.projectsBoard) set { copy(projectsBoard = push.board) }
+            val prev = s.projectsBoard
+            if (push.board != prev) set { copy(projectsBoard = push.board) }
+            if (prev != null) {
+                val oldByProject = prev.projects.associateBy { it.id }
+                for (proj in push.board.projects) {
+                    val oldProj = oldByProject[proj.id] ?: continue
+                    val oldIds = oldProj.tasks.mapTo(HashSet()) { it.id }
+                    val added = proj.tasks.filter { it.id !in oldIds }.map { it.id }
+                    if (added.isNotEmpty()) onLiveBoardTasksAdded?.invoke(proj.id, added, proj)
+                }
+            }
             updateProjectAlerts()
         }
         "session_rewound" -> {

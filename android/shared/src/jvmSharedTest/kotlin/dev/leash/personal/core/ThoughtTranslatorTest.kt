@@ -62,6 +62,62 @@ class ThoughtTranslatorTest {
             "```kotlin\nval a = 1\n\nval b = 2\n```",
             ThoughtTranslatorText.completedParagraphPrefix("```kotlin\nval a = 1\n\nval b = 2\n```\n\nNext paragraph"),
         )
+        val nested = "````text\n```powershell\n# comment\n\nWrite-Host hi\n```\n\nstill inside"
+        assertNull(ThoughtTranslatorText.completedParagraphPrefix(nested))
+        assertEquals(
+            "$nested\n````",
+            ThoughtTranslatorText.completedParagraphPrefix("$nested\n````\n\nAfter outer fence"),
+        )
+        assertNull(ThoughtTranslatorText.completedParagraphPrefix("~~~sh\necho a\n\necho b\n~~~"))
+        assertEquals(
+            "~~~sh\necho a\n\necho b\n~~~~",
+            ThoughtTranslatorText.completedParagraphPrefix("~~~sh\necho a\n\necho b\n~~~~\n\nAfter tilde"),
+        )
+        assertEquals(
+            "```inline```",
+            ThoughtTranslatorText.completedParagraphPrefix("```inline```\n\nNext paragraph"),
+        )
+    }
+
+    @Test
+    fun preservesNestedAndTildeFencesDuringTranslation() = runTest {
+        val src = listOf(
+            "Inspecting the PowerShell wrapper script now.",
+            "````text",
+            "```powershell",
+            "# Checking deployment status in the script.",
+            "Write-Host \"hello`nworld\"",
+            "```",
+            "This line is still inside the outer fence.",
+            "````",
+            "~~~sh",
+            "# Another English comment inside tilde fence.",
+            "~~~",
+            "```inline``` is kept as normal prose.",
+            "Finished checking the output now.",
+        ).joinToString("\n")
+        val cache = mutableMapOf<String, String>()
+        val out = ThoughtTranslatorText.translatePreservingStructure(
+            source = src,
+            targetLang = "zh",
+            lookupLine = { cache[it] },
+            storeLine = { k, v -> cache[k] = v },
+            translateSegment = { seg -> "ZH:$seg" },
+        )
+        val lines = out.split('\n')
+        assertEquals("ZH:Inspecting the PowerShell wrapper script now.", lines[0])
+        assertEquals("````text", lines[1])
+        assertEquals("```powershell", lines[2])
+        assertEquals("# Checking deployment status in the script.", lines[3])
+        assertEquals("Write-Host \"hello`nworld\"", lines[4])
+        assertEquals("```", lines[5])
+        assertEquals("This line is still inside the outer fence.", lines[6])
+        assertEquals("````", lines[7])
+        assertEquals("~~~sh", lines[8])
+        assertEquals("# Another English comment inside tilde fence.", lines[9])
+        assertEquals("~~~", lines[10])
+        assertTrue(lines[11].startsWith("ZH:"))
+        assertEquals("ZH:Finished checking the output now.", lines[12])
     }
 
     @Test

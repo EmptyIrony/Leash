@@ -16,8 +16,6 @@
     <string name="cmd_smaller_text">缩小文字</string>
     <string name="cmd_actual_size">实际大小</string>
     <string name="toast_all_caught_up">全部处理完了，没有待审批</string>
-    <string name="toast_pill_pinned">已固定显示灵动胶囊</string>
-    <string name="toast_pill_auto">灵动胶囊已设为自动显隐</string>
     <string name="toast_synced">已与 bridge 同步</string>
     <string name="shell_back_help">后退 (Ctrl+[)</string>
     <string name="shell_forward_help">前进 (Ctrl+])</string>
@@ -101,9 +99,6 @@
     <string name="qa_receipt_sub">可交互反光的今日 Token 与算力估值战报小票</string>
     <string name="qa_race">多 Agent 并发赛跑…</string>
     <string name="qa_race_sub">同时发给多个 Agent 并排实时赛跑，一键采纳最佳方案</string>
-    <string name="qa_pill_auto">灵动胶囊恢复自动显隐</string>
-    <string name="qa_pill_pin">固定悬浮灵动胶囊</string>
-    <string name="qa_pill_sub">屏幕顶部居中悬浮状态胶囊，支持不切窗口一键审批</string>
     <string name="qa_ignition">重播启动点火动画</string>
     <string name="qa_ignition_sub">预览轨道驾驶舱启动仪式动画</string>
     <string name="qa_schedules">打开定时任务</string>

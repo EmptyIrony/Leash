@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="proj_note_start">Leash 已交代背景</string>
+    <string name="proj_note_brief">大管家派的活</string>
+    <string name="proj_note_message">来自大管家</string>
+    <string name="proj_note_reply">你（在项目里回复）</string>
+    <string name="proj_note_events">任务动态</string>
+    <string name="proj_note_handoff">手动交接</string>
+    <string name="proj_note_show_more">展开</string>
+    <string name="proj_note_show_less">收起</string>
+    <string name="proj_note_status_working">工作中</string>
+    <string name="proj_note_status_waiting">等你处理</string>
+    <string name="proj_note_status_review">待验收</string>
+    <string name="proj_note_status_done">完成</string>
+    <string name="proj_note_wait_permission">等你授权</string>
+    <string name="proj_note_wait_question">有问题问你</string>
+    <string name="proj_note_wait_decision">等你拍板</string>
+    <string name="proj_note_wait_failed">失败</string>
+    <string name="proj_note_wait_agent_down">agent 没在运行</string>
+    <string name="proj_note_wait_stopped">已停止</string>
+</resources>
