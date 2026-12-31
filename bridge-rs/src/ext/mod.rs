@@ -119,9 +119,10 @@ pub trait Extension: Send + Sync {
     /// narrow after a session was bound (the workspace allowlist) overrides it so resuming never re-attaches
     /// something the current configuration no longer allows.
     fn allows(&self, _hub_id: &str, _agent_id: &str, _binding: &Value) -> bool { true }
-    /// Nobody goes on with this conversation any more: its project was archived, or an undo went on in a new one. With
-    /// `gone` only its end was undone, and `gone` tells whether a text was in there.
-    fn abandoned(&self, _hub_id: &str, _session_id: &str, _gone: Option<&dyn Fn(&str) -> bool>) {}
+    /// Nobody goes on with this conversation any more: its project was archived, or all of it was undone. With `gone` only
+    /// its end was undone, and `gone` tells whether a text was in there; the rest goes on, in the conversation `heir` if
+    /// there is one.
+    fn abandoned(&self, _hub_id: &str, _session_id: &str, _gone: Option<&dyn Fn(&str) -> bool>, _heir: Option<&str>) {}
     fn close(&self) {}
 }
 

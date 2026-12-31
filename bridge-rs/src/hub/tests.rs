@@ -1092,7 +1092,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     let repo = init_temp_git_repo("airfork");
     let mut env = platform::process_env();
     env.insert("MOCK_AIR_FORK".into(), "1".into());
-    let (left, host) = crate::ext::tests::Left::host(["", ""]);
+    let (left, host) = crate::ext::tests::Left::host(["turn zero", "turn one"]);
     let h = Hub::new(HubOptions {
         id: "agy".into(),
         label: "Antigravity".into(),
@@ -1129,7 +1129,8 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     assert_eq!(res1.get("mode").as_str(), Some("fork"));
     let forked_sid = res1.get("newSessionId").to_js_string();
     assert!(!forked_sid.is_empty() && forked_sid != sid);
-    assert_eq!(left.heard(), [(sid.clone(), None)], "the undo goes on in the new conversation");
+    assert_eq!(left.heard(), [(sid.clone(), Some([false, true]))], "what came before the undone part goes on");
+    assert_eq!(*left.heirs.lock().unwrap(), [Some(forked_sid.clone())]);
     assert_eq!(res1.get("promptText").as_str(), Some("turn one"));
     assert!(!res1.get("filesReverted").truthy());
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "edited-in-t1\n");
@@ -1158,7 +1159,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     assert_eq!(res0.get("mode").as_str(), Some("newSession"));
     let fresh_sid = res0.get("newSessionId").to_js_string();
     assert!(!fresh_sid.is_empty() && fresh_sid != forked_sid);
-    assert_eq!(left.heard()[1..], [(forked_sid.clone(), None)]);
+    assert_eq!(left.heard()[1..], [(forked_sid.clone(), None)], "nothing came before the first prompt");
     assert_eq!(res0.get("promptText").as_str(), Some("turn zero"));
     assert!(res0.get("filesReverted").truthy());
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "initial\n");

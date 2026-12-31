@@ -913,18 +913,53 @@ mod tests {
         start("s-1");
         start("s-2");
         // an undo that keeps the start of the command keeps the command
-        ext.abandoned("claude", "s-1", Some(&|_: &str| false));
-        ext.abandoned("codex", "s-1", None);
-        ext.abandoned("claude", "s-1", Some(&|t: &str| "… running in the background with ID: ab12. Command running in background with ID: ab12. Output".contains(t)));
+        ext.abandoned("claude", "s-1", Some(&|_: &str| false), None);
+        ext.abandoned("codex", "s-1", None, None);
+        ext.abandoned("claude", "s-1", Some(&|t: &str| "… running in the background with ID: ab12. Command running in background with ID: ab12. Output".contains(t)), None);
         for _ in 0..200 {
             if seen.lock().unwrap().len() > 2 { break; }
             crate::rt::sleep_ms(10);
         }
-        ext.abandoned("claude", "s-1", None);
+        ext.abandoned("claude", "s-1", None, None);
         crate::rt::sleep_ms(100);
         let sent: Vec<Value> = seen.lock().unwrap().iter().skip(2).map(|m| json::parse(m.get("payload").str_or_empty()).unwrap()).collect();
         assert_eq!(sent.len(), 1, "once, and only this conversation's");
         assert_eq!((sent[0].get("tool").as_str(), sent[0].at(&["command", "id"]).as_str(), sent[0].get("conversation").as_str()), (Some("stopCommand"), Some("ab12"), Some("claude:s-1")));
+    }
+
+    #[test]
+    fn a_command_from_before_an_undo_belongs_to_the_new_conversation() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"/o/ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        let binding = obj! { "mode" => "peer", "agent" => "claude", "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+        let call = |session: &str, tool: &str, args: Value| {
+            let cx = CallCtx {
+                hub_id: "claude", agent_id: "claude", session_id: Some(session), cwd: "/stub", binding: &binding,
+                permission: Some(Arc::new(|_| Ok(PermissionDecision::Allow))),
+            };
+            let _ = ext.call(tool, &args, &cx, &Cancel::new());
+            let last = seen.lock().unwrap().last().unwrap().get("payload").str_or_empty().to_string();
+            json::parse(&last).unwrap().get("conversation").to_js_string()
+        };
+        call("s-1", "Bash", obj! { "command" => "npm start", "run_in_background" => true });
+        ext.abandoned("claude", "s-1", Some(&|_: &str| false), Some("s-2"));
+        // its computer knows it under the conversation that started it
+        assert_eq!(call("s-2", "BashOutput", obj! { "bash_id" => "ab12" }), "claude:s-1");
+        assert_eq!(call("s-2", "Read", obj! { "file_path" => "/o/ab12.txt" }), "claude:s-1");
+        assert_eq!(call("s-2", "Read", obj! { "file_path" => "/o/other.txt" }), "claude:s-2");
+        assert_eq!(call("s-3", "BashOutput", obj! { "bash_id" => "ab12" }), "claude:s-3", "nobody else gets at it");
+        ext.abandoned("claude", "s-1", None, None);
+        crate::rt::sleep_ms(100);
+        assert_eq!(seen.lock().unwrap().len(), 5, "the old conversation has none left");
+        ext.abandoned("claude", "s-2", None, None);
+        for _ in 0..200 {
+            if seen.lock().unwrap().len() > 5 { break; }
+            crate::rt::sleep_ms(10);
+        }
+        let last = json::parse(seen.lock().unwrap()[5].get("payload").str_or_empty()).unwrap();
+        assert_eq!((last.get("tool").as_str(), last.get("conversation").as_str()), (Some("stopCommand"), Some("claude:s-1")));
     }
 
     #[test]

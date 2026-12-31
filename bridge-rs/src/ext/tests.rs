@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 
 /// Serves nobody and notes which conversations it heard nobody goes on with: (session, whether each of these texts was in the part that
 /// was undone; None for all of it).
-pub(crate) struct Left { pub texts: [&'static str; 2], pub heard: Mutex<Vec<(String, Option<[bool; 2]>)>> }
+pub(crate) struct Left { pub texts: [&'static str; 2], pub heard: Mutex<Vec<(String, Option<[bool; 2]>)>>, pub heirs: Mutex<Vec<Option<String>>> }
 
 impl Left {
     pub fn host(texts: [&'static str; 2]) -> (Arc<Left>, Arc<dyn ExtensionsApi>) {
-        let left = Arc::new(Left { texts, heard: Mutex::default() });
+        let left = Arc::new(Left { texts, heard: Mutex::default(), heirs: Mutex::default() });
         let host = ExtensionHost::new(HostOptions { extensions: vec![left.clone()], state_dir: None, version: "test".into(), log: Arc::new(|_| {}), relay_command: vec![] });
         (left, host)
     }
@@ -28,7 +28,8 @@ impl Extension for Left {
     fn attach(&self, _cx: &AttachCtx) -> Result<Value, String> { Ok(Value::Null) }
     fn tools(&self, _b: &Value) -> Result<Vec<Value>, String> { Ok(vec![]) }
     fn call(&self, _tool: &str, _args: &Value, _cx: &CallCtx, _cancel: &Cancel) -> Result<Value, String> { Err("no tools".into()) }
-    fn abandoned(&self, _hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>) {
+    fn abandoned(&self, _hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>, heir: Option<&str>) {
+        self.heirs.lock().unwrap().push(heir.map(String::from));
         self.heard.lock().unwrap().push((session_id.to_string(), gone.map(|g| self.texts.map(g))));
     }
 }

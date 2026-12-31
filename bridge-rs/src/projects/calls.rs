@@ -211,7 +211,7 @@ impl Projects {
         for sid in handing { self.asker.abort(&sid, "the project was archived"); }
         for (agent, sid) in busy { if let Some(h) = self.hubs.get(&agent).filter(|h| h.is_busy(&sid)) { let _ = h.cancel(&sid); } }
         // after the turns, which could start another command
-        for (agent, sid) in conversations { if let Some(h) = self.hubs.get(&agent) { h.abandoned(&sid, None); } }
+        for (agent, sid) in conversations { if let Some(h) = self.hubs.get(&agent) { h.abandoned(&sid, None, None); } }
         Ok(r)
     }
 }

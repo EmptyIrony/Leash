@@ -58,8 +58,10 @@ pub struct WorkspaceExtension {
     started: Mutex<VecDeque<Started>>,
 }
 
+/// A command in the background. Its computer knows it under the conversation that started it (`owner`), also after an undo
+/// has handed it to another one (`conversation`).
 #[derive(Clone)]
-struct Started { conversation: String, binding: Value, id: String }
+struct Started { conversation: String, owner: String, binding: Value, id: String, file: String }
 
 /// Tools that run without an approval card: those that only read, and the one that stops a command which the same
 /// conversation started with approval. Everything else (mutating Write/Edit/Bash, and any unknown tool) is gated, so a new
@@ -302,10 +304,19 @@ impl WorkspaceExtension {
 
     fn note_started(&self, call: &ToolCall, cx: &CallCtx, answer: &Value) {
         if !call.payload.bash.as_ref().is_some_and(|b| b.background) { return; }
-        let (Some(conversation), Some(id)) = (Self::conversation(cx), render::started_id(answer)) else { return };
+        let (Some(conversation), Some((id, file))) = (Self::conversation(cx), render::started_command(answer)) else { return };
         let mut all = super::lock(&self.started);
-        all.push_back(Started { conversation, binding: cx.binding.clone(), id: id.to_string() });
+        all.push_back(Started { owner: conversation.clone(), conversation, binding: cx.binding.clone(), id: id.to_string(), file: file.to_string() });
         if all.len() > MAX_STARTED { all.pop_front(); }
+    }
+
+    /// The conversation to name to the computer: for a command or its output file the one that started it.
+    fn owner(&self, call: &ToolCall, cx: &CallCtx) -> Option<String> {
+        let conversation = Self::conversation(cx)?;
+        let (id, file) = (call.payload.command.as_ref().map(|c| &c.id), call.payload.read.as_ref().map(|r| &r.file_path));
+        let all = super::lock(&self.started);
+        let its = all.iter().find(|s| s.conversation == conversation && (Some(&s.id) == id || Some(&s.file) == file));
+        Some(its.map(|s| s.owner.clone()).unwrap_or(conversation))
     }
 
     /// Why a call about a background command cannot work on this conversation's computer.
@@ -434,7 +445,7 @@ impl Extension for WorkspaceExtension {
             Some(Err(e)) => return Ok(text_result(&e, true)),
             Some(Ok(mut c)) => {
                 if let Some(e) = self.no_background(&c, cx) { return Ok(text_result(&e, true)); }
-                c.payload.conversation = Self::conversation(cx);
+                c.payload.conversation = self.owner(&c, cx);
                 Some(c)
             }
             None => None,
@@ -444,20 +455,24 @@ impl Extension for WorkspaceExtension {
             match &call { Some(c) => self.call_peer(c, cx, cancel), None => Err(format!("unknown workspace tool: {}", tool)) }
         } else {
             let client = self.client.as_ref().ok_or("static remote workspace is not configured")?;
-            client.call_tool(tool, args, Self::conversation(cx).as_deref(), cancel)
+            let conversation = call.as_ref().map_or_else(|| Self::conversation(cx), |c| c.payload.conversation.clone());
+            client.call_tool(tool, args, conversation.as_deref(), cancel)
         }?;
         if let Some(c) = &call { self.note_started(c, cx, &answer); }
         Ok(answer)
     }
 
     /// The commands such a conversation left in the background are stopped: no agent can ask about them any more, and the
-    /// user does not see them. A computer that is offline is not reached; there they end at their time limit.
-    fn abandoned(&self, hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>) {
+    /// user does not see them. Those that started before the undone part go on and belong to `heir`. A computer that is
+    /// offline is not reached; there they end at their time limit.
+    fn abandoned(&self, hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>, heir: Option<&str>) {
         let conversation = format!("{}:{}", hub_id, session_id);
         let mut chosen = Vec::new();
-        super::lock(&self.started).retain(|s| {
-            let stop = s.conversation == conversation && gone.is_none_or(|g| g(&render::started_line(&s.id)));
+        super::lock(&self.started).retain_mut(|s| {
+            if s.conversation != conversation { return true; }
+            let stop = gone.is_none_or(|g| g(&render::started_line(&s.id)));
             if stop { chosen.push(s.clone()); }
+            else if let Some(h) = heir { s.conversation = format!("{}:{}", hub_id, h); }
             !stop
         });
         if chosen.is_empty() { return; }
@@ -466,11 +481,11 @@ impl Extension for WorkspaceExtension {
             for s in chosen {
                 let args = obj! { "shell_id" => s.id.as_str() };
                 if !Self::is_peer_binding(&s.binding) {
-                    if let Some(c) = &client { let _ = c.call_tool("KillShell", &args, Some(&s.conversation), &Cancel::new()); }
+                    if let Some(c) = &client { let _ = c.call_tool("KillShell", &args, Some(&s.owner), &Cancel::new()); }
                     continue;
                 }
                 let (Some(peers), Ok(mut call)) = (&peers, args::parse("KillShell", &args)) else { continue };
-                call.payload.conversation = Some(s.conversation);
+                call.payload.conversation = Some(s.owner);
                 let (peer_id, root) = (s.binding.get("peerId").str_or_empty(), s.binding.get("root").as_str());
                 let _ = peers.call_peer_typed(peer_id, WorkspaceRequestKind::WorkspaceTool, root, protocol::to_value(&call.payload), STOP_TIMEOUT_MS, None);
             }
