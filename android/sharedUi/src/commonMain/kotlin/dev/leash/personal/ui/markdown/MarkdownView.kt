@@ -52,7 +52,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -112,7 +111,6 @@ fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color 
                 val style = SpanStyle(
                     color = if (s.code) c.codeInk else baseColor,
                     fontWeight = if (s.bold) FontWeight.SemiBold else null,
-                    fontStyle = if (s.italic) FontStyle.Italic else null,
                     textDecoration = if (s.strike) TextDecoration.LineThrough else null,
                     fontFamily = if (s.code) FontFamily.Monospace else null,
                     fontSize = if (s.code) 0.92.em else androidx.compose.ui.unit.TextUnit.Unspecified,
@@ -128,6 +126,7 @@ fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color 
                     else -> emit()
                 }
             }
+            addScriptAwareItalics(spans)
         }
     }
 }

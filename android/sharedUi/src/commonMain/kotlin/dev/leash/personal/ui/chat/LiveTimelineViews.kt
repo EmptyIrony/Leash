@@ -51,7 +51,6 @@ import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.ToastCenter
-import dev.leash.personal.ui.design.italic
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.tabular
@@ -60,6 +59,7 @@ import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.markdown.InlineText
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
 import dev.leash.personal.ui.markdown.rememberInline
+import dev.leash.personal.ui.markdown.withScriptAwareItalics
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copied
@@ -122,6 +122,7 @@ fun ThoughtRow(
     val shown = remember(displayed, live) { if (live) MarkdownStreamSanitizer.sanitizeInline(displayed) else displayed }
     val ink = if (dimForTranslation) c.thoughtInk.copy(alpha = 0.78f) else c.thoughtInk
     val annotated = rememberInline(shown, openFile, baseColor = ink)
+    val italicAnnotated = remember(annotated) { annotated.withScriptAwareItalics() }
 
     Box(modifier.fillMaxWidth()) {
         Row(
@@ -143,8 +144,8 @@ fun ThoughtRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (shown.isNotEmpty()) {
                     InlineText(
-                        text = annotated,
-                        style = Leash.type.subheadline.italic().copy(fontSize = 14.sp, lineHeight = 20.sp),
+                        text = italicAnnotated,
+                        style = Leash.type.subheadline.copy(fontSize = 14.sp, lineHeight = 20.sp),
                         color = ink,
                     )
                 }

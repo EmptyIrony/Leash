@@ -96,6 +96,8 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("project-task-detail", content = { ProjectScreens.TaskDetail(it) }),
     ScreenSpec("project-notes-card", content = { ProjectScreens.NoteCards(it) }),
     ScreenSpec("project-thread-flight", content = { ProjectScreens.ThreadFlightFrames(it) }),
+    // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
+    ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

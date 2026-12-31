@@ -216,6 +216,7 @@ data class LeashTypography(
 fun TextStyle.medium() = copy(fontWeight = FontWeight.Medium)
 fun TextStyle.semibold() = copy(fontWeight = FontWeight.SemiBold)
 fun TextStyle.bold() = copy(fontWeight = FontWeight.Bold)
+/** Whole-style italic (Latin-only chrome). For prose that may contain CJK, use `withScriptAwareItalics()` instead. */
 fun TextStyle.italic() = copy(fontStyle = FontStyle.Italic)
 /** This style with its size following the system font scale only up to [max] (fixed-height chrome like the top bar). */
 @Composable

@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,13 +41,13 @@ import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.bold
-import dev.leash.personal.ui.design.italic
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.tabular
+import dev.leash.personal.ui.markdown.withScriptAwareItalics
 
 /**
  * The user's message: accent-tinted bubble, tail corner bottom-end, ≥ 48 dp free on its leading side. [selectable]
@@ -242,7 +243,7 @@ fun StepRow(
 ) {
     val c = Leash.colors
     val style = when (kind) {
-        StepKind.Thought -> Leash.type.footnote.italic().copy(color = c.thoughtInk)
+        StepKind.Thought -> Leash.type.footnote.copy(color = c.thoughtInk)
         StepKind.Note -> Leash.type.footnote.copy(color = c.textSecondary)
         StepKind.Command, StepKind.Edit -> Leash.type.mono.copy(color = c.textPrimary)
         StepKind.Other -> Leash.type.footnote.copy(color = c.textPrimary)
@@ -260,8 +261,16 @@ fun StepRow(
                 Modifier.padding(top = if (kind == StepKind.Thought || kind == StepKind.Note) 2.dp else 0.dp).size(16.dp),
                 tint = if (kind == StepKind.Thought) c.thoughtInk.copy(alpha = 0.72f) else c.textTertiary,
             )
-            if (annotatedTitle != null) Text(annotatedTitle, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-            else Text(title, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            if (kind == StepKind.Thought) {
+                val thoughtText = remember(annotatedTitle, title) {
+                    annotatedTitle?.withScriptAwareItalics() ?: title.withScriptAwareItalics()
+                }
+                Text(thoughtText, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            } else if (annotatedTitle != null) {
+                Text(annotatedTitle, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            } else {
+                Text(title, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (adds != null) Text("+$adds", style = Leash.type.monoSmall, color = c.success)
                 if (dels != null) Text("−$dels", style = Leash.type.monoSmall, color = c.danger)
