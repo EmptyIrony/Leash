@@ -479,9 +479,10 @@ impl Workspace {
     }
 
     /// Resolves a path relative to the root or absolute, canonicalizing the nearest existing
-    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink.
+    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink. A link is
+    /// read before anything follows it: it could lead to another computer (inside.rs).
     fn resolve(&self, input: &str) -> Result<PathBuf, String> {
-        let candidate = self.locate(input)?;
+        let candidate = inside::without_links(&self.locate(input)?).ok_or_else(|| format!("path escapes workspace root: {}", input))?;
         let mut probe = candidate.clone();
         let mut missing: Vec<std::ffi::OsString> = Vec::new();
         loop {

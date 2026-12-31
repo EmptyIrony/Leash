@@ -84,20 +84,28 @@ internal object DesktopLocalPaths {
 
     /**
      * `name`, written in the folder `dir` (which is free of links), wherever it is on this computer; refused when the way
-     * leads to another one.
+     * leads to another one, or over a link while `links` are not allowed.
      */
-    fun findLocal(name: String, dir: Path, home: Path? = null): Place = runCatching {
-        var todo = local(name, dir, home) ?: return refused
-        var links = 0
-        while (true) {
+    fun findLocal(name: String, dir: Path, home: Path? = null, links: Boolean = true): Place = runCatching {
+        val named = local(name, dir, home) ?: return refused
+        val path = withoutLinks(named)?.takeIf { links || it == named } ?: return refused
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) Place(path, there = true) else missing
+    }.getOrDefault(refused)
+
+    /**
+     * Where the absolute `path`, which this computer spelled out, leads: the same without a link in it, whether or not
+     * anything is there. Null when a link leads to another computer or round in circles.
+     */
+    fun withoutLinks(path: Path): Path? = runCatching {
+        var todo = path
+        repeat(MAX_LINKS) {
             // from the top of its disk, step by step, up to the first link
-            val link = (1..todo.nameCount).map { todo.root.resolve(todo.subpath(0, it)) }.firstOrNull { Files.isSymbolicLink(it) } ?: break
-            if (++links > MAX_LINKS) return refused
-            val target = local(Files.readSymbolicLink(link).toString(), link.parent, null) ?: return refused
+            val link = (1..todo.nameCount).map { todo.root.resolve(todo.subpath(0, it)) }.firstOrNull { Files.isSymbolicLink(it) } ?: return todo
+            val target = local(Files.readSymbolicLink(link).toString(), link.parent, null) ?: return null
             todo = if (link == todo) target else target.resolve(link.relativize(todo))
         }
-        if (Files.exists(todo, LinkOption.NOFOLLOW_LINKS)) Place(todo, there = true) else missing
-    }.getOrDefault(refused)
+        null
+    }.getOrNull()
 
     private fun local(name: String, dir: Path, home: Path?): Path? {
         val s = slashes(name)

@@ -71,5 +71,11 @@ class DesktopLocalPathsTest {
         )
         // refused on Windows; elsewhere Java reads the link as the plain path /host.invalid/share
         assertNull(DesktopLocalPaths.findLocal("folder/x.md", within).file)
+        assertTrue("no link at all", DesktopLocalPaths.findLocal("good", within, links = false).let { it.there && it.file == null })
+        assertEquals(within.resolve("docs/x.md"), DesktopLocalPaths.findLocal("docs/x.md", within, links = false).file)
+        assertEquals(
+            listOf(within.resolve("docs/new/x.md"), top.resolve("out.md"), within.resolve("docs/y.md"), null),
+            listOf("whole/new/x.md", "out", "nothing", "round").map { DesktopLocalPaths.withoutLinks(within.resolve(it)) },
+        )
     }
 }

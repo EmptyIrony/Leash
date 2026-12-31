@@ -81,17 +81,23 @@ pub(super) fn find(steps: &[String], within: &Path, alias: Option<&Path>) -> Pla
 /// `name`, written in the folder `dir` (which is free of links), wherever it is on this computer; refused when the way leads
 /// to another one.
 pub(super) fn find_local(name: &str, dir: &Path, home: Option<&Path>) -> Place {
-    let Some(mut path) = local(name, dir, home) else { return Place::Refused };
-    for _ in 0..=MAX_LINKS {
-        match first_link(&path) {
-            None => return if fs::symlink_metadata(&path).is_ok() { Place::At(path) } else { Place::Missing },
-            Some((link, rest)) => {
-                let Some(target) = link_target(&link).and_then(|t| local(&t, link.parent()?, None)) else { return Place::Refused };
-                path = if rest.as_os_str().is_empty() { target } else { target.join(rest) };
-            }
-        }
+    match local(name, dir, home).and_then(|p| without_links(&p)) {
+        None => Place::Refused,
+        Some(p) if fs::symlink_metadata(&p).is_ok() => Place::At(p),
+        Some(_) => Place::Missing,
     }
-    Place::Refused
+}
+
+/// Where the absolute `path`, which this computer spelled out, leads: the same without a link in it, whether or not anything
+/// is there. None when a link leads to another computer or round in circles.
+pub(super) fn without_links(path: &Path) -> Option<PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..=MAX_LINKS {
+        let Some((link, rest)) = first_link(&path) else { return Some(path) };
+        let target = local(&link_target(&link)?, link.parent()?, None)?;
+        path = if rest.as_os_str().is_empty() { target } else { target.join(rest) };
+    }
+    None
 }
 
 /// From the top of the disk, step by step, up to the first link; and the way on from there.
@@ -218,6 +224,9 @@ mod tests {
             ("good", x()), ("../out.md", Place::At(top.join("out.md"))), (out.as_str(), Place::At(top.join("out.md"))), ("docs/up/x.md", x()), ("docs/y.md", Place::Missing),
             ("docs/../good", Place::Refused), ("folder/x.md", Place::Refused), ("//host.invalid/x", Place::Refused), ("round", Place::Refused),
         ] { assert_eq!(find_local(name, &within, None), place, "{}", name); }
+        for (name, to) in [
+            ("whole/new/x.md", Some(within.join("docs/new/x.md"))), ("out", Some(top.join("out.md"))), ("nothing", Some(within.join("docs/y.md"))), ("round", None), ("folder/x.md", None),
+        ] { assert_eq!(without_links(&within.join(name)), to, "{}", name); }
         let _ = fs::remove_dir_all(&top);
     }
 }
