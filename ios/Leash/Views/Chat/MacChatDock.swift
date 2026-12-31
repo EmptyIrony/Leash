@@ -182,6 +182,7 @@ struct MacChatDock: View {
                         Spacer(minLength: 0)
                         MacLiveTelemetryPill(store: store, compact: detailWidth < 480, onOpenUsage: onOpenUsage)
                             .id(store.sessionId)
+                            .macThreadCapsuleAnchor(sessionId: store.sessionId)
                             .glassEffectID("telemetry.\(store.sessionId)", in: glassNS)
                             .glassEffectTransition(.materialize)
                         Spacer(minLength: 0)

@@ -51,6 +51,13 @@ private struct MacProjectColumns: View {
 
     @State private var dragStart: CGFloat?
     @State private var dragPaneWidth: CGFloat?
+    @State private var threads = MacProjectThreadCoordinator()
+    @State private var transcriptPinned = true
+    @State private var chatSideMargin: CGFloat = 24
+    @State private var chatLiveRowIDs: Set<AnyHashable> = []
+    @State private var stageSize: CGSize = .zero
+    @Environment(\.isWindowVisible) private var windowVisible
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var prefs: MacProjectPanePrefs { .shared }
     private var side: Bool { layout.kind == .side }
     private var stacked: Bool { layout.kind == .stacked }
@@ -64,13 +71,49 @@ private struct MacProjectColumns: View {
     }
     private var showsPane: Bool { layout.kind != .paging || !state.showsCoordinator }
 
+    private var threadContext: MacProjectThreadCoordinator.Context {
+        MacProjectThreadCoordinator.Context(
+            projectId: project.id,
+            coordinatorSessionId: project.coordinator.sessionId,
+            isOpen: state.isOpen && state.projectId == project.id,
+            isWindowVisible: windowVisible,
+            layoutKind: layout.kind,
+            paneMode: state.paneMode,
+            tab: state.tab,
+            taskId: state.taskId,
+            transcriptPinned: transcriptPinned,
+            reduceMotion: reduceMotion,
+            stageSize: stageSize,
+            isDraggingDivider: dragStart != nil || dragPaneWidth != nil,
+            sideMargin: chatSideMargin,
+            liveRowIDs: chatLiveRowIDs
+        )
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             MacProjectsStaleBanner()
             strip
-            GeometryReader { geo in columns(size: geo.size) }
+            GeometryReader { geo in
+                columns(size: geo.size)
+                    .onChange(of: geo.size, initial: true) { _, next in stageSize = next }
+            }
         }
         .animation(Motion.layout, value: project.counts.waiting)
+        .onAppear {
+            threads.updateProject(project)
+            threads.updateContext(threadContext)
+            threads.startListening()
+        }
+        .onDisappear {
+            threads.stopListening()
+        }
+        .onChange(of: project) { _, next in
+            threads.updateProject(next)
+        }
+        .onChange(of: threadContext) { _, next in
+            threads.updateContext(next)
+        }
         .onChange(of: layout.kind) { _, _ in
             dragStart = nil
             dragPaneWidth = nil
@@ -78,27 +121,68 @@ private struct MacProjectColumns: View {
     }
 
     private func columns(size: CGSize) -> some View {
-        MacProjectSplit(side: side) {
-            if showsChat {
-                MacProjectCoordinatorColumn(project: project, state: state)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .environment(\.isLiveResizing, dragPaneWidth != nil)
-                    .transition(.opacity)
-                    .splitPart(.coordinator)
-            } else if stacked {
-                MacProjectCoordinatorBar(project: project) {
-                    withAnimation(Motion.layout) { state.paneMode = .split }
+        ZStack(alignment: .topLeading) {
+            // 1. Background layer below the thread flights (canvas is behind workspace; pane sunken ground matches MacProjectSplit).
+            MacProjectSplit(side: side) {
+                if showsChat {
+                    Color.clear.splitPart(.coordinator)
+                } else if stacked {
+                    Color.clear.splitPart(.coordinator, length: MacProjectCoordinatorBar.height)
                 }
-                .transition(.opacity)
-                .splitPart(.coordinator, length: MacProjectCoordinatorBar.height)
+                if side {
+                    Color.clear.splitPart(.divider, length: 1)
+                } else if stacked, state.paneMode == .split {
+                    Color.clear.splitPart(.divider, length: MacVerticalSplitHandle.height)
+                } else if stacked {
+                    Color.clear.splitPart(.divider, length: 1)
+                }
+                if showsPane {
+                    Theme.macSunkenBg.splitPart(.pane, length: paneLength(size))
+                }
             }
-            divider(size: size)
-            if showsPane {
-                MacProjectPane(project: project, state: state, layout: layout)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            // 2. Thread flights: above the backgrounds, below all conversation & pane text/cards/controls.
+            MacProjectThreadOverlay(coordinator: threads)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            // 3. Foreground content with transparent backgrounds.
+            MacProjectSplit(side: side) {
+                if showsChat {
+                    MacProjectCoordinatorColumn(
+                        project: project,
+                        state: state,
+                        threadProbe: threads.transcriptProbe,
+                        onThreadMetrics: { pinned, margin, liveIDs in
+                            transcriptPinned = pinned
+                            chatSideMargin = margin
+                            chatLiveRowIDs = liveIDs
+                        }
+                    )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .environment(\.isLiveResizing, dragPaneWidth != nil)
+                        .transition(.opacity)
+                        .splitPart(.coordinator)
+                } else if stacked {
+                    MacProjectCoordinatorBar(project: project) {
+                        withAnimation(Motion.layout) { state.paneMode = .split }
+                    }
                     .transition(.opacity)
-                    .splitPart(.pane, length: paneLength(size))
+                    .splitPart(.coordinator, length: MacProjectCoordinatorBar.height)
+                }
+                divider(size: size)
+                if showsPane {
+                    MacProjectPane(project: project, state: state, layout: layout, drawsBackground: false)
+                        .transition(.opacity)
+                        .splitPart(.pane, length: paneLength(size))
+                }
             }
         }
+        .coordinateSpace(name: MacProjectThreadSpace.name)
+        .environment(\.macProjectThreads, threads)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
     }
@@ -204,6 +288,8 @@ private struct MacProjectColumns: View {
 private struct MacProjectCoordinatorColumn: View {
     let project: Project
     let state: MacProjectsState
+    var threadProbe: MacTranscriptThreadProbe? = nil
+    var onThreadMetrics: ((Bool, CGFloat, Set<AnyHashable>) -> Void)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(MacNavigation.self) private var navigation
@@ -218,7 +304,10 @@ private struct MacProjectCoordinatorColumn: View {
                 openSession: { router.openSession($0) },
                 embedded: true,
                 onOpenUsage: { openUsage() },
-                voiceToggleTick: state.isMain ? navigation.voiceToggleTick : 0
+                voiceToggleTick: state.isMain ? navigation.voiceToggleTick : 0,
+                transparentCanvas: true,
+                threadProbe: threadProbe,
+                onThreadMetrics: onThreadMetrics
             )
             .onChange(of: sid, initial: true) { _, sid in MacLinkMenu.sessionId = sid }
         } else {

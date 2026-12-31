@@ -11,6 +11,7 @@ struct MacProjectTaskList: View {
     /// nil until the user folds or unfolds it: it is open once everything is done.
     @State private var doneOpen: Bool?
     @State private var showsAllDone = false
+    @Environment(\.macProjectThreads) private var threads
 
     private static let doneShown = 5
     private static let shortHeight: CGFloat = 360
@@ -34,6 +35,13 @@ struct MacProjectTaskList: View {
             case .coordinator: "coordinator"
             case .waiting(let t, _), .task(let t, _): "task." + t.id
             case .more: "more"
+            }
+        }
+
+        var taskId: String? {
+            switch self {
+            case .waiting(let t, _), .task(let t, _): t.id
+            case .header, .coordinator, .more: nil
             }
         }
     }
@@ -74,7 +82,7 @@ struct MacProjectTaskList: View {
                     VStack(alignment: .leading, spacing: 8) { top }
                     ForEach(rows) { row in
                         view(row)
-                            .transition(Motion.reveal)
+                            .transition(threads?.isTaskStaged(row.taskId) == true ? .identity : Motion.reveal)
                     }
                 }
                 .padding(12)
@@ -82,6 +90,14 @@ struct MacProjectTaskList: View {
                 .frame(maxWidth: .infinity)
                 .animation(Motion.layout, value: rows.map(\.id))
                 .animation(Motion.layout, value: project.wakes.held)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MacProjectThreadSpace.name)) } action: { rect in
+                threads?.reportPaneViewport(rect)
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting || phase == .decelerating {
+                    threads?.interrupt()
+                }
             }
             // its Undo stands at the list's end, not over the coordinator's composer
             .projectTaskHost()
@@ -123,11 +139,15 @@ struct MacProjectTaskList: View {
         case .coordinator(let item):
             ProjectWaitCard(item: item, showsProject: false)
                 .padding(.bottom, 8)
-        case .waiting(_, let item):
-            ProjectWaitCard(item: item, showsProject: false)
-                .padding(.bottom, 8)
+        case .waiting(let task, let item):
+            MacProjectThreadRowSlot(taskId: task.id, iconOffset: CGPoint(x: 24, y: 24)) {
+                ProjectWaitCard(item: item, showsProject: false)
+                    .padding(.bottom, 8)
+            }
         case .task(let task, let first):
-            MacProjectTaskRow(project: project, task: task, divided: !first)
+            MacProjectThreadRowSlot(taskId: task.id, iconOffset: MacProjectTaskRow.iconCenterOffset) {
+                MacProjectTaskRow(project: project, task: task, divided: !first)
+            }
         case .more:
             Button("Show All") { withAnimation(Motion.layout) { showsAllDone = true } }
                 .buttonStyle(.borderless)

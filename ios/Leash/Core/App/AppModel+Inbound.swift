@@ -164,7 +164,7 @@ extension AppModel {
             if AppModel.threadSessions(teamBoard) != before { Task { await refreshSessions() } }
         case "projects":
             let before = AppModel.projectSessions(projectsBoard)
-            applyProjectsBoard(m["board"])
+            applyProjectsBoard(m["board"], live: true)
             ProjectAlerts.shared.update()
             // a conversation joined a project (or its task moved on to another one): the list marks it
             if AppModel.projectSessions(projectsBoard) != before { Task { await refreshSessions() } }

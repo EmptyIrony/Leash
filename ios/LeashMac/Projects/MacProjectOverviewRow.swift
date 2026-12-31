@@ -33,6 +33,9 @@ struct MacProjectOverviewRow: View {
     @Environment(\.projectRouter) private var router
     @State private var hovering = false
 
+    static let iconCenterOffset = CGPoint(x: MacProjectOverviewLine.inset + MacProjectOverviewLine.icon * 0.5,
+                                          y: MacProjectOverviewLine.height * 0.5)
+
     private var commands: ProjectTaskCommands { ProjectTaskCommands(project: project, task: task) }
     private var offersNext: Bool { task.status == .readyForReview && (hovering || isSelected || commands.isBusy) }
     private var isStarting: Bool { task.handoff != nil || (task.status == .working && task.sessionId == nil && !task.running) }
@@ -54,6 +57,7 @@ struct MacProjectOverviewRow: View {
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                     .fixedSize()
+                    .macThreadRowWords(task.id, line: 1)
             }
             .frame(height: MacProjectOverviewLine.height)
             ProjectTaskErrors(keys: [task.id, task.replyKey])
@@ -74,12 +78,14 @@ struct MacProjectOverviewRow: View {
         HStack(spacing: MacProjectOverviewLine.gap) {
             AgentIcon(agent: task.agent, size: 15)
                 .frame(width: MacProjectOverviewLine.icon)
+                .macThreadRowIcon(task.id)
                 .accessibilityHidden(true)
             Text(verbatim: task.title)
                 .font(Theme.MacFont.trayBody)
                 .foregroundStyle(task.status == .done ? Theme.textSecondary : Theme.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .macThreadRowWords(task.id, line: 0)
         }
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -119,6 +125,9 @@ struct MacProjectWaitingRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.projectRouter) private var router
     @State private var hovering = false
+
+    static let iconCenterOffset = CGPoint(x: MacProjectOverviewLine.inset + MacProjectOverviewLine.icon * 0.5,
+                                          y: MacProjectOverviewLine.height * 0.5)
     private var projects: ProjectsModel { .shared }
 
     private var reason: ProjectWaitReason {
