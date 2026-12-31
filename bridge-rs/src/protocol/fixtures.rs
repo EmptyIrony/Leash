@@ -659,6 +659,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             holder: Some(LockHolder { entrypoint: Some("cli".into()), pid: Some(4242) }), feature: Some(AgentFeature::ForkMidway),
             rewind: Some(RewindRefusal::BackgroundWork), size: Some(40_000_000), limit: Some(33_554_432),
             path: Some("/Users/me/game/build".into()), io: Some("EACCES".into()),
+            command: Some("npm run watch".into()),
         }),
     ];
     all.extend(project_samples());

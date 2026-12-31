@@ -1,5 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
+import dev.leash.personal.core.protocol.WorkspaceBashArgs
+import dev.leash.personal.core.protocol.WorkspaceCommandArgs
 import dev.leash.personal.core.protocol.WorkspaceContext
 import dev.leash.personal.core.protocol.WorkspaceRequestKind
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
@@ -205,7 +207,8 @@ class DesktopLocalWorkspaceTest {
             git(repo, "add", "README.md")
             git(repo, "commit", "-m", "init")
 
-            val executor = DesktopLocalWorkspaceExecutor(worktreesBase = worktrees)
+            val commands = DesktopLocalCommands(File(worktrees, "commands"))
+            val executor = DesktopLocalWorkspaceExecutor(worktreesBase = worktrees, commands = commands)
             val mcp = DesktopLocalMcpManager()
             // Notice allowedRoots ONLY contains the repo root; its managed worktrees under <base>/<proj>/<task> must still be allowed.
             val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(repo.absolutePath))
@@ -318,6 +321,27 @@ class DesktopLocalWorkspaceTest {
             val wtPathB = createdB["path"]!!.jsonPrimitive.content
             val wtBranchB = createdB["branch"]!!.jsonPrimitive.content
             File(wtPathB, "scratch.txt").writeText("dirty")
+
+            // While a command runs in it, neither merge nor a forced remove touches it.
+            val running = commands.start("claude:s1", WorkspaceBashArgs(command = "sleep 30", timeoutMs = 60_000L, maxBytes = 0, background = true), File(wtPathB).toPath().toRealPath(), "auto")
+            for ((op, end) in listOf("merge" to "", "remove" to ""","","","force"""")) {
+                val refused = executor.execute(
+                    WorkspaceRequestPush(
+                        id = "wt-busy-$op",
+                        kind = WorkspaceRequestKind.Worktree,
+                        root = wtRoot,
+                        payload = """{"op":"$op","args":[${jsonString(wtRoot)},${jsonString(wtPathB)},${jsonString(wtBranchB)}$end]}""",
+                        timeoutMs = 30_000L,
+                    ),
+                    cfg,
+                    mcp,
+                )
+                assertTrue("$op answered: ${refused.error}", refused.ok)
+                val said = json.parseToJsonElement(refused.payload!!).jsonObject
+                assertEquals("busy" to "sleep 30", said["reason"]!!.jsonPrimitive.content to said["message"]!!.jsonPrimitive.content)
+                assertTrue(File(wtPathB, "scratch.txt").exists())
+            }
+            commands.stop("claude:s1", WorkspaceCommandArgs(running.id, waitMs = 0, maxBytes = 0))
 
             val forceRm = executor.execute(
                 WorkspaceRequestPush(

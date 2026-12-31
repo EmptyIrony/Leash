@@ -307,6 +307,10 @@ impl ExtensionsApi for ExtensionHost {
         self.save(&mut st);
     }
 
+    fn abandoned(&self, hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>) {
+        for e in &self.exts { e.abandoned(hub_id, session_id, gone); }
+    }
+
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool {
         self.st.lock().unwrap().servers.values().any(|e| e.hub_id == hub_id && e.session_id.as_deref() == Some(session_id) && e.ext.name() == name)
     }

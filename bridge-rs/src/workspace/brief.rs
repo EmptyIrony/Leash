@@ -29,14 +29,14 @@ pub fn unread(why: &str, set: WorkspaceInstructionSet) -> String {
 pub fn text(c: &WorkspaceContext, set: WorkspaceInstructionSet) -> String {
     let mut out = format!("# The workspace's computer\n- Workspace folder, where every command starts: `{}`\n- System: {}\n- Shell of `Bash`: {}\n", one_line(&c.root), one_line(&c.system), shell(c));
     match &c.git {
-        None => out.push_str("- The workspace folder is not in a git repository.\n"),
+        None => out.push_str("- The workspace folder is not in a git repository, or git's own files lead to another computer and were not read.\n"),
         Some(g) => {
             let _ = writeln!(out, "- Git branch: {}", g.branch.as_deref().map(one_line).unwrap_or_else(|| "none (detached HEAD)".into()));
             match &g.status {
-                None => out.push_str("- Git status: not known, git took too long.\n"),
+                None => out.push_str("- Git status: left out. The repository's own configuration names a program that git status would run, or git took too long.\n"),
                 Some(s) if s.is_empty() => out.push_str("- Git status: clean\n"),
                 Some(s) => {
-                    let _ = writeln!(out, "- Git status:\n```\n{}\n```", s.join("\n").replace("```", "'''"));
+                    let _ = writeln!(out, "- Git status, from the top of the repository:\n```\n{}\n```", s.join("\n").replace("```", "'''"));
                     if g.more_status > 0 { let _ = writeln!(out, "({} more files; run git status to see them)", g.more_status); }
                 }
             }
@@ -114,6 +114,8 @@ mod tests {
         let bare = WorkspaceContext { git: None, files: vec![], omitted: vec![], ..context() };
         let t = text(&bare, WorkspaceInstructionSet::Claude);
         assert!(t.contains("not in a git repository") && !t.contains("# Instructions"));
+        let no_status = WorkspaceContext { git: Some(WorkspaceGitState { branch: None, status: None, more_status: 0, commits: vec![] }), ..context() };
+        assert!(text(&no_status, WorkspaceInstructionSet::Claude).contains("Git status: left out"));
     }
 
     #[test]

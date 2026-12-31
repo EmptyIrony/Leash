@@ -1733,6 +1733,9 @@ enum CallFailure: String, Codable, Hashable, Sendable {
     /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
     /// changed.
     case mergeConflict
+    /// Projects: a command the task started still runs in its worktree (`command`): stop it or wait for it. Nothing was
+    /// changed.
+    case commandRunning
     /// Desktop workspace peer is offline or disconnected.
     case workspaceOffline
 }
@@ -1803,8 +1806,10 @@ struct CallProblem: Codable, Hashable, Sendable {
     let path: String?
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
     let io: String?
+    /// `commandRunning`: the command, its first 200 characters.
+    let command: String?
 
-    init(kind: CallFailure, agent: String?, agentProblem: AgentProblem?, holder: LockHolder?, feature: AgentFeature?, rewind: RewindRefusal?, size: Int?, limit: Int?, path: String?, io: String?) {
+    init(kind: CallFailure, agent: String?, agentProblem: AgentProblem?, holder: LockHolder?, feature: AgentFeature?, rewind: RewindRefusal?, size: Int?, limit: Int?, path: String?, io: String?, command: String?) {
         self.kind = kind
         self.agent = agent
         self.agentProblem = agentProblem
@@ -1815,6 +1820,7 @@ struct CallProblem: Codable, Hashable, Sendable {
         self.limit = limit
         self.path = path
         self.io = io
+        self.command = command
     }
 }
 
@@ -4056,7 +4062,8 @@ enum WorkspaceShellKind: String, Codable, Hashable, Sendable {
 struct WorkspaceGitState: Codable, Hashable, Sendable {
     /// Absent: no branch is checked out.
     let branch: String?
-    /// `git status --short`, the first lines. Absent: git took too long to tell.
+    /// `git status --short` from the top of the repository, the first lines. Absent: left out, because the repository's own
+    /// configuration names a program that git status would run, or because git took too long.
     let status: [String]?
     /// How many more lines there are.
     let moreStatus: Int
@@ -4107,7 +4114,7 @@ struct WorkspaceContext: Codable, Hashable, Sendable {
     let system: String
     let shell: WorkspaceShellKind
     let shellProgram: String
-    /// Absent: the root is not in a git repository, or git did not answer.
+    /// Absent: the root is not in a git repository, or git's own files lead to another computer and were not read.
     let git: WorkspaceGitState?
     let files: [WorkspaceInstructionFile]
     /// Instruction files that were found and left out: too much text, not readable, or outside of where they may lead.

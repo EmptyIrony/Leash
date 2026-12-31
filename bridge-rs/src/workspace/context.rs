@@ -3,11 +3,12 @@
 //! desktop app does the same (DesktopLocalContext.kt).
 //!
 //! A repository decides what its instruction files say, so they may not lead anywhere: a link or an import must stay in the
-//! folder of the file, the user's own files in the user's home folder.
+//! folder of the file, the user's own files in the user's home folder. See inside.rs for how that is told.
 
-use super::wait_exit_bounded;
+use super::inside::{self, Place, plain};
+use super::{gitstate, wait_exit_bounded};
 use crate::protocol::{
-    WorkspaceContext, WorkspaceContextArgs, WorkspaceGitState, WorkspaceInstructionFile, WorkspaceInstructionScope as Scope,
+    WorkspaceContext, WorkspaceContextArgs, WorkspaceInstructionFile, WorkspaceInstructionScope as Scope,
     WorkspaceInstructionSet, WorkspaceShellKind,
 };
 use std::collections::HashSet;
@@ -15,13 +16,13 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const MAX_FILES: usize = 100;
 /// Files that import files, as deep as Claude Code goes.
 const MAX_DEPTH: usize = 5;
-const MAX_STATUS_LINES: usize = 40;
-const COMMITS: &str = "-5";
-const GIT_TIMEOUT_MS: u64 = 4_000;
+const MAX_NAME: usize = 200;
+const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
 
 pub(super) fn gather(root: &Path, home: &Path, a: &WorkspaceContextArgs) -> WorkspaceContext {
     let (files, omitted) = instruction_files(root, home, a);
@@ -30,16 +31,10 @@ pub(super) fn gather(root: &Path, home: &Path, a: &WorkspaceContextArgs) -> Work
         system: system(),
         shell: if cfg!(windows) { WorkspaceShellKind::Cmd } else { WorkspaceShellKind::Posix },
         shell_program: if cfg!(windows) { "cmd" } else { "sh" }.into(),
-        git: git_state(root),
+        git: gitstate::read(root, home),
         files,
         omitted,
     }
-}
-
-/// A path without the `\\?\` that canonical paths have on Windows.
-fn plain(p: &Path) -> String {
-    let s = p.to_string_lossy();
-    s.strip_prefix(r"\\?\").filter(|r| !r.starts_with("UNC")).unwrap_or(&s).to_string()
 }
 
 fn instruction_files(root: &Path, home: &Path, a: &WorkspaceContextArgs) -> (Vec<WorkspaceInstructionFile>, Vec<String>) {
@@ -50,46 +45,48 @@ fn instruction_files(root: &Path, home: &Path, a: &WorkspaceContextArgs) -> (Vec
     let mut folders: Vec<&Path> = root.ancestors().collect();
     folders.reverse();
     if a.instructions == WorkspaceInstructionSet::Claude {
-        let own = home.join(".claude");
-        f.take(&own.join("CLAUDE.md"), Scope::User, home, 0);
-        f.rules(&own.join("rules"), Scope::User, home, 0);
+        f.take(home, ".claude/CLAUDE.md", Scope::User, 0);
+        f.rules(home, ".claude/rules", Scope::User, 0);
         for dir in folders {
-            let found = f.take(&dir.join("CLAUDE.md"), Scope::Project, dir, 0) | f.take(&dir.join(".claude/CLAUDE.md"), Scope::Project, dir, 0);
-            if !found { f.take(&dir.join("AGENTS.md"), Scope::Project, dir, 0); }
-            f.rules(&dir.join(".claude/rules"), Scope::Project, dir, 0);
-            f.take(&dir.join("CLAUDE.local.md"), Scope::Local, dir, 0);
+            let found = f.take(dir, "CLAUDE.md", Scope::Project, 0) | f.take(dir, ".claude/CLAUDE.md", Scope::Project, 0);
+            if !found { f.take(dir, "AGENTS.md", Scope::Project, 0); }
+            f.rules(dir, ".claude/rules", Scope::Project, 0);
+            f.take(dir, "CLAUDE.local.md", Scope::Local, 0);
         }
     } else {
         let codex = a.instructions == WorkspaceInstructionSet::Codex;
-        if codex { f.take(&home.join(".codex/AGENTS.md"), Scope::User, home, MAX_DEPTH); }
-        let top = root.ancestors().find(|d| d.join(".git").exists()).unwrap_or(root);
+        if codex { f.take(home, ".codex/AGENTS.md", Scope::User, MAX_DEPTH); }
+        let top = root.ancestors().find(|d| fs::symlink_metadata(d.join(".git")).is_ok()).unwrap_or(root);
         for dir in folders.into_iter().filter(|d| d.starts_with(top)) {
-            if codex && f.take(&dir.join("AGENTS.override.md"), Scope::Project, dir, MAX_DEPTH) { continue; }
-            f.take(&dir.join("AGENTS.md"), Scope::Project, dir, MAX_DEPTH);
+            if codex && f.take(dir, "AGENTS.override.md", Scope::Project, MAX_DEPTH) { continue; }
+            f.take(dir, "AGENTS.md", Scope::Project, MAX_DEPTH);
         }
     }
     (f.files, f.omitted)
 }
 
+fn steps(name: &str) -> Vec<String> { name.split('/').map(String::from).collect() }
+
 struct Finder { home: PathBuf, max_file: usize, left: usize, files: Vec<WorkspaceInstructionFile>, omitted: Vec<String>, seen: HashSet<PathBuf> }
 
 impl Finder {
-    /// Adds the file at `path`, which must really be inside `within`, and what it imports. False when there is none.
-    fn take(&mut self, path: &Path, scope: Scope, within: &Path, depth: usize) -> bool {
-        self.take_file(path, scope, within, depth, false)
+    /// Adds the file `name` of `within`, which must really be in there, and what it imports. False when there is none.
+    fn take(&mut self, within: &Path, name: &str, scope: Scope, depth: usize) -> bool {
+        self.take_file(within, &steps(name), scope, depth, false)
     }
 
-    fn take_file(&mut self, path: &Path, scope: Scope, within: &Path, depth: usize, rule: bool) -> bool {
-        // a broken link counts as found: someone meant it to be there
-        if fs::symlink_metadata(path).is_err() { return false; }
-        let within = fs::canonicalize(within).unwrap_or_else(|_| within.to_path_buf());
-        let Some(real) = fs::canonicalize(path).ok().filter(|r| r.starts_with(&within) && r.is_file()) else {
-            self.omitted.push(plain(path));
-            return true;
+    fn take_file(&mut self, within: &Path, steps: &[String], scope: Scope, depth: usize, rule: bool) -> bool {
+        let bounds = fs::canonicalize(within).unwrap_or_else(|_| within.to_path_buf());
+        let real = match inside::find(steps, &bounds, Some(within)) {
+            Place::Missing => return false,
+            Place::At(real) if real.is_file() => Some(real),
+            _ => None,
         };
-        if self.seen.contains(&real) { return true; }
-        let Some(text) = read_text(&real, self.max_file).filter(|_| self.left > 0 && self.files.len() < MAX_FILES) else {
-            self.omitted.push(plain(path));
+        if real.as_ref().is_some_and(|r| self.seen.contains(r)) { return true; }
+        let path = plain(&steps.iter().fold(within.to_path_buf(), |p, s| p.join(s)));
+        let room = self.left > 0 && self.files.len() < MAX_FILES;
+        let Some((real, text)) = real.filter(|_| room).and_then(|r| read_text(&r, self.max_file).map(|t| (r, t))) else {
+            self.omitted.push(path);
             return true;
         };
         self.seen.insert(real);
@@ -97,25 +94,30 @@ impl Finder {
         let imports = if depth < MAX_DEPTH { imports(&text) } else { vec![] };
         let (text, cut) = shortened(text.trim(), self.max_file.min(self.left));
         self.left -= text.chars().count();
-        if !text.is_empty() { self.files.push(WorkspaceInstructionFile { path: plain(path), scope, text, cut, only_for }); }
-        let dir = path.parent().unwrap_or(path).to_path_buf();
+        if !text.is_empty() { self.files.push(WorkspaceInstructionFile { path, scope, text, cut, only_for }); }
         for i in imports {
-            let target = match i.strip_prefix("~/") { Some(rest) => self.home.join(rest), None => dir.join(&i) };
-            self.take_file(&target, scope, &within, depth + 1, false);
+            match inside::below(&i, &steps[..steps.len() - 1], &bounds, Some(&self.home), Some(within)) {
+                Some(target) if !target.is_empty() => { self.take_file(within, &target, scope, depth + 1, false); }
+                // words with an @ are often no files: a name, a package
+                _ if i.rsplit(['/', '\\']).next().unwrap_or("").contains('.') => self.omitted.push(i.chars().take(MAX_NAME).collect()),
+                _ => {}
+            }
         }
         true
     }
 
-    /// Every `.md` under a rules folder.
-    fn rules(&mut self, dir: &Path, scope: Scope, within: &Path, depth: usize) {
-        let Ok(entries) = fs::read_dir(dir) else { return };
-        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths.into_iter().take(MAX_FILES) {
+    /// Every `.md` under the rules folder `name` of `within`.
+    fn rules(&mut self, within: &Path, name: &str, scope: Scope, depth: usize) {
+        let bounds = fs::canonicalize(within).unwrap_or_else(|_| within.to_path_buf());
+        let Place::At(dir) = inside::find(&steps(name), &bounds, Some(within)) else { return };
+        let mut entries: Vec<_> = fs::read_dir(dir).into_iter().flatten().flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries.into_iter().take(MAX_FILES) {
+            let entry = format!("{}/{}", name, e.file_name().to_string_lossy());
             // a linked folder is not entered: links to a parent go round in circles
-            let folder = fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir());
-            if folder && depth < MAX_DEPTH { self.rules(&p, scope, within, depth + 1); }
-            else if !folder && p.extension().is_some_and(|x| x == "md") { self.take_file(&p, scope, within, 0, true); }
+            let folder = e.file_type().is_ok_and(|t| t.is_dir());
+            if folder && depth < MAX_DEPTH { self.rules(within, &entry, scope, depth + 1); }
+            else if !folder && entry.ends_with(".md") { self.take_file(within, &steps(&entry), scope, 0, true); }
         }
     }
 }
@@ -176,48 +178,38 @@ fn imports(text: &str) -> Vec<String> {
 }
 
 fn system() -> String {
-    let said = if cfg!(windows) { output("cmd", &["/C", "ver"], Path::new(".")) } else { output("uname", &["-srm"], Path::new("/")) };
+    let limit = Duration::from_secs(4);
+    let said = if cfg!(windows) { output("cmd", &["/C", "ver"], Path::new("."), &[], limit) } else { output("uname", &["-srm"], Path::new("/"), &[], limit) };
     said.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| std::env::consts::OS.to_string())
 }
 
-fn git_state(root: &Path) -> Option<WorkspaceGitState> {
-    if !root.ancestors().any(|d| d.join(".git").exists()) { return None; }
-    let lines = |s: String| s.lines().map(String::from).collect::<Vec<_>>();
-    let mut status = git(root, &["status", "--short", "--untracked-files=normal"]).map(lines);
-    let more_status = status.as_ref().map(|s| s.len().saturating_sub(MAX_STATUS_LINES)).unwrap_or(0) as u64;
-    if let Some(s) = &mut status { s.truncate(MAX_STATUS_LINES); }
-    Some(WorkspaceGitState {
-        branch: git(root, &["symbolic-ref", "--short", "-q", "HEAD"]).map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
-        status,
-        more_status,
-        commits: git(root, &["log", COMMITS, "--no-show-signature", "--format=%h %s"]).map(lines).unwrap_or_default().iter().map(|l| shortened(l, 200).0).collect(),
-    })
-}
-
-/// git that only looks: it takes no lock, starts no file watcher and asks nothing.
-fn git(root: &Path, args: &[&str]) -> Option<String> {
-    let mut all = vec!["--no-optional-locks", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "color.ui=false"];
-    all.extend(args);
-    output("git", &all, root)
-}
-
-/// What a program writes when it ends well and in time.
-fn output(program: &str, args: &[&str], dir: &Path) -> Option<String> {
+/// What a program writes when it ends well and in time. `env` sets variables, or takes them away.
+pub(super) fn output(program: &str, args: &[&str], dir: &Path, env: &[(&str, Option<&str>)], limit: Duration) -> Option<String> {
     let mut c = Command::new(program);
-    c.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    for (name, value) in env {
+        match value { Some(v) => c.env(name, v), None => c.env_remove(name) };
+    }
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
     let mut child = c.spawn().ok()?;
     let out = child.stdout.take()?;
     let reading = std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let _ = out.take(1024 * 1024).read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
+        let _ = out.take(MAX_OUTPUT + 1).read_to_end(&mut bytes);
+        bytes
     });
-    let status = wait_exit_bounded(&mut child, GIT_TIMEOUT_MS).ok().flatten();
+    let status = wait_exit_bounded(&mut child, limit.as_millis() as u64).ok().flatten();
     if status.is_none() { let _ = child.kill(); let _ = child.wait(); }
+    if !status?.success() { return None; }
+    // a program it left behind can hold the pipe open for ever: then the thread stays, and nobody waits for it
+    let until = Instant::now() + Duration::from_secs(1);
+    while !reading.is_finished() {
+        if Instant::now() > until { return None; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let said = reading.join().ok()?;
-    status?.success().then_some(said)
+    (said.len() as u64 <= MAX_OUTPUT).then(|| String::from_utf8_lossy(&said).into_owned())
 }
 
 #[cfg(test)]
@@ -296,19 +288,34 @@ mod tests {
     }
 
     #[test]
-    fn the_state_of_the_repository() {
-        let t = Tree::new(&[("up/proj/a.txt", "a")]);
-        let dir = t.0.join("up/proj");
-        assert!(git_state(&dir).is_none());
-        let run = |args: &[&str]| assert!(Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args).current_dir(&dir).output().unwrap().status.success());
-        run(&["init", "-q", "-b", "trunk"]);
-        run(&["add", "."]);
-        run(&["commit", "-q", "-m", "first"]);
-        for i in 0..45 { fs::write(dir.join(format!("n{:02}.txt", i)), "").unwrap(); }
-        let g = git_state(&dir).unwrap();
-        assert_eq!((g.branch.as_deref(), g.more_status, g.commits.len()), (Some("trunk"), 5, 1));
-        assert_eq!((g.status.as_ref().map(|s| s.len()), g.status.as_ref().map(|s| s[0].as_str())), (Some(MAX_STATUS_LINES), Some("?? n00.txt")));
-        assert!(g.commits[0].ends_with(" first"));
-        assert!(!system().is_empty());
+    fn an_import_to_another_computer_is_not_looked_at() {
+        let named = ["//host.invalid/share/x.md", "~//host.invalid/x.md", "C:/other/x.md"];
+        let text = format!("@{}\n@docs/x.md @someone", named.join("\n@"));
+        let t = Tree::new(&[("up/proj/CLAUDE.md", &text), ("up/proj/docs/x.md", "x")]);
+        let (files, omitted) = t.read(WorkspaceInstructionSet::Claude, 1000);
+        assert_eq!(t.names(&files), ["up/proj/CLAUDE.md", "up/proj/docs/x.md"]);
+        assert_eq!(omitted, named);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_computer_is_not_followed() {
+        let t = Tree::new(&[("up/proj/.claude/x", "")]);
+        std::os::unix::fs::symlink("//host.invalid/share/x.md", t.0.join("up/proj/CLAUDE.md")).unwrap();
+        std::os::unix::fs::symlink("//host.invalid/share", t.0.join("up/proj/.claude/rules")).unwrap();
+        let (files, omitted) = t.read(WorkspaceInstructionSet::Claude, 1000);
+        assert_eq!((files.len(), omitted), (0, vec![plain(&t.0.join("up/proj/CLAUDE.md"))]));
+    }
+
+    #[test]
+    fn it_names_the_system() { assert!(!system().is_empty()); }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_left_behind_holds_nobody_up() {
+        let start = Instant::now();
+        assert_eq!(output("sh", &["-c", "sleep 20 & echo x"], Path::new("/"), &[], Duration::from_secs(5)), None);
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(output("sh", &["-c", "echo $A$HOME"], Path::new("/"), &[("A", Some("a")), ("HOME", None)], Duration::from_secs(5)).as_deref(), Some("a\n"));
     }
 }

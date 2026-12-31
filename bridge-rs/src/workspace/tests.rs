@@ -1304,7 +1304,7 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
     assert_eq!(ask.hub_id, "claude");
     assert_eq!(ask.agent_id, "claude");
     assert_eq!(ask.session_id.as_deref(), Some("s1"));
-    assert_eq!(ask.tool_call.get("title").as_str(), Some("Write denied.txt"));
+    assert_eq!(ask.tool_call.get("title").as_str(), Some("Write denied.txt (the whole file)"));
     assert_eq!(ask.tool_call.get("kind").as_str(), Some("edit"));
     assert_eq!(ask.tool_call.at(&["rawInput", "file_path"]).as_str(), Some("denied.txt"));
     assert_eq!(ask.tool_call.get("locations").idx(0).get("path").as_str(), Some("denied.txt"));
@@ -1394,7 +1394,7 @@ fn workspace_permission_payload_redacts_the_token_and_is_bounded() {
     assert!(payload.chars().count() < 20_000, "a giant Write is bounded in the card: {} chars", payload.chars().count());
     assert!(payload.contains("truncated"), "{}", payload);
     assert_eq!(ask.tool_call.at(&["rawInput", "file_path"]).as_str(), Some("tok-[redacted].txt"));
-    assert_eq!(ask.tool_call.get("title").as_str(), Some("Write tok-[redacted].txt"));
+    assert_eq!(ask.tool_call.get("title").as_str(), Some("Write tok-[redacted].txt (the whole file)"));
     // the actual tool call got the original arguments: redaction is only for the approval card
     assert_eq!(fs::read_to_string(dir.path.join(&path)).unwrap(), big);
 
@@ -1483,7 +1483,7 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
     assert_eq!(req.get("method").as_str(), Some("session/request_permission"));
     assert_eq!(req.get("agentId").as_str(), Some("claude"));
     assert_eq!(req.get("sessionId").as_str(), Some(sid.as_str()));
-    assert_eq!(req.at(&["params", "toolCall", "title"]).as_str(), Some("Write e2e1.txt"));
+    assert_eq!(req.at(&["params", "toolCall", "title"]).as_str(), Some("Write e2e1.txt (the whole file)"));
     assert_eq!(req.at(&["params", "toolCall", "kind"]).as_str(), Some("edit"));
     let kinds: Vec<String> = req.at(&["params", "options"]).items().iter().map(|o| o.get("kind").to_js_string()).collect();
     assert_eq!(kinds, ["allow_once", "allow_always", "reject_once"]);

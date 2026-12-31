@@ -25,8 +25,9 @@ use super::{CONTEXT_METHOD, WORKSPACE_SERVER};
 use crate::ext::{text_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionAsk, PermissionDecision};
 use crate::json::Value;
 use crate::protocol::{self, WorkspaceAbility, WorkspaceContext, WorkspaceContextArgs, WorkspaceInstructionSet, WorkspaceRequestKind};
-use crate::rt::Cancel;
-use std::sync::Arc;
+use crate::rt::{self, Cancel};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// Longest non-command string kept in a permission request's `rawInput` (the full arguments still go to the remote machine).
 const MAX_PERMISSION_STRING: usize = 2000;
@@ -42,6 +43,9 @@ const PEER_TOOL_TIMEOUT_MS: u64 = 120_000;
 const PEER_BASH_SLACK_MS: u64 = 10_000;
 /// A conversation waits this long at most for the project's context. A slow git gives up earlier on that computer.
 const CONTEXT_TIMEOUT_MS: u64 = 15_000;
+/// Background commands the bridge remembers to stop when nobody goes on with their conversation.
+const MAX_STARTED: usize = 200;
+const STOP_TIMEOUT_MS: u64 = 20_000;
 
 pub struct WorkspaceExtension {
     client: Option<Arc<RemoteWorkspaceClient>>,
@@ -50,7 +54,12 @@ pub struct WorkspaceExtension {
     /// Dynamic WebSocket desktop peers (always available on a running bridge).
     peers: Option<Arc<WorkspacePeers>>,
     kept: KeptTexts,
+    /// Commands that went into the background since the bridge started, oldest first; some have ended long ago.
+    started: Mutex<VecDeque<Started>>,
 }
+
+#[derive(Clone)]
+struct Started { conversation: String, binding: Value, id: String }
 
 /// Tools that run without an approval card: those that only read, and the one that stops a command which the same
 /// conversation started with approval. Everything else (mutating Write/Edit/Bash, and any unknown tool) is gated, so a new
@@ -65,6 +74,16 @@ fn clip_chars(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     out.push('…');
     out
+}
+
+/// A long path keeps its start and, more important, its file name.
+fn clip_path(path: &str, max: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max { return path.to_string(); }
+    let name = chars.iter().rev().take_while(|c| !matches!(c, '/' | '\\')).count();
+    let end = (name + 1).max(max / 2).min(max - 1);
+    let start = max - 1 - end;
+    format!("{}…{}", chars[..start].iter().collect::<String>(), chars[chars.len() - end..].iter().collect::<String>())
 }
 
 /// `Tools` of the CLI before it took Claude Code's argument names: its Read asks for `path`.
@@ -83,7 +102,7 @@ fn command_preview(command: &str) -> String {
 impl WorkspaceExtension {
     /// Static remote workspace (PR #6 CLI/config mode).
     pub fn new(client: Arc<RemoteWorkspaceClient>, agents: Option<Vec<String>>) -> WorkspaceExtension {
-        WorkspaceExtension { client: Some(client), agents, peers: None, kept: KeptTexts::default() }
+        WorkspaceExtension { client: Some(client), agents, peers: None, kept: KeptTexts::default(), started: Mutex::default() }
     }
 
     /// Full workspace extension: supports per-session desktop peers over WebSocket, plus an optional static fallback.
@@ -92,7 +111,7 @@ impl WorkspaceExtension {
         agents: Option<Vec<String>>,
         peers: Arc<WorkspacePeers>,
     ) -> WorkspaceExtension {
-        WorkspaceExtension { client, agents, peers: Some(peers), kept: KeptTexts::default() }
+        WorkspaceExtension { client, agents, peers: Some(peers), kept: KeptTexts::default(), started: Mutex::default() }
     }
 
     /// Remember in `dir` what each conversation was told when it was opened (kept.rs).
@@ -147,10 +166,12 @@ impl WorkspaceExtension {
     fn permission_tool_call(&self, tool: &str, args: &Value) -> Value {
         let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
         let path = args.get("file_path").as_str().map(str::trim).filter(|p| !p.is_empty())
-            .map(|p| clip_chars(&self.redact(p), MAX_TITLE_CHARS));
+            .map(|p| clip_path(&self.redact(p), MAX_TITLE_CHARS));
+        // The title is the tool call's own English text, as every harness writes it (claude-agent-acp: "Read a.rs (from line
+        // 5)"), and the apps show it as it comes. It is no message of Leash's that they would word themselves.
         let title = match tool {
-            "Write" | "Edit" => format!("{} {}", tool, path.as_deref().unwrap_or("(unknown path)")),
-            "Bash" if args.get("run_in_background").to_js_string() == "true" => format!("Run in the background: {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
+            "Write" | "Edit" => cards::change_title(tool, path.as_deref().unwrap_or("(unknown path)"), args),
+            "Bash" if cards::in_background(args) => format!("Run in the background: {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             "Bash" => format!("Run {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             _ => format!("Run {}", tool),
         };
@@ -278,6 +299,14 @@ impl WorkspaceExtension {
 
     /// Who background commands and their output belong to. Session ids are only unique within one agent.
     fn conversation(cx: &CallCtx) -> Option<String> { cx.session_id.map(|s| format!("{}:{}", cx.hub_id, s)) }
+
+    fn note_started(&self, call: &ToolCall, cx: &CallCtx, answer: &Value) {
+        if !call.payload.bash.as_ref().is_some_and(|b| b.background) { return; }
+        let (Some(conversation), Some(id)) = (Self::conversation(cx), render::started_id(answer)) else { return };
+        let mut all = super::lock(&self.started);
+        all.push_back(Started { conversation, binding: cx.binding.clone(), id: id.to_string() });
+        if all.len() > MAX_STARTED { all.pop_front(); }
+    }
 
     /// Why a call about a background command cannot work on this conversation's computer.
     fn no_background(&self, call: &ToolCall, cx: &CallCtx) -> Option<String> {
@@ -411,13 +440,41 @@ impl Extension for WorkspaceExtension {
             None => None,
         };
         self.approve(tool, args, cx, cancel)?;
-        if peer {
-            return match &call { Some(c) => self.call_peer(c, cx, cancel), None => Err(format!("unknown workspace tool: {}", tool)) };
-        }
-        let Some(ref client) = self.client else {
-            return Err("static remote workspace is not configured".into());
-        };
-        client.call_tool(tool, args, Self::conversation(cx).as_deref(), cancel)
+        let answer = if peer {
+            match &call { Some(c) => self.call_peer(c, cx, cancel), None => Err(format!("unknown workspace tool: {}", tool)) }
+        } else {
+            let client = self.client.as_ref().ok_or("static remote workspace is not configured")?;
+            client.call_tool(tool, args, Self::conversation(cx).as_deref(), cancel)
+        }?;
+        if let Some(c) = &call { self.note_started(c, cx, &answer); }
+        Ok(answer)
+    }
+
+    /// The commands such a conversation left in the background are stopped: no agent can ask about them any more, and the
+    /// user does not see them. A computer that is offline is not reached; there they end at their time limit.
+    fn abandoned(&self, hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>) {
+        let conversation = format!("{}:{}", hub_id, session_id);
+        let mut chosen = Vec::new();
+        super::lock(&self.started).retain(|s| {
+            let stop = s.conversation == conversation && gone.is_none_or(|g| g(&render::started_line(&s.id)));
+            if stop { chosen.push(s.clone()); }
+            !stop
+        });
+        if chosen.is_empty() { return; }
+        let (peers, client) = (self.peers.clone(), self.client.clone());
+        rt::spawn("stop-commands", move || {
+            for s in chosen {
+                let args = obj! { "shell_id" => s.id.as_str() };
+                if !Self::is_peer_binding(&s.binding) {
+                    if let Some(c) = &client { let _ = c.call_tool("KillShell", &args, Some(&s.conversation), &Cancel::new()); }
+                    continue;
+                }
+                let (Some(peers), Ok(mut call)) = (&peers, args::parse("KillShell", &args)) else { continue };
+                call.payload.conversation = Some(s.conversation);
+                let (peer_id, root) = (s.binding.get("peerId").str_or_empty(), s.binding.get("root").as_str());
+                let _ = peers.call_peer_typed(peer_id, WorkspaceRequestKind::WorkspaceTool, root, protocol::to_value(&call.payload), STOP_TIMEOUT_MS, None);
+            }
+        });
     }
 
     fn allows(&self, _hub_id: &str, agent_id: &str, binding: &Value) -> bool {
@@ -425,5 +482,20 @@ impl Extension for WorkspaceExtension {
             return self.peers.is_some();
         }
         self.serves_static(agent_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_path_keeps_its_file_name() {
+        assert_eq!(clip_path("src/a.rs", 120), "src/a.rs");
+        let deep = format!("{}/the_file_that_changes.rs", "folder/".repeat(40));
+        let short = clip_path(&deep, 120);
+        assert_eq!(short.chars().count(), 120);
+        assert!(short.starts_with("folder/") && short.contains('…') && short.ends_with("/the_file_that_changes.rs"), "{}", short);
+        assert_eq!(clip_path(&format!("a/{}.rs", "n".repeat(300)), 20), format!("…{}.rs", "n".repeat(16)));
     }
 }

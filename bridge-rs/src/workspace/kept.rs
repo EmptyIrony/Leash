@@ -19,7 +19,11 @@ impl KeptTexts {
     }
 
     pub fn get(&self, hub_id: &str, session_id: &str) -> Option<String> {
-        std::fs::read_to_string(self.file(hub_id, session_id)?).ok().filter(|t| !t.is_empty())
+        let file = self.file(hub_id, session_id)?;
+        let text = std::fs::read_to_string(&file).ok().filter(|t| !t.is_empty())?;
+        // a conversation that is still opened keeps its text, however old it is
+        let _ = std::fs::File::options().append(true).open(&file).and_then(|f| f.set_modified(SystemTime::now()));
+        Some(text)
     }
 
     pub fn put(&self, hub_id: &str, session_id: &str, text: &str) {
@@ -35,5 +39,26 @@ fn sweep(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let age = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok());
         if age.is_some_and(|a| a > KEEP) { let _ = std::fs::remove_file(e.path()); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_in_use_is_not_swept() {
+        let dir = std::env::temp_dir().join(format!("leash-kept-{}", crate::crypto::random_hex(6)));
+        let kept = KeptTexts(Some(dir.clone()));
+        kept.put("h", "used", "a");
+        kept.put("h", "left", "b");
+        for id in ["used", "left"] {
+            let f = std::fs::File::options().append(true).open(kept.file("h", id).unwrap()).unwrap();
+            f.set_modified(SystemTime::now() - KEEP - Duration::from_secs(60)).unwrap();
+        }
+        assert_eq!(kept.get("h", "used").as_deref(), Some("a"));
+        kept.put("h", "new", "c");
+        assert_eq!((kept.get("h", "used").as_deref(), kept.get("h", "left")), (Some("a"), None));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

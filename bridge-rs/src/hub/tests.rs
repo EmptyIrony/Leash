@@ -1017,6 +1017,7 @@ fn undo_native_rewind_with_git_checkpoint_reverts_files_and_truncates_history() 
     let _ = std::fs::remove_dir_all(&state_dir);
     let mut env = platform::process_env();
     env.insert("MOCK_REWIND".into(), "1".into());
+    let (left, host) = crate::ext::tests::Left::host(["first prompt", "second prompt"]);
     let h = Hub::new(HubOptions {
         id: "codex".into(),
         label: "Codex".into(),
@@ -1029,6 +1030,7 @@ fn undo_native_rewind_with_git_checkpoint_reverts_files_and_truncates_history() 
         idle_close_ms: 0,
         state_dir: Some(state_dir.to_string_lossy().into_owned()),
         local_helper: vec![node(), helper_script()],
+        extensions: Some(host),
         ..Default::default()
     });
     h.start_agent();
@@ -1078,6 +1080,7 @@ fn undo_native_rewind_with_git_checkpoint_reverts_files_and_truncates_history() 
         .map(|e| e.at(&["update", "content", "text"]).to_js_string())
         .collect();
     assert_eq!(user_texts, vec!["first prompt"]);
+    assert_eq!(left.heard(), [(sid.clone(), Some([false, true]))], "only what was undone is left behind");
 
     h.stop();
     let _ = std::fs::remove_dir_all(&repo);
@@ -1089,6 +1092,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     let repo = init_temp_git_repo("airfork");
     let mut env = platform::process_env();
     env.insert("MOCK_AIR_FORK".into(), "1".into());
+    let (left, host) = crate::ext::tests::Left::host(["", ""]);
     let h = Hub::new(HubOptions {
         id: "agy".into(),
         label: "Antigravity".into(),
@@ -1100,6 +1104,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
         locks: Locks::Off,
         idle_close_ms: 0,
         local_helper: vec![node(), helper_script()],
+        extensions: Some(host),
         ..Default::default()
     });
     h.start_agent();
@@ -1124,6 +1129,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     assert_eq!(res1.get("mode").as_str(), Some("fork"));
     let forked_sid = res1.get("newSessionId").to_js_string();
     assert!(!forked_sid.is_empty() && forked_sid != sid);
+    assert_eq!(left.heard(), [(sid.clone(), None)], "the undo goes on in the new conversation");
     assert_eq!(res1.get("promptText").as_str(), Some("turn one"));
     assert!(!res1.get("filesReverted").truthy());
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "edited-in-t1\n");
@@ -1152,6 +1158,7 @@ fn undo_air_fork_branches_history_and_turn_zero_starts_fresh_session() {
     assert_eq!(res0.get("mode").as_str(), Some("newSession"));
     let fresh_sid = res0.get("newSessionId").to_js_string();
     assert!(!fresh_sid.is_empty() && fresh_sid != forked_sid);
+    assert_eq!(left.heard()[1..], [(forked_sid.clone(), None)]);
     assert_eq!(res0.get("promptText").as_str(), Some("turn zero"));
     assert!(res0.get("filesReverted").truthy());
     assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "initial\n");

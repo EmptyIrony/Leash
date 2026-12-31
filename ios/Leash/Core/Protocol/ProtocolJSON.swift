@@ -239,6 +239,7 @@ extension FileChunk {
 extension CallProblem {
     /// A problem of `kind` with only the agent set (the sample team board's own errors).
     init(_ kind: CallFailure, agent: String? = nil) {
-        self.init(kind: kind, agent: agent, agentProblem: nil, holder: nil, feature: nil, rewind: nil, size: nil, limit: nil, path: nil, io: nil)
+        self.init(kind: kind, agent: agent, agentProblem: nil, holder: nil, feature: nil, rewind: nil, size: nil, limit: nil, path: nil, io: nil,
+                  command: nil)
     }
 }

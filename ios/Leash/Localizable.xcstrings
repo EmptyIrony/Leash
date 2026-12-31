@@ -10987,6 +10987,16 @@
         }
       }
     },
+    "A command is still running in the worktree: %@. Stop it or wait for it.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "worktree 里还有命令在跑：%@。先停掉它，或等它结束。"
+          }
+        }
+      }
+    },
     "The branch does not merge cleanly. Nothing was changed.": {
       "localizations": {
         "zh-Hans": {

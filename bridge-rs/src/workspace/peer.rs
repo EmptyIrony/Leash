@@ -897,6 +897,37 @@ mod tests {
     }
 
     #[test]
+    fn a_background_command_ends_when_nobody_goes_on_with_its_conversation() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"/o/ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        let binding = obj! { "mode" => "peer", "agent" => "claude", "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+        let start = |session: &str| {
+            let cx = CallCtx {
+                hub_id: "claude", agent_id: "claude", session_id: Some(session), cwd: "/stub", binding: &binding,
+                permission: Some(Arc::new(|_| Ok(PermissionDecision::Allow))),
+            };
+            ext.call("Bash", &obj! { "command" => "npm start", "run_in_background" => true }, &cx, &Cancel::new()).unwrap();
+        };
+        start("s-1");
+        start("s-2");
+        // an undo that keeps the start of the command keeps the command
+        ext.abandoned("claude", "s-1", Some(&|_: &str| false));
+        ext.abandoned("codex", "s-1", None);
+        ext.abandoned("claude", "s-1", Some(&|t: &str| "… running in the background with ID: ab12. Command running in background with ID: ab12. Output".contains(t)));
+        for _ in 0..200 {
+            if seen.lock().unwrap().len() > 2 { break; }
+            crate::rt::sleep_ms(10);
+        }
+        ext.abandoned("claude", "s-1", None);
+        crate::rt::sleep_ms(100);
+        let sent: Vec<Value> = seen.lock().unwrap().iter().skip(2).map(|m| json::parse(m.get("payload").str_or_empty()).unwrap()).collect();
+        assert_eq!(sent.len(), 1, "once, and only this conversation's");
+        assert_eq!((sent[0].get("tool").as_str(), sent[0].at(&["command", "id"]).as_str(), sent[0].get("conversation").as_str()), (Some("stopCommand"), Some("ab12"), Some("claude:s-1")));
+    }
+
+    #[test]
     fn a_conversation_gets_the_projects_context_and_keeps_it_while_its_cache_is_alive() {
         let context = r#"{"root":"D:\\Projects\\Leash","system":"Windows 11 10.0","shell":"posix","shellProgram":"bash.exe","files":[{"path":"D:\\Projects\\Leash\\CLAUDE.md","scope":"project","text":"Use tabs.","cut":false}],"omitted":[]}"#;
         let peers = WorkspacePeers::new(None);
