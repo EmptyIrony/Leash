@@ -5,7 +5,6 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.Base64
 import java.util.UUID
 
 /**
@@ -16,9 +15,12 @@ import java.util.UUID
  *
  * - bash, zsh, sh: in environment variables, which the command's own programs do not get to see. Git's bash.exe is a
  *   wrapper around an MSYS program that reads its command line by rules of its own; it leaves the environment alone.
- * - PowerShell: `-EncodedCommand`, made for this, with the exit code of `-Command`.
- * - cmd: it takes the rest of its line as it stands between the outer quotes of `/S /C "…"`. It runs only the first line
- *   of that, so several lines go into a batch file of their own, which is removed when they are done.
+ * - PowerShell: as the quoted argument of `-Command`. `-EncodedCommand` looks made for this, but Windows PowerShell then
+ *   writes errors and progress as XML, whatever `-OutputFormat` says.
+ * - cmd: in an environment variable too. A first cmd sets the code page of the console to UTF-8 and starts a second one
+ *   with the text of that variable as its line: `chcp` counts for programs that are started after it, and a cmd goes on
+ *   in the old code page to the end of its line. cmd runs only the first line it is given, so
+ *   several lines go into a batch file of their own, which is removed when they are done.
  *
  * `leash-bridge workspace` does the same for cmd, the only shell it uses on Windows (bridge-rs/src/workspace/shell.rs).
  */
@@ -94,21 +96,20 @@ internal object DesktopLocalProcess {
     }
 
     fun powerShell(program: String, command: String): Line {
-        tooLong(command.length, MAX_POWERSHELL, "PowerShell")
-        // without a byte order mark: it would come before the first text that is piped into a program
-        val script = "[Console]::OutputEncoding=\$OutputEncoding=New-Object Text.UTF8Encoding \$false\n$command"
-        val encoded = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
-        // of an encoded command PowerShell would write the errors as XML, for another PowerShell to read
-        return Line(listOf(program, "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", encoded))
+        // nobody sees its progress bars, and they are slow. UTF-8 without a byte order mark: that would come before the first
+        // text that is piped into a program.
+        val script = "\$ProgressPreference='SilentlyContinue'\n[Console]::OutputEncoding=\$OutputEncoding=[Text.UTF8Encoding]::new(\$false)\n$command"
+        val words = listOf(program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", quoted(script))
+        tooLong(words.sumOf { it.length + 1 }, MAX_LINE, "Windows")
+        return Line(words)
     }
 
     fun cmd(program: String, command: String): Line {
         val lines = command.trimEnd('\r', '\n').split("\r\n", "\n")
         lines.forEach { tooLong(it.length, MAX_CMD_LINE, "one line of cmd") }
         val script = if (lines.size > 1) Scripts.write(lines) else null
-        // a batch file is `call`ed for its exit code; Java would add quotes to a line that ends in \"
-        val run = if (script != null) "call \"${script.path}\"" else lines.single().let { if (it.endsWith('\\')) "$it&" else it }
-        return Line(listOf(program, "/S", "/C", "\"$UTF8&$run\""), script = script)
+        // a batch file is `call`ed for its exit code
+        return Line(listOf(program, "/D", "/V:ON", "/S", "/C", CMD_LINE), mapOf("LEASH_COMMAND" to if (script != null) "call \"${script.path}\"" else lines.single()), script)
     }
 
     /**
@@ -205,11 +206,14 @@ internal object DesktopLocalProcess {
     /** Removes what an earlier run of the app left behind because it was ended by force. */
     fun sweepScripts() = Scripts.sweep()
 
-    /** cmd and most programs it starts write in the code page of their console: with this one no character is lost. */
-    private const val UTF8 = "chcp 65001>nul 2>&1"
-    /** CreateProcess takes 32,767 characters, which is this much of an encoded command; cmd takes 8,191 in a line. */
+    /**
+     * cmd and most programs it starts write in the code page of their console: with 65001 no character is lost. `!…!` is put
+     * in after the line was taken apart, so nothing in the command means anything to the first cmd; the second one removes
+     * the variable before it goes on to the command. Full paths, as cmd would look in the folder of the project first.
+     */
+    private const val CMD_LINE = "\"\"%SystemRoot%\\System32\\chcp.com\" 65001>nul 2>&1&\"%SystemRoot%\\System32\\cmd.exe\" /S /C \"set LEASH_COMMAND=&!LEASH_COMMAND!\"\""
+    /** CreateProcess takes 32,767 characters, cmd 8,191 in a line. */
     private const val MAX_LINE = 32_700
-    private const val MAX_POWERSHELL = 12_000
     private const val MAX_CMD_LINE = 8_000
     private const val MAX_VARIABLE = 30_000
 }

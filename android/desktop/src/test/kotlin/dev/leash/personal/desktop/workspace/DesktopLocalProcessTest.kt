@@ -26,13 +26,13 @@ class DesktopLocalProcessTest {
 
     private class Case(val command: String, val output: String, val exitCode: Int = 0)
 
-    private fun check(shell: String, cases: List<Case>) {
+    private fun check(shell: String, cases: List<Case>, also: () -> List<String> = { emptyList() }, explain: () -> String = { "" }) {
         val wrong = cases.mapNotNull { c ->
             val r = run(shell, c.command)
             if (r.output == c.output && r.exitCode == c.exitCode) null
             else "${c.command.take(300)}\n  wanted ${c.exitCode}: ${visible(c.output)}\n  got    ${r.exitCode}: ${visible(r.output)}"
-        }
-        assertTrue("$shell:\n" + wrong.joinToString("\n"), wrong.isEmpty())
+        } + also()
+        if (wrong.isNotEmpty()) throw AssertionError("$shell:\n${wrong.joinToString("\n")}\n${explain()}")
     }
 
     private fun visible(text: String) = text.replace("\r", "<CR>").replace("\n", "<LF>").take(600)
@@ -79,7 +79,19 @@ class DesktopLocalProcessTest {
     @Test fun powerShellGetsEveryCommandToTheLetter() {
         assumeTrue(windows)
         val all = "a b \"c\" \\ \\\\ \$HOME `n 100% %PATH% ^ & | < > ! 中文 😀 C:\\y\\"
-        check("powershell", listOf(
+        val errors = {
+            val merged = run("powershell", "Write-Error 'it is \"broken\"'")
+            val apart = DesktopLocalShell.start("Get-Date | Out-Null; 'out'; Get-Item 'no such'", folder, "powershell", apart = true)
+            val out = apart.inputStream.reader().readText()
+            val err = apart.errorStream.reader().readText()
+            val long = runCatching { run("powershell", "'${"x".repeat(33_000)}'") }.exceptionOrNull()?.message.orEmpty()
+            listOfNotNull(
+                "an error: ${merged.exitCode} ${visible(merged.output)}".takeUnless { merged.exitCode == 1 && "it is \"broken\"" in merged.output && "CLIXML" !in merged.output },
+                "an error apart: ${visible(out)} / ${visible(err)}".takeUnless { out == "out\r\n" && err.startsWith("Get-Item : ") && "CLIXML" !in err },
+                "a long one: $long".takeUnless { "too long" in long },
+            )
+        }
+        check("powershell", also = errors, cases = listOf(
             Case("""Write-Output "double quoted  words"""", "double quoted  words\r\n"),
             Case(""""a  b"""", "a  b\r\n"),
             Case("""'it''s "quoted"'""", "it's \"quoted\"\r\n"),
@@ -88,20 +100,18 @@ class DesktopLocalProcessTest {
             Case("1..3 | ForEach-Object { \$_ * 2 } | Where-Object { \$_ -gt 2 }", "4\r\n6\r\n"),
             Case("Write-Output one\nif (\$true) {\n  Write-Output \"two 2\"\n}\n", "one\r\ntwo 2\r\n"),
             Case("@'\n$all\n'@", "$all\r\n"),
-            Case("'${"long 中 ".repeat(1_600)}'", "long 中 ".repeat(1_600) + "\r\n"),
+            Case("'${"long 中 ".repeat(4_000)}'", "long 中 ".repeat(4_000) + "\r\n"),
             Case("[Console]::Error.WriteLine('an \"error\"')", "an \"error\"\r\n"),
+            Case("Write-Progress -Activity 'a b' -Status s -PercentComplete 50; 'done'", "done\r\n"),
+            Case("\$ProgressPreference='Continue'; Write-Progress -Activity 'a b' -Status s -PercentComplete 50; 'done'", "done\r\n"),
             Case("'x'; exit 7", "x\r\n", exitCode = 7),
             Case("cmd /c exit 3", "", exitCode = 1),
         ))
-        val failed = run("powershell", "Write-Error 'it is \"broken\"'")
-        assertTrue(failed.output, failed.exitCode == 1 && "it is \"broken\"" in failed.output && "CLIXML" !in failed.output)
-        val long = runCatching { run("powershell", "'${"x".repeat(12_000)}'") }.exceptionOrNull()?.message.orEmpty()
-        assertTrue(long, "too long" in long)
     }
 
     @Test fun cmdGetsEveryCommandToTheLetter() {
         assumeTrue(windows)
-        check("cmd", listOf(
+        check("cmd", explain = ::codePages, cases = listOf(
             Case("""echo "double quoted  words" 'single'""", "\"double quoted  words\" 'single'\r\n"),
             Case(""""%SystemRoot%\System32\cmd.exe" /c echo "a  b"""", "\"a  b\"\r\n"),
             Case("""echo "a & b | c < d > e ^ f" ^& ^| ^< ^> ^^ $ ` ! 中文 😀""", "\"a & b | c < d > e ^ f\" & | < > ^ $ ` ! 中文 😀\r\n"),
@@ -113,6 +123,8 @@ class DesktopLocalProcessTest {
             Case("for %i in (1 2) do @echo %i", "1\r\n2\r\n"),
             Case("echo one\necho \"two  2\" 中文 😀\nif 1==1 (\n  echo three\n)\n", "one\r\n\"two  2\" 中文 😀\r\nthree\r\n"),
             Case("echo ${"long 中 ".repeat(1_100)}.", "long 中 ".repeat(1_100) + ".\r\n"),
+            Case("echo ${"long ".repeat(1_500)}.", "long ".repeat(1_500) + ".\r\n"),
+            Case("if defined LEASH_COMMAND (echo seen) else echo gone", "gone\r\n"),
             Case("exit 7", "", exitCode = 7),
             Case("cmd /c exit 3", "", exitCode = 3),
             Case("echo x\ncmd /c exit 4", "x\r\n", exitCode = 4),
@@ -127,6 +139,34 @@ class DesktopLocalProcessTest {
         fun left() = scripts.list().orEmpty().filter { it.startsWith("${ProcessHandle.current().pid()}-") }
         while (left().isNotEmpty() && System.nanoTime() < until) Thread.sleep(50)
         assertEquals("no batch file stays behind", emptyList<String>(), left())
+    }
+
+    /** Ways to have cmd write UTF-8 to a pipe and what each gives here, to tell why a character was lost. */
+    private fun codePages(): String {
+        fun bytes(vararg words: String, env: Map<String, String> = emptyMap(), input: Boolean = false): String = runCatching {
+            val p = ProcessBuilder(*words).redirectErrorStream(true).apply { environment().putAll(env) }.start()
+            if (!input) p.outputStream.close()
+            val out = p.inputStream.readAllBytes()
+            "${p.waitFor()} ${visible(String(out))} [${out.take(60).joinToString(" ") { "%02x".format(it) }}]"
+        }.getOrElse { it.toString() }
+        fun cmd(line: String) = bytes("cmd.exe", "/D", "/S", "/C", "\"$line\"")
+        val batch = folder.resolve("code page.cmd").toFile().apply { writeText("@echo off\r\nchcp 65001\r\necho 中😀\r\n") }
+        return listOf(
+            "windows ${System.getProperty("os.version")}, native.encoding ${System.getProperty("native.encoding")}, SystemRoot ${System.getenv("SystemRoot")}",
+            "where chcp: " + cmd("where chcp"),
+            "chcp before, change, after: " + cmd("chcp&chcp 65001&chcp"),
+            "echo alone: " + cmd("echo 中😀"),
+            "same line: " + cmd("chcp 65001>nul 2>&1&echo 中😀"),
+            "same line, not redirected: " + cmd("chcp 65001&echo 中😀"),
+            "same line, full path: " + cmd("\"%SystemRoot%\\System32\\chcp.com\" 65001&echo 中😀"),
+            "same line, input open: " + bytes("cmd.exe", "/D", "/S", "/C", "\"chcp 65001&echo 中😀\"", input = true),
+            "mode: " + cmd("mode con cp select=65001&echo 中😀"),
+            "batch file: " + cmd("\"${batch.path}\""),
+            "a second cmd: " + cmd("chcp 65001&cmd /D /C echo 中😀"),
+            "as the app does it: " + DesktopLocalProcess.cmd("cmd.exe", "chcp&echo 中😀").let { bytes(*it.words.toTypedArray(), env = it.env) },
+            "/U (UTF-16): " + bytes("cmd.exe", "/D", "/U", "/S", "/C", "\"echo 中😀\""),
+            "a console, by PowerShell: " + bytes("powershell.exe", "-NoProfile", "-Command", "[Console]::OutputEncoding.CodePage;[Console]::OutputEncoding=[Text.Encoding]::UTF8;[Console]::OutputEncoding.CodePage;cmd /D /C chcp"),
+        ).joinToString("\n")
     }
 
     @Test fun aCommandForTheUserKeepsItsErrorsApart() {
@@ -234,9 +274,16 @@ class DesktopLocalProcessTest {
             assertEquals(args, parsed(javaLine(args.map(DesktopLocalProcess::quoted), since)))
             val forCmd = args.filter { '\n' !in it && '%' !in it }
             assertEquals(forCmd, parsed(forCmd.joinToString(" ", transform = DesktopLocalProcess::quotedForCmd)))
-            // cmd's own line has to reach it as it is
+            // cmd's own line has to reach it as it is, and the command is not in it
+            assertEquals("echo \"a\" & b", DesktopLocalProcess.cmd("cmd.exe", "echo \"a\" & b\n").env["LEASH_COMMAND"])
             for (line in args.filter { '\n' !in it }.map { DesktopLocalProcess.cmd("cmd.exe", "echo $it").words } + listOf(DesktopLocalProcess.throughCmd("npx", forCmd))) {
                 assertEquals(line.joinToString(" "), javaLine(line, since))
+            }
+            for (command in args) {
+                val line = DesktopLocalProcess.powerShell("powershell", command).words
+                val got = parsed(javaLine(line, since))
+                assertEquals(line.dropLast(1), got.dropLast(1))
+                assertTrue(got.last(), got.last().endsWith("(\$false)\n$command"))
             }
             val bash = DesktopLocalProcess.quoted("eval \"unset A; \$A\"")
             assertEquals(bash, javaLine(listOf(bash), since))

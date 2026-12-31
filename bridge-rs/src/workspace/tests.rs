@@ -1904,6 +1904,42 @@ fn a_background_command_is_followed_through_its_file() {
     assert!(call("a", "Edit", obj! { "file_path" => path.as_str(), "old_string" => "one", "new_string" => "1" }).1, "and only to read");
 }
 
+/// Ways to have cmd write UTF-8 to a pipe and what each gives here, to tell why a character was lost.
+#[cfg(windows)]
+fn code_pages(dir: &std::path::Path) -> String {
+    use std::os::windows::process::CommandExt;
+    // as spawn_shell starts it, or with a console of the test's own if there is one
+    let raw = |flags: u32, args: &[&str], line: &str, variable: &str| {
+        let out = std::process::Command::new("cmd").args(args).raw_arg(line).env(super::shell::CMD_VARIABLE, variable).current_dir(dir)
+            .creation_flags(flags).stdin(std::process::Stdio::null()).output();
+        match out {
+            Ok(o) => format!("{:?} {:?} {:02x?} {:?}", o.status.code(), String::from_utf8_lossy(&o.stdout), &o.stdout[..o.stdout.len().min(60)], String::from_utf8_lossy(&o.stderr)),
+            Err(e) => e.to_string(),
+        }
+    };
+    let batch = dir.join("code page.cmd");
+    fs::write(&batch, "@echo off\r\nchcp 65001\r\necho 中😀\r\n").unwrap();
+    let batch = format!("\"{}\"", batch.display());
+    let ways = [
+        ("where chcp", "where chcp"),
+        ("chcp before, change, after", "chcp&chcp 65001&chcp"),
+        ("echo alone", "echo 中😀"),
+        ("same line", "chcp 65001>nul 2>&1&echo 中😀"),
+        ("same line, not redirected", "chcp 65001&echo 中😀"),
+        ("same line, full path", "\"%SystemRoot%\\System32\\chcp.com\" 65001&echo 中😀"),
+        ("mode", "mode con cp select=65001&echo 中😀"),
+        ("batch file", batch.as_str()),
+        ("a second cmd", "chcp 65001&cmd /D /C echo 中😀"),
+    ];
+    let mut said: Vec<String> = Vec::new();
+    for (name, flags) in [("no window", 0x0800_0000), ("the test's console", 0)] {
+        for (way, line) in ways { said.push(format!("{}, {}: {}", name, way, raw(flags, &["/D", "/S", "/C"], &format!("\"{}\"", line), ""))); }
+        said.push(format!("{}, as the workspace does it: {}", name, raw(flags, &super::shell::CMD_ARGS, super::shell::CMD_LINE, "chcp&echo 中😀")));
+        said.push(format!("{}, /U (UTF-16): {}", name, raw(flags, &["/D", "/U", "/S", "/C"], "\"echo 中😀\"", "")));
+    }
+    said.join("\n")
+}
+
 /// The same cases as DesktopLocalProcessTest.kt has for cmd, in a real one.
 #[cfg(windows)]
 #[test]
@@ -1915,6 +1951,7 @@ fn cmd_gets_every_command_to_the_letter() {
         (code, r.output.into_result(code, false).output)
     };
     let long = "long 中 ".repeat(1_100);
+    let (long_command, long_ascii) = (format!("echo {}.", long), format!("echo {}.", "long ".repeat(1_500)));
     let cases: Vec<(&str, i32, String)> = vec![
         (r#"echo "double quoted  words" 'single'"#, 0, "\"double quoted  words\" 'single'\r\n".into()),
         (r#""%SystemRoot%\System32\cmd.exe" /c echo "a  b""#, 0, "\"a  b\"\r\n".into()),
@@ -1925,13 +1962,21 @@ fn cmd_gets_every_command_to_the_letter() {
         ("(echo one)&&echo two||echo three", 0, "one\r\ntwo\r\n".into()),
         ("for %i in (1 2) do @echo %i", 0, "1\r\n2\r\n".into()),
         ("echo one\necho \"two  2\" 中文 😀\nif 1==1 (\n  echo three\n)\n", 0, "one\r\n\"two  2\" 中文 😀\r\nthree\r\n".into()),
+        (r#"echo \"x\" \\"y z\\""#, 0, "\\\"x\\\" \\\\\"y z\\\\\"\r\n".into()),
+        ("if defined LEASH_COMMAND (echo seen) else echo gone", 0, "gone\r\n".into()),
+        (long_command.as_str(), 0, format!("{}.\r\n", long)),
+        (long_ascii.as_str(), 0, format!("{}.\r\n", "long ".repeat(1_500))),
         ("exit 7", 7, String::new()),
         ("cmd /c exit 3", 3, String::new()),
         ("echo x\ncmd /c exit 4", 4, "x\r\n".into()),
         ("echo x\nexit /b 5\necho y", 5, "x\r\n".into()),
     ];
-    for (command, code, output) in cases { assert_eq!(run(command), (Some(code), output), "{}", command); }
-    assert_eq!(run(&format!("echo {}.", long)), (Some(0), format!("{}.\r\n", long)));
+    let short = |s: &str| format!("{:?} ({} characters)", s.chars().take(200).collect::<String>(), s.chars().count());
+    let wrong: Vec<String> = cases.into_iter().filter_map(|(command, code, output)| {
+        let got = run(command);
+        (got != (Some(code), output.clone())).then(|| format!("{}\n  wanted {}: {}\n  got    {:?}: {}", short(command), code, short(&output), got.0, short(&got.1)))
+    }).collect();
+    assert!(wrong.is_empty(), "{}\n{}", wrong.join("\n"), code_pages(&dir.path));
 
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git").args(args).current_dir(&dir.path).output().unwrap();

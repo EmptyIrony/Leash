@@ -1266,9 +1266,9 @@ fn spawn_shell(command: &str, cwd: &Path, extra_env: &[(&std::ffi::OsStr, &std::
     let (mut cmd, script) = {
         use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
+        let (command, script) = shell::cmd_command(command, &Path::new(&crate::platform::home_dir()).join(".leash").join("scripts"))?;
         // raw: `arg` would escape the quotes in it, as cmd does not read them
-        let (line, script) = shell::cmd_line(command, &Path::new(&crate::platform::home_dir()).join(".leash").join("scripts"))?;
-        c.arg("/S").arg("/C").raw_arg(line).creation_flags(0x0800_0000);
+        c.args(shell::CMD_ARGS).raw_arg(shell::CMD_LINE).env(shell::CMD_VARIABLE, command).creation_flags(0x0800_0000);
         (c, script)
     };
     #[cfg(not(windows))]
