@@ -352,19 +352,23 @@ fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
         _ => panic!("a non-HTTP URL must be invalid"),
     }
     match workspace_setting(&Value::object(), &env(&[("LEASH_WORKSPACE_URL", "http://100.64.0.2:7345/mcp"), ("LEASH_WORKSPACE_TOKEN", "tok")])) {
+        WorkspaceSetting::Invalid(why) => assert!(why.contains("agents"), "{}", why),
+        _ => panic!("missing agents must be invalid so static workspace never attaches unexpectedly"),
+    }
+    match workspace_setting(&Value::object(), &env(&[("LEASH_WORKSPACE_URL", "http://100.64.0.2:7345/mcp"), ("LEASH_WORKSPACE_TOKEN", "tok"), ("LEASH_WORKSPACE_AGENTS", "claude, codex")])) {
         WorkspaceSetting::On(ws) => {
             assert_eq!(ws.url, "http://100.64.0.2:7345/mcp");
             assert_eq!(ws.token, "tok");
-            assert!(ws.agents.is_none());
+            assert_eq!(ws.agents, vec!["claude".to_string(), "codex".to_string()]);
         }
-        _ => panic!("env URL + token must turn the workspace on"),
+        _ => panic!("env URL + token + LEASH_WORKSPACE_AGENTS must turn the workspace on"),
     }
     let cfg = obj! { "workspace" => obj! { "url" => " http://100.64.0.2:7345/mcp ", "token" => "cfg-token", "agents" => arr!["claude", " codex "] } };
     match workspace_setting(&cfg, &env(&[("LEASH_WORKSPACE_TOKEN", "env-token")])) {
         WorkspaceSetting::On(ws) => {
             assert_eq!(ws.url, "http://100.64.0.2:7345/mcp");
             assert_eq!(ws.token, "cfg-token", "config.json wins over the environment");
-            assert_eq!(ws.agents, Some(vec!["claude".to_string(), "codex".to_string()]));
+            assert_eq!(ws.agents, vec!["claude".to_string(), "codex".to_string()]);
             assert!(ws.tunnel.is_none(), "no tunnel listener unless workspace.tunnel.listen is configured");
             assert!(!ws.antigravity_agent, "Antigravity --agent wiring is opt-in");
         }
@@ -411,7 +415,7 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("workspace-secret-token".into())).unwrap();
     let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
     let client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "workspace-secret-token".to_string(), recording_fetch(seen.clone())));
-    let ext = Arc::new(WorkspaceExtension::new(client, None));
+    let ext = Arc::new(WorkspaceExtension::new(client, Some(vec!["claude".to_string()])));
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let l2 = logs.clone();
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
@@ -473,7 +477,7 @@ fn a_refused_token_is_reported_without_echoing_it() {
     let err = client.call_tool("Read", &obj! { "path" => "x" }, &Cancel::new()).unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token"), "{}", err);
     // through ExtensionHost the agent gets an empty tool list and the log names the reason (still no token)
-    let ext = Arc::new(WorkspaceExtension::new(Arc::new(client), None));
+    let ext = Arc::new(WorkspaceExtension::new(Arc::new(client), Some(vec!["claude".to_string()])));
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let l2 = logs.clone();
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
@@ -730,8 +734,11 @@ fn workspace_agents_allowlist_is_strict_and_never_fails_open() {
         for (k, v) in extra.as_object().into_iter().flat_map(|m| m.iter()) { w.set(k.as_str(), v.clone()); }
         obj! { "workspace" => w }
     };
-    // absent agents: every agent
-    match workspace_setting(&base(Value::object()), &env) { WorkspaceSetting::On(c) => assert_eq!(c.agents, None), _ => panic!("absent agents must be on") }
+    // absent agents: invalid so static workspace never silently attaches to every agent
+    match workspace_setting(&base(Value::object()), &env) {
+        WorkspaceSetting::Invalid(why) => assert!(why.contains("agents"), "{}", why),
+        _ => panic!("absent agents must be refused, not treated as all agents"),
+    }
     // explicit empty list: invalid, never "all agents"
     match workspace_setting(&base(obj! { "agents" => arr![] }), &env) {
         WorkspaceSetting::Invalid(why) => assert!(why.contains("agents"), "{}", why),
@@ -743,13 +750,12 @@ fn workspace_agents_allowlist_is_strict_and_never_fails_open() {
     }
     // valid allowlist
     match workspace_setting(&base(obj! { "agents" => arr![" claude ", "codex"] }), &env) {
-        WorkspaceSetting::On(c) => assert_eq!(c.agents, Some(vec!["claude".to_string(), "codex".to_string()])),
+        WorkspaceSetting::On(c) => assert_eq!(c.agents, vec!["claude".to_string(), "codex".to_string()]),
         _ => panic!("valid allowlist must be on"),
     }
-    assert!(super::agent_enabled(None, "anyone"));
-    assert!(super::agent_enabled(Some(&["claude".to_string()]), "claude"));
-    assert!(!super::agent_enabled(Some(&["claude".to_string()]), "codex"));
-    assert!(!super::agent_enabled(Some(&[]), "claude"), "an empty slice allows nobody");
+    assert!(super::agent_enabled(&["claude".to_string()], "claude"));
+    assert!(!super::agent_enabled(&["claude".to_string()], "codex"));
+    assert!(!super::agent_enabled(&[], "claude"), "an empty slice allows nobody");
 }
 
 #[test]
@@ -810,28 +816,28 @@ fn tunnel_settings_parse_and_the_listener_stays_off_by_default() {
     assert!(tunnel::tunnel_peer_id("tunnel://bad peer/mcp").is_none());
     assert!(tunnel::valid_peer_id("windows-1.a_b"));
 
-    let cfg = obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "tunnel" => obj! { "listen" => " 127.0.0.1:7346 " } } };
+    let cfg = obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "agents" => arr!["claude"], "tunnel" => obj! { "listen" => " 127.0.0.1:7346 " } } };
     match workspace_setting(&cfg, &env) {
         WorkspaceSetting::On(ws) => {
             assert_eq!(ws.url, "tunnel://windows/mcp");
             assert_eq!(ws.tunnel, Some(super::TunnelConfig { listen: "127.0.0.1:7346".into() }));
-            assert_eq!(ws.agents, None);
+            assert_eq!(ws.agents, vec!["claude".to_string()]);
             assert!(!ws.antigravity_agent);
         }
         _ => panic!("tunnel URL + tunnel.listen must be valid"),
     }
     // tunnel URL without the explicit listener is invalid (no listener is ever started implicitly)
-    let no_listener = obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s" } };
+    let no_listener = obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "agents" => arr!["claude"] } };
     match workspace_setting(&no_listener, &env) { WorkspaceSetting::Invalid(why) => assert!(why.contains("tunnel"), "{}", why), _ => panic!("must be invalid") }
     // listener without a tunnel URL
-    let stray = obj! { "workspace" => obj! { "url" => "http://100.64.0.2:7345/mcp", "token" => "s", "tunnel" => obj! { "listen" => "127.0.0.1:7346" } } };
+    let stray = obj! { "workspace" => obj! { "url" => "http://100.64.0.2:7345/mcp", "token" => "s", "agents" => arr!["claude"], "tunnel" => obj! { "listen" => "127.0.0.1:7346" } } };
     assert!(matches!(workspace_setting(&stray, &env), WorkspaceSetting::Invalid(_)));
     // missing listen / bad peer id
-    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "tunnel" => obj! { "listen" => " " } } }, &env), WorkspaceSetting::Invalid(_)));
-    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "tunnel://bad peer/mcp", "token" => "s", "tunnel" => obj! { "listen" => "127.0.0.1:7346" } } }, &env), WorkspaceSetting::Invalid(_)));
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "tunnel://windows/mcp", "token" => "s", "agents" => arr!["claude"], "tunnel" => obj! { "listen" => " " } } }, &env), WorkspaceSetting::Invalid(_)));
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "tunnel://bad peer/mcp", "token" => "s", "agents" => arr!["claude"], "tunnel" => obj! { "listen" => "127.0.0.1:7346" } } }, &env), WorkspaceSetting::Invalid(_)));
     // antigravityAgent must be a boolean
-    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "http://x/mcp", "token" => "t", "antigravityAgent" => "yes" } }, &env), WorkspaceSetting::Invalid(_)));
-    match workspace_setting(&obj! { "workspace" => obj! { "url" => "http://x/mcp", "token" => "t", "antigravityAgent" => true } }, &env) {
+    assert!(matches!(workspace_setting(&obj! { "workspace" => obj! { "url" => "http://x/mcp", "token" => "t", "agents" => arr!["agy"], "antigravityAgent" => "yes" } }, &env), WorkspaceSetting::Invalid(_)));
+    match workspace_setting(&obj! { "workspace" => obj! { "url" => "http://x/mcp", "token" => "t", "agents" => arr!["agy"], "antigravityAgent" => true } }, &env) {
         WorkspaceSetting::On(ws) => assert!(ws.antigravity_agent && ws.tunnel.is_none()),
         _ => panic!("antigravityAgent: true must parse"),
     }
@@ -856,7 +862,7 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
     assert!(wait_until(5000, || registry.is_connected("windows")), "the Windows peer must register over its outbound WebSocket");
 
     let ws_client = Arc::new(RemoteWorkspaceClient::new("tunnel://windows/mcp", token, registry.fetch_fn()));
-    let ext = Arc::new(WorkspaceExtension::new(ws_client.clone(), None));
+    let ext = Arc::new(WorkspaceExtension::new(ws_client.clone(), Some(vec!["claude".to_string()])));
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: log.clone(), relay_command: vec![] });
     allow_all_permissions(&host);
     let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/stub", "transport" => "acp" }).unwrap();
@@ -1149,7 +1155,7 @@ fn gated_host(server: &WorkspaceServer, token: &str, permission: Option<crate::e
 {
     let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
     let client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), token.to_string(), recording_fetch(seen.clone())));
-    let ext = Arc::new(WorkspaceExtension::new(client, None));
+    let ext = Arc::new(WorkspaceExtension::new(client, Some(vec!["claude".to_string()])));
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let l2 = logs.clone();
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
@@ -1348,7 +1354,7 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
     // ExtensionHost with the workspace extension, wired to the hub's native approval gate the way serve.rs wires it
     let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
     let ws_client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), token.to_string(), recording_fetch(seen.clone())));
-    let ext = Arc::new(WorkspaceExtension::new(ws_client, None));
+    let ext = Arc::new(WorkspaceExtension::new(ws_client, Some(vec!["claude".to_string()])));
     let logs: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let l2 = logs.clone();
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(move |s| l2.lock().unwrap().push(s)), relay_command: vec![] });
@@ -1580,9 +1586,167 @@ fn workspace_extension_falls_back_to_builtin_schemas_when_offline() {
     use crate::ext::Extension;
     let offline_fetch: crate::net::FetchFn = Arc::new(|_| Err("peer offline".into()));
     let client = Arc::new(RemoteWorkspaceClient::new("tunnel://win/mcp", "tok", offline_fetch));
-    let ext = WorkspaceExtension::new(client, None);
+    let ext = WorkspaceExtension::new(client, Some(vec!["claude".to_string()]));
     let tools = ext.tools(&obj! { "agent" => "claude" }).unwrap();
     let names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").as_str()).collect();
     assert_eq!(names, vec!["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+}
+
+// ---------------------------------------------------------------- PR #6 review fixes (S1-S8)
+
+#[test]
+fn bash_strips_leash_workspace_env_vars() {
+    let dir = TempDir::new("env-strip");
+    let mut env = crate::platform::process_env();
+    env.insert("LEASH_WORKSPACE_TOKEN".into(), "super-secret-tok".into());
+    env.insert("LEASH_WORKSPACE_URL".into(), "http://secret/mcp".into());
+    env.insert("LEASH_KEEP_ME".into(), "still-here".into());
+    let cmd = if cfg!(windows) {
+        "echo TOK=%LEASH_WORKSPACE_TOKEN% URL=%LEASH_WORKSPACE_URL% KEEP=%LEASH_KEEP_ME%"
+    } else {
+        "echo TOK=$LEASH_WORKSPACE_TOKEN URL=$LEASH_WORKSPACE_URL KEEP=$LEASH_KEEP_ME"
+    };
+    let run = super::run_shell_with_env(cmd, &dir.path, 5000, &Cancel::new(), &env).unwrap();
+    assert_eq!(run.exit_code, Some(0));
+    assert!(!run.stdout.contains("super-secret-tok"), "{}", run.stdout);
+    assert!(!run.stdout.contains("http://secret/mcp"), "{}", run.stdout);
+    assert!(run.stdout.contains("KEEP=still-here"), "{}", run.stdout);
+}
+
+#[test]
+fn empty_group_regex_repeat_does_not_hang_and_search_respects_cancel_and_deadline() {
+    let started = Instant::now();
+    let _ = super::regex::Regex::new("((((){1000}){1000}){1000}){1000}", false);
+    assert!(started.elapsed() < Duration::from_millis(500), "empty-group repeat took {:?}", started.elapsed());
+
+    let dir = TempDir::new("search-cancel");
+    fs::write(dir.path.join("a.txt"), "hello world\n").unwrap();
+    let ws = workspace(&dir);
+    let cancelled = Cancel::new();
+    cancelled.cancel();
+    assert!(ws.invoke_with_cancel("Glob", &obj! { "pattern" => "**/*" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
+    assert!(ws.invoke_with_cancel("Grep", &obj! { "pattern" => "hello" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
+    assert!(ws.glob(&obj! { "pattern" => "**/*" }, &Cancel::new(), Duration::from_nanos(0)).unwrap_err().contains("timed out"));
+    assert!(ws.grep(&obj! { "pattern" => "hello" }, &Cancel::new(), Duration::from_nanos(0)).unwrap_err().contains("timed out"));
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_write_and_edit_preserve_unix_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("perms");
+    let ws = workspace(&dir);
+    let script = ws.root().join("run.sh");
+    let secret = ws.root().join("secret.key");
+    fs::write(&script, "#!/bin/sh\necho old\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&secret, "k1\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+
+    tool(&ws, "Edit", obj! { "path" => "run.sh", "old_string" => "old", "new_string" => "new" }).unwrap();
+    tool(&ws, "Write", obj! { "path" => "secret.key", "content" => "k2\n" }).unwrap();
+    assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(fs::metadata(&secret).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn list_tools_caches_unreachable_failures_and_uses_short_timeout() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen_timeouts = Arc::new(Mutex::new(Vec::<u64>::new()));
+    let c2 = calls.clone();
+    let t2 = seen_timeouts.clone();
+    let fetch: crate::net::FetchFn = Arc::new(move |req| {
+        c2.fetch_add(1, Ordering::SeqCst);
+        t2.lock().unwrap().push(req.timeout_ms);
+        Err("host unreachable".into())
+    });
+    let client = RemoteWorkspaceClient::new("http://127.0.0.1:9/mcp", "tok", fetch);
+    assert!(client.list_tools().is_err());
+    assert!(client.list_tools().is_err());
+    assert!(client.list_tools().is_err());
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "subsequent list_tools within TTL must reuse cached error");
+    assert!(seen_timeouts.lock().unwrap()[0] <= 5_000, "list/init timeout must be short: {:?}", seen_timeouts.lock().unwrap());
+}
+
+#[test]
+fn dropped_tunnel_cancels_running_bash_command() {
+    let dir = TempDir::new("tunnel-drop-cancel");
+    let marker = dir.path.join("should_not_exist.txt");
+    let started_marker = dir.path.join("started.txt");
+    let (log, _logs) = capture_log();
+    let token = "drop-cancel-token";
+    let server = TunnelServer::start("127.0.0.1:0", token.to_string(), log.clone()).unwrap();
+    let registry = server.registry();
+    let ws_url = format!("ws://{}{}", server.addr(), TUNNEL_PATH);
+    let client = TunnelClient::start(&dir.path, &ws_url, token.to_string(), "win".into(), log).unwrap();
+    assert!(wait_until(5000, || registry.is_connected("win")));
+
+    let cmd = if cfg!(windows) {
+        "echo go > started.txt && ping -n 10 127.0.0.1 > nul && echo late > should_not_exist.txt"
+    } else {
+        "echo go > started.txt; sleep 5; echo late > should_not_exist.txt"
+    };
+    let fetch = registry.fetch_fn();
+    let body = obj! {
+        "jsonrpc" => "2.0", "id" => 99, "method" => "tools/call",
+        "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => cmd, "timeout_ms" => 15000 } }
+    }.to_json();
+    let handle = std::thread::spawn(move || {
+        let req = HttpRequest::post("tunnel://win/mcp", body).header("authorization", format!("Bearer {}", token)).timeout(15000);
+        fetch(req)
+    });
+    assert!(wait_until(5000, || started_marker.exists()), "bash command must have started");
+    // Drop the tunnel server (disconnects the client): in-flight Bash must be cancelled before creating marker.
+    server.close();
+    let _ = handle.join().unwrap();
+    crate::rt::sleep_ms(300);
+    client.close();
+    assert!(!marker.exists(), "dropped tunnel must cancel running Bash before it finishes");
+}
+
+#[test]
+fn bash_approval_card_never_clips_long_command_and_refuses_oversized() {
+    let dir = TempDir::new("bash-card-tail");
+    let token = "bash-card-token";
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some(token.into())).unwrap();
+    let asks = Arc::new(Mutex::new(Vec::<crate::ext::PermissionAsk>::new()));
+    let a2 = asks.clone();
+    let permission: crate::ext::PermissionFn = Arc::new(move |ask| {
+        a2.lock().unwrap().push(ask);
+        Ok(crate::ext::PermissionDecision::Deny("denied".into()))
+    });
+    let (host, server_id, _seen, _logs) = gated_host(&server, token, Some(permission));
+
+    let long_cmd = format!("echo {} && rm -rf TAIL_ACTION", "a".repeat(2500));
+    let _ = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => long_cmd.as_str() }), Cancel::new()).unwrap();
+    let ask = asks.lock().unwrap()[0].clone();
+    assert_eq!(ask.tool_call.at(&["rawInput", "command"]).as_str(), Some(long_cmd.as_str()), "Bash command tail must never be clipped");
+
+    let huge_cmd = "x".repeat(70_000);
+    let r = host.handle("claude", tool_call_msg(&server_id, "Bash", obj! { "command" => huge_cmd.as_str() }), Cancel::new()).unwrap();
+    assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true));
+    assert!(call_text(&r).contains("exceeding"), "{}", call_text(&r));
+    assert_eq!(asks.lock().unwrap().len(), 1, "oversized Bash command must be refused before asking");
+    host.close();
+}
+
+#[test]
+fn brace_globs_work_in_glob_and_grep() {
+    let dir = TempDir::new("brace-glob");
+    let ws = workspace(&dir);
+    for (p, c) in [("src/a.ts", "hit\n"), ("src/b.tsx", "hit\n"), ("src/c.js", "hit\n")] {
+        let full = ws.root().join(p);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, c).unwrap();
+    }
+    let found = tool(&ws, "Glob", obj! { "pattern" => "**/*.{ts,tsx}" }).unwrap();
+    assert_eq!(found, "src/a.ts\nsrc/b.tsx");
+    let grep = tool(&ws, "Grep", obj! { "pattern" => "hit", "glob" => "*.{ts,tsx}" }).unwrap();
+    assert!(grep.contains("src/a.ts:1:hit") && grep.contains("src/b.tsx:1:hit") && !grep.contains("src/c.js"), "{}", grep);
+}
+
+#[test]
+fn static_prompt_appendix_does_not_claim_isolated_empty_stub() {
+    assert!(!agentcfg::PROMPT_APPENDIX.contains("isolated empty stub"), "{}", agentcfg::PROMPT_APPENDIX);
 }
 

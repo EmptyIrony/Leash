@@ -96,12 +96,108 @@ fn class_matches(negated: bool, ranges: &[(char, char)], c: char) -> bool {
     inside != negated
 }
 
-/// Whether `/`-normalized `path` matches `/`-normalized `pattern`. Bottom-up table (no recursion, so no pattern
-/// or path can overflow the stack); inputs far beyond any real path or pattern are refused.
-pub fn matches(pattern: &str, path: &str) -> bool {
-    if pattern.len() > 1024 || path.len() > 4096 { return false; }
-    let tokens = tokenize(pattern);
-    let text: Vec<char> = path.replace('\\', "/").chars().collect();
+const MAX_BRACE_EXPANSIONS: usize = 64;
+const MAX_BRACE_DEPTH: usize = 8;
+
+/// Expands bash-style brace alternatives (`**/*.{ts,tsx}`, `src/{a,{b,c}}.rs`) into concrete patterns.
+/// Braces without a top-level comma or without a matching `}` stay literal. Returns `Err` if expansion
+/// exceeds `MAX_BRACE_EXPANSIONS` or `MAX_BRACE_DEPTH` so pathological patterns cannot blow up memory.
+pub fn expand_braces(pattern: &str) -> Result<Vec<String>, String> {
+    expand_braces_depth(pattern, 0)
+}
+
+fn expand_braces_depth(pattern: &str, depth: usize) -> Result<Vec<String>, String> {
+    if depth > MAX_BRACE_DEPTH {
+        return Err("glob brace nesting is too deep".into());
+    }
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    let mut in_class = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => { i += 2; continue; }
+            b'[' if !in_class => in_class = true,
+            b']' if in_class => in_class = false,
+            b'{' if !in_class => {
+                // Find the matching '}' and top-level ',' positions inside this brace group.
+                let mut j = i + 1;
+                let mut brace_depth = 1usize;
+                let mut inner_class = false;
+                let mut commas = Vec::new();
+                while j < bytes.len() && brace_depth > 0 {
+                    match bytes[j] {
+                        b'\\' => { j += 2; continue; }
+                        b'[' if !inner_class => inner_class = true,
+                        b']' if inner_class => inner_class = false,
+                        b'{' if !inner_class => brace_depth += 1,
+                        b'}' if !inner_class => {
+                            brace_depth -= 1;
+                            if brace_depth == 0 { break; }
+                        }
+                        b',' if !inner_class && brace_depth == 1 => commas.push(j),
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if brace_depth == 0 && !commas.is_empty() {
+                    let prefix = &pattern[..i];
+                    let suffix_expanded = expand_braces_depth(&pattern[j + 1..], depth + 1)?;
+                    let mut alts = Vec::with_capacity(commas.len() + 1);
+                    let mut start = i + 1;
+                    for c in commas {
+                        alts.push(&pattern[start..c]);
+                        start = c + 1;
+                    }
+                    alts.push(&pattern[start..j]);
+                    let mut out = Vec::new();
+                    for alt in alts {
+                        let alt_expanded = expand_braces_depth(alt, depth + 1)?;
+                        for a in &alt_expanded {
+                            for s in &suffix_expanded {
+                                if out.len() >= MAX_BRACE_EXPANSIONS {
+                                    return Err(format!("glob brace expansion exceeds {} patterns", MAX_BRACE_EXPANSIONS));
+                                }
+                                let mut combined = String::with_capacity(prefix.len() + a.len() + s.len());
+                                combined.push_str(prefix);
+                                combined.push_str(a);
+                                combined.push_str(s);
+                                out.push(combined);
+                            }
+                        }
+                    }
+                    return Ok(out);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(vec![pattern.to_string()])
+}
+
+/// Pre-compiled glob matcher (supports `*`, `?`, `**`, `[...]`, and `{a,b}` brace expansion).
+pub struct CompiledGlob {
+    variants: Vec<Vec<Token>>,
+}
+
+impl CompiledGlob {
+    pub fn new(pattern: &str) -> Result<Self, String> {
+        if pattern.len() > 1024 {
+            return Err("glob pattern is too long".into());
+        }
+        let expanded = expand_braces(pattern)?;
+        let variants = expanded.iter().map(|p| tokenize(p)).collect();
+        Ok(CompiledGlob { variants })
+    }
+
+    pub fn matches(&self, path: &str) -> bool {
+        if path.len() > 4096 { return false; }
+        let text: Vec<char> = path.replace('\\', "/").chars().collect();
+        self.variants.iter().any(|tokens| matches_tokens(tokens, &text))
+    }
+}
+
+fn matches_tokens(tokens: &[Token], text: &[char]) -> bool {
     let (nt, ns) = (tokens.len(), text.len());
     // dp[ti][si]: tokens[ti..] matches text[si..]; every dependency is in row ti + 1 or a later column of row ti
     let mut dp = vec![vec![false; ns + 1]; nt + 1];
@@ -132,6 +228,13 @@ pub fn matches(pattern: &str, path: &str) -> bool {
     dp[0][0]
 }
 
+/// Whether `/`-normalized `path` matches `/`-normalized `pattern`. Bottom-up table (no recursion, so no pattern
+/// or path can overflow the stack); inputs far beyond any real path or pattern are refused.
+#[cfg(test)]
+pub fn matches(pattern: &str, path: &str) -> bool {
+    CompiledGlob::new(pattern).is_ok_and(|g| g.matches(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::matches;
@@ -153,8 +256,16 @@ mod tests {
         assert!(matches("src/[ab].rs", "src/a.rs"));
         assert!(!matches("src/[ab].rs", "src/c.rs"));
         assert!(matches("src/file[0-9].txt", "src/file7.txt"));
+        // brace expansion (PR6 S7)
+        assert!(matches("**/*.{ts,tsx}", "src/a.ts"));
+        assert!(matches("**/*.{ts,tsx}", "src/b.tsx"));
+        assert!(!matches("**/*.{ts,tsx}", "src/c.js"));
+        assert!(matches("src/{a,{b,c}}.rs", "src/c.rs"));
+        assert!(matches("file{,.bak}", "file"));
+        assert!(matches("file{,.bak}", "file.bak"));
         // absurd pattern/path sizes are refused rather than matched recursively
         assert!(!matches(&"a".repeat(2000), "a"));
         assert!(!matches("**", &"a".repeat(5000)));
+        assert!(super::CompiledGlob::new("{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}").is_err());
     }
 }

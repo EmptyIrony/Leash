@@ -22,8 +22,11 @@ use crate::protocol::WorkspaceRequestKind;
 use crate::rt::Cancel;
 use std::sync::Arc;
 
-/// Longest string kept in a permission request's `rawInput` (the full arguments still go to the remote machine).
+/// Longest non-command string kept in a permission request's `rawInput` (the full arguments still go to the remote machine).
 const MAX_PERMISSION_STRING: usize = 2000;
+/// Maximum Bash command length accepted for an approval card: commands are never clipped in the card so a tail
+/// action cannot be hidden, and oversized commands are refused before asking.
+const MAX_BASH_APPROVAL_CHARS: usize = 65_536;
 /// Longest command/path preview in a permission request's `title`.
 const MAX_TITLE_CHARS: usize = 120;
 const PEER_TOOL_TIMEOUT_MS: u64 = 120_000;
@@ -73,7 +76,7 @@ impl WorkspaceExtension {
     fn serves_static(&self, agent_id: &str) -> bool {
         if self.client.is_none() { return false; }
         match &self.agents {
-            None => true,
+            None => false,
             Some(list) => list.iter().any(|a| a == agent_id),
         }
     }
@@ -101,18 +104,42 @@ impl WorkspaceExtension {
             "Bash" => format!("Run {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             _ => format!("Run {}", tool),
         };
+        let raw_input = if tool == "Bash" {
+            self.redact_bash_input(args)
+        } else {
+            self.redact_capped(args)
+        };
         let mut tc = obj! {
             "toolCallId" => format!("workspace-{}", crate::crypto::uuid()),
             "name" => tool,
             "title" => title,
             "kind" => kind,
             "status" => "pending",
-            "rawInput" => self.redact_capped(args),
+            "rawInput" => raw_input,
         };
         if let (Some(p), true) = (path, matches!(tool, "Write" | "Edit")) {
             tc.set("locations", arr![obj! { "path" => p }]);
         }
         tc
+    }
+
+    /// Redacts Bash `rawInput` without clipping `"command"` so the user always sees the full shell command they approve.
+    fn redact_bash_input(&self, args: &Value) -> Value {
+        let Value::Object(map) = args else { return self.redact_capped(args); };
+        let mut out = crate::json::Map::new();
+        for (k, x) in map.iter() {
+            let rk = self.redact(k);
+            let rv = if k == "command" {
+                match x {
+                    Value::String(s) => Value::from(self.redact(s)),
+                    other => self.redact_capped(other),
+                }
+            } else {
+                self.redact_capped(x)
+            };
+            out.insert(rk, rv);
+        }
+        Value::Object(out)
     }
 
     fn redact_capped(&self, v: &Value) -> Value {
@@ -144,6 +171,14 @@ impl WorkspaceExtension {
     /// tool error, so the remote workspace is never called without approval.
     fn approve(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<(), String> {
         if is_read_only_tool(tool) { return Ok(()); }
+        if tool == "Bash" {
+            if let Some(cmd) = args.get("command").as_str() && cmd.chars().count() > MAX_BASH_APPROVAL_CHARS {
+                return Err(format!(
+                    "Bash was not run: command is {} characters, exceeding the {} character limit for approval review",
+                    cmd.chars().count(), MAX_BASH_APPROVAL_CHARS
+                ));
+            }
+        }
         let Some(permission) = cx.permission.clone() else {
             return Err(format!("{} was not run: the bridge has no approval gate wired for this conversation", tool));
         };

@@ -296,12 +296,16 @@ enum Inst {
     Match,
 }
 
+/// Caps total AST compilation steps so empty-group repetitions like `((((){1000}){1000}){1000}){1000}` cannot spin.
+const MAX_COMPILE_STEPS: usize = MAX_INSTRUCTIONS * 4;
+
 struct Compiler {
     insts: Vec<Inst>,
+    steps: usize,
 }
 
 impl Compiler {
-    fn new() -> Compiler { Compiler { insts: Vec::new() } }
+    fn new() -> Compiler { Compiler { insts: Vec::new(), steps: 0 } }
 
     /// Every instruction emitted goes through here, so the hard cap also holds inside
     /// repetition loops (not only on entry to `compile`).
@@ -313,7 +317,10 @@ impl Compiler {
     }
 
     fn compile(&mut self, node: &Node, next: usize) -> Result<usize, String> {
-        if self.insts.len() > MAX_INSTRUCTIONS { return Err("pattern is too complex".into()); }
+        self.steps = self.steps.saturating_add(1);
+        if self.steps > MAX_COMPILE_STEPS || self.insts.len() > MAX_INSTRUCTIONS {
+            return Err("pattern is too complex".into());
+        }
         match node {
             Node::Empty => Ok(next),
             Node::Char(c) => self.emit(Inst::Char(CharMatcher::Char(*c), next)),
@@ -340,6 +347,14 @@ impl Compiler {
     }
 
     fn compile_repeat(&mut self, inner: &Node, min: usize, max: Option<usize>, next: usize) -> Result<usize, String> {
+        // Short-circuit repetitions of empty-emitting expressions (e.g. `(?:){1000}`): repeating a no-op is a no-op.
+        let before = self.insts.len();
+        let probe = self.compile(inner, next)?;
+        if probe == next && self.insts.len() == before {
+            return Ok(next);
+        }
+        self.insts.truncate(before);
+
         let mut cur = match max {
             Some(m) if m == min => next,
             Some(m) => {

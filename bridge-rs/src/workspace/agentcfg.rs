@@ -10,7 +10,7 @@ use crate::json::Value;
 use crate::platform::{self, Platform};
 
 /// The paragraph every agent gets (the reference appendix in docs/remote-workspace.md).
-pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `workspace` MCP server. Your local working directory is an isolated empty stub on the server and does NOT contain the user's files. Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
+pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `workspace` MCP server. Your local working directory on the bridge host does NOT contain the user's remote workspace files. Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
 
 /// Claude Code's built-in tools that would act on the local machine instead of the remote workspace.
 pub const CLAUDE_CONFLICTING_TOOLS: [&str; 10] = [
