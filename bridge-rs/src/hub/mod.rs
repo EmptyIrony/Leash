@@ -374,9 +374,12 @@ impl Core {
 
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
     pub fn protocol_steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
-    pub fn prompt_steers(&self, st: &State) -> bool {
-        (self.prompt_via.as_deref() == Some("antigravity") || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()) && !st.steering_broken
+    /// Whether this hub runs Antigravity (`agy acp`), known from its config (`prompt_via`) or its ACP capabilities.
+    pub fn is_agy(&self, st: &State) -> bool {
+        self.prompt_via.as_deref() == Some("antigravity")
+            || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()
     }
+    pub fn prompt_steers(&self, st: &State) -> bool { self.is_agy(st) && !st.steering_broken }
     pub fn steers(&self, st: &State) -> bool { Self::protocol_steers(st) || self.prompt_steers(st) }
     pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
     /// The agent takes ACP session/fork (agy 1.5.23+), so /btw can ask a throwaway fork over ACP.
