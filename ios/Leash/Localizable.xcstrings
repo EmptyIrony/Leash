@@ -19240,6 +19240,36 @@
         }
       }
     },
+    "Allow agents to use all of this folder?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 Agent 使用整个目录？"
+          }
+        }
+      }
+    },
+    "Allow and Continue": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许并继续"
+          }
+        }
+      }
+    },
+    "%@ is your home folder or a whole drive. Agents will be able to read everything in it without asking, including saved keys and passwords. It’s safer to choose just the project’s folder.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是你的主目录或整个磁盘。允许后，Agent 无需询问就能读取其中的所有内容，包括保存在里面的密钥和密码。只选择项目所在的目录会更安全。"
+          }
+        }
+      }
+    },
     "Cloud": {
       "localizations": {
         "zh-Hans": {

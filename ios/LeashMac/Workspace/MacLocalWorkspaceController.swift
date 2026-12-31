@@ -69,9 +69,6 @@ final class MacLocalWorkspaceController {
         model.onWorkspaceCancel = { [weak self] cancel in
             self?.executor.cancel(id: cancel.id)
         }
-        model.onWorkspacePicked = { [weak self] workspace in
-            self?.notePicked(workspace)
-        }
         stopWorkWhenDisconnected()
         if config.enabled { Task { await refreshAll() } }
     }
@@ -127,14 +124,19 @@ final class MacLocalWorkspaceController {
         return added
     }
 
-    /// The user started a conversation or project in a folder of a computer; of this one, it is remembered.
-    private func notePicked(_ workspace: SessionWorkspaceRef) {
-        guard config.enabled, workspace.peerId == config.peerId else { return }
-        if config.notePicked(workspace.root, home: home) {
-            save()
-            announceCurrentState()
-        }
+    /// The user chose `folder` of this Mac in a form, for a conversation or project: agents may work in it from now on.
+    /// Only for that; a folder the bridge names is none the user chose. `agreed`: see `needsConsent`.
+    func rememberPicked(_ folder: String, agreed: Bool) {
+        guard config.enabled, config.notePicked(folder, agreed: agreed, home: home) else { return }
+        save()
+        announceCurrentState()
     }
+
+    /// The user must be asked before `rememberPicked`: it is their home folder or a whole volume.
+    func needsConsent(_ folder: String) -> Bool { config.needsConsent(folder, home: home) }
+
+    /// The first of `folders` a form may fill in by itself.
+    func proposal(_ folders: [String]) -> String? { config.proposal(folders, home: home) }
 
     // MARK: what this Mac offers
 

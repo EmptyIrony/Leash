@@ -68,6 +68,29 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
         XCTAssertEqual(config.permittedRoots, ["~/other"], "the list in Settings replaces them")
     }
 
+    /// The answer to the question in the forms: without it the home folder and what is above it stay closed.
+    func testTheWholeHomeNeedsAYes() throws {
+        var config = MacLocalWorkspaceConfig()
+        for broad in ["~", home.path + "/", (home.path as NSString).deletingLastPathComponent, "/"] {
+            XCTAssertTrue(config.needsConsent(broad, home: home), broad)
+            XCTAssertFalse(config.notePicked(broad, home: home), broad)
+        }
+        XCTAssertEqual(config.pickedRoots, [])
+        XCTAssertTrue(MacLocalWorkspaceConfig.isBroad("/Volumes/Backup", home: home))
+        XCTAssertFalse(MacLocalWorkspaceConfig.isBroad("/Volumes/Backup/code", home: home))
+        XCTAssertFalse(config.needsConsent(project, home: home))
+        XCTAssertEqual(config.proposal(["~", project], home: home), project)
+        XCTAssertNil(config.proposal(["~"], home: home))
+
+        XCTAssertTrue(config.notePicked(project, home: home))
+        XCTAssertTrue(config.notePicked("~", agreed: true, home: home))
+        XCTAssertEqual(config.pickedRoots, [home.path], "the project is in it")
+        XCTAssertFalse(config.needsConsent("~", home: home), "asked once")
+        XCTAssertFalse(config.notePicked(project, home: home))
+        config.allowedRoots = [project]
+        XCTAssertFalse(config.needsConsent("/", home: home), "the list in Settings decides")
+    }
+
     func testSkillsOfAFolderThatIsNotAllowedStayHidden() async throws {
         try write("---\nname: own\n---\nmine", to: project + "/.claude/skills/own/SKILL.md")
         try write("---\nname: global\n---\nall", to: home.path + "/.claude/skills/global/SKILL.md")

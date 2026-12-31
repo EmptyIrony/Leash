@@ -22,7 +22,7 @@ struct MacLocalWorkspaceConfig: Codable, Equatable, Sendable {
     var name: String = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
     /// The list in Settings. While it is empty, `pickedRoots` counts.
     var allowedRoots: [String] = []
-    /// Folders the user started a conversation or project in, on this Mac.
+    /// Folders the user chose for a conversation or project in a form on this Mac.
     var pickedRoots: [String] = []
     /// `"auto"`, `"zsh"`, or `"bash"`.
     var shellPreference: String = "auto"
@@ -90,12 +90,39 @@ struct MacLocalWorkspaceConfig: Codable, Equatable, Sendable {
 
     // MARK: folders
 
-    /// Remembers a folder the user picked. False when it is known, or not there.
-    mutating func notePicked(_ raw: String, home: MacLocalHome) -> Bool {
-        guard let folder = MacPath.canonical(home.expandTilde(raw.trimmingCharacters(in: .whitespacesAndNewlines))),
-              MacPath.isFolder(folder), !pickedRoots.contains(folder) else { return false }
+    /// Remembers a folder the user picked. False when it is known, or not there, or when it is the home folder or a whole
+    /// volume and the user has not `agreed` to that.
+    mutating func notePicked(_ raw: String, agreed: Bool = false, home: MacLocalHome) -> Bool {
+        guard let folder = Self.folder(raw, home: home), !Self.covers(pickedRoots, folder, home: home),
+              agreed || !Self.isBroad(folder, home: home) else { return false }
+        pickedRoots.removeAll { root in MacPath.canonical(home.expandTilde(root)).map { MacPath.isInside($0, folder) } ?? false }
         pickedRoots.append(folder)
         return true
+    }
+
+    /// Whether picking `raw` would open the home folder or a whole volume, and the user has not agreed to that yet.
+    func needsConsent(_ raw: String, home: MacLocalHome) -> Bool { allowedRoots.isEmpty && opensTooMuch(raw, home: home) }
+
+    /// The first of `folders` a form may fill in by itself.
+    func proposal(_ folders: [String], home: MacLocalHome) -> String? { folders.first { !opensTooMuch($0, home: home) } }
+
+    private func opensTooMuch(_ raw: String, home: MacLocalHome) -> Bool {
+        guard let folder = Self.folder(raw, home: home) else { return false }
+        return Self.isBroad(folder, home: home) && !Self.covers(permittedRoots, folder, home: home)
+    }
+
+    /// The home folder, one above it, or a whole volume. `folder` is canonical.
+    static func isBroad(_ folder: String, home: MacLocalHome) -> Bool {
+        MacPath.isInside(MacPath.canonical(home.path) ?? home.path, folder) || folder == "/Volumes"
+            || (folder as NSString).deletingLastPathComponent == "/Volumes"
+    }
+
+    private static func folder(_ raw: String, home: MacLocalHome) -> String? {
+        MacPath.canonical(home.expandTilde(raw.trimmingCharacters(in: .whitespacesAndNewlines))).flatMap { MacPath.isFolder($0) ? $0 : nil }
+    }
+
+    private static func covers(_ roots: [String], _ folder: String, home: MacLocalHome) -> Bool {
+        roots.contains { root in MacPath.canonical(home.expandTilde(root)).map { MacPath.isInside(folder, $0) } ?? false }
     }
 
     static func expandTilde(_ path: String) -> String { MacLocalHome.user.expandTilde(path) }

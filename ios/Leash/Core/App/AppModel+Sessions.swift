@@ -354,10 +354,7 @@ extension AppModel {
     func newSession(cwd: String, agent: String = "agy", phoneUse: Bool = false, workspace: SessionWorkspaceRef? = nil) async throws -> String {
         var params: [String: JSON] = ["cwd": .string(cwd), "agent": .string(agent)]
         if phoneUse { params["phoneUse"] = .bool(true) }
-        if let workspace {
-            params["workspace"] = try JSON(encoding: workspace)
-            onWorkspacePicked?(workspace)
-        }
+        if let workspace { params["workspace"] = try JSON(encoding: workspace) }
         let r = try await link.call("session/new", .object(params), timeout: 120)
         guard let id = r["sessionId"]?.string else { throw BridgeError(code: -3, message: "agent returned no session id") }
         if r["phoneUse"]?.bool == true { notePhoneUse(id, true) }
