@@ -422,20 +422,37 @@ impl Regex {
     }
 
     /// Whether the pattern matches anywhere in `text`.
+    #[cfg(test)]
     pub fn is_match(&self, text: &str) -> bool {
+        self.is_match_checked(text, || Ok(())).unwrap_or(false)
+    }
+
+    /// Like [`is_match`], invoking `check` periodically during scanning (every 256 characters and every 4,096 NFA
+    /// transitions) so a long line with a wide pattern honors cancellation and deadlines promptly (PR6 R4).
+    pub fn is_match_checked<F: FnMut() -> Result<(), String>>(&self, text: &str, mut check: F) -> Result<bool, String> {
+        check()?;
         let chars: Vec<char> = text.chars().collect();
         let mut current = Vec::new();
         let mut next = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut seen = vec![0u32; self.insts.len()];
         let mut generation = 1u32;
+        let mut steps = 0usize;
         self.add_thread(&mut current, &mut seen, generation, self.start, 0, &chars, &mut stack);
-        if self.has_match(&current) { return true; }
+        if self.has_match(&current) { return Ok(true); }
         for (pos, &ch) in chars.iter().enumerate() {
+            if pos & 255 == 0 {
+                check()?;
+            }
             next.clear();
             generation = generation.wrapping_add(1);
             if generation == 0 { seen.fill(0); generation = 1; }
             for &pc in &current {
+                steps += 1;
+                if steps >= 4096 {
+                    steps = 0;
+                    check()?;
+                }
                 if let Inst::Char(m, to) = &self.insts[pc] {
                     if m.matches(ch, self.case_insensitive) {
                         self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, &chars, &mut stack);
@@ -444,10 +461,10 @@ impl Regex {
             }
             // Unanchored search: every position is also a possible start.
             self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, &chars, &mut stack);
-            if self.has_match(&next) { return true; }
+            if self.has_match(&next) { return Ok(true); }
             std::mem::swap(&mut current, &mut next);
         }
-        false
+        Ok(false)
     }
 }
 

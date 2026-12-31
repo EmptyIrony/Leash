@@ -1596,17 +1596,24 @@ fn workspace_extension_falls_back_to_builtin_schemas_when_offline() {
 
 #[test]
 fn bash_strips_leash_workspace_env_vars() {
+    use std::ffi::OsStr;
+    assert!(super::is_workspace_env_key_mode(OsStr::new("LEASH_WORKSPACE_TOKEN"), false));
+    assert!(!super::is_workspace_env_key_mode(OsStr::new("leash_workspace_token"), false));
+    assert!(super::is_workspace_env_key_mode(OsStr::new("leash_workspace_token"), true));
+    assert!(!super::is_workspace_env_key_mode(OsStr::new("LEASH_KEEP_ME"), true));
+
     let dir = TempDir::new("env-strip");
-    let mut env = crate::platform::process_env();
-    env.insert("LEASH_WORKSPACE_TOKEN".into(), "super-secret-tok".into());
-    env.insert("LEASH_WORKSPACE_URL".into(), "http://secret/mcp".into());
-    env.insert("LEASH_KEEP_ME".into(), "still-here".into());
+    let extra = [
+        (OsStr::new("LEASH_WORKSPACE_TOKEN"), OsStr::new("super-secret-tok")),
+        (OsStr::new("LEASH_WORKSPACE_URL"), OsStr::new("http://secret/mcp")),
+        (OsStr::new("LEASH_KEEP_ME"), OsStr::new("still-here")),
+    ];
     let cmd = if cfg!(windows) {
         "echo TOK=%LEASH_WORKSPACE_TOKEN% URL=%LEASH_WORKSPACE_URL% KEEP=%LEASH_KEEP_ME%"
     } else {
         "echo TOK=$LEASH_WORKSPACE_TOKEN URL=$LEASH_WORKSPACE_URL KEEP=$LEASH_KEEP_ME"
     };
-    let run = super::run_shell_with_env(cmd, &dir.path, 5000, &Cancel::new(), &env).unwrap();
+    let run = super::run_shell_with_extra_env(cmd, &dir.path, 5000, &Cancel::new(), &extra).unwrap();
     assert_eq!(run.exit_code, Some(0));
     assert!(!run.stdout.contains("super-secret-tok"), "{}", run.stdout);
     assert!(!run.stdout.contains("http://secret/mcp"), "{}", run.stdout);
@@ -1619,15 +1626,26 @@ fn empty_group_regex_repeat_does_not_hang_and_search_respects_cancel_and_deadlin
     let _ = super::regex::Regex::new("((((){1000}){1000}){1000}){1000}", false);
     assert!(started.elapsed() < Duration::from_millis(500), "empty-group repeat took {:?}", started.elapsed());
 
+    // PR6 R4: is_match_checked invokes the budget callback inside a single long line (mid-match cancel).
+    let wide = super::regex::Regex::new("a.{0,500}b", false).unwrap();
+    let big_line = "a".repeat(32_768);
+    let mut checks = 0usize;
+    let err = wide.is_match_checked(&big_line, || {
+        checks += 1;
+        if checks >= 3 { Err("cancelled mid-line".into()) } else { Ok(()) }
+    }).unwrap_err();
+    assert!(err.contains("cancelled mid-line"), "{}", err);
+    assert_eq!(checks, 3, "is_match_checked must stop promptly when check fails");
+
     let dir = TempDir::new("search-cancel");
-    fs::write(dir.path.join("a.txt"), "hello world\n").unwrap();
+    fs::write(dir.path.join("a.txt"), format!("{}\n", big_line)).unwrap();
     let ws = workspace(&dir);
     let cancelled = Cancel::new();
     cancelled.cancel();
     assert!(ws.invoke_with_cancel("Glob", &obj! { "pattern" => "**/*" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
-    assert!(ws.invoke_with_cancel("Grep", &obj! { "pattern" => "hello" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
+    assert!(ws.invoke_with_cancel("Grep", &obj! { "pattern" => "a" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
     assert!(ws.glob(&obj! { "pattern" => "**/*" }, &Cancel::new(), Duration::from_nanos(0)).unwrap_err().contains("timed out"));
-    assert!(ws.grep(&obj! { "pattern" => "hello" }, &Cancel::new(), Duration::from_nanos(0)).unwrap_err().contains("timed out"));
+    assert!(ws.grep(&obj! { "pattern" => "a.{0,500}b" }, &Cancel::new(), Duration::from_millis(1)).unwrap_err().contains("timed out"));
 }
 
 #[cfg(unix)]
@@ -1682,9 +1700,9 @@ fn dropped_tunnel_cancels_running_bash_command() {
     assert!(wait_until(5000, || registry.is_connected("win")));
 
     let cmd = if cfg!(windows) {
-        "echo go > started.txt && ping -n 10 127.0.0.1 > nul && echo late > should_not_exist.txt"
+        "echo go > started.txt && ping -n 3 127.0.0.1 > nul && echo late > should_not_exist.txt"
     } else {
-        "echo go > started.txt; sleep 5; echo late > should_not_exist.txt"
+        "echo go > started.txt; sleep 1; echo late > should_not_exist.txt"
     };
     let fetch = registry.fetch_fn();
     let body = obj! {
@@ -1696,10 +1714,11 @@ fn dropped_tunnel_cancels_running_bash_command() {
         fetch(req)
     });
     assert!(wait_until(5000, || started_marker.exists()), "bash command must have started");
-    // Drop the tunnel server (disconnects the client): in-flight Bash must be cancelled before creating marker.
+    // Drop the tunnel server (disconnects the client): wait PAST the command's 1s sleep so an uncancelled
+    // shell would have created `should_not_exist.txt` (PR6 R5).
     server.close();
     let _ = handle.join().unwrap();
-    crate::rt::sleep_ms(300);
+    crate::rt::sleep_ms(2200);
     client.close();
     assert!(!marker.exists(), "dropped tunnel must cancel running Bash before it finishes");
 }

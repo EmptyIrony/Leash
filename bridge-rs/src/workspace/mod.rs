@@ -922,7 +922,7 @@ impl Workspace {
             let rel_root = self.rel_string(&file);
             let mut index = 0usize;
             loop {
-                if index % 64 == 0 { Self::check_search_budget(cancel, deadline)?; }
+                Self::check_search_budget(cancel, deadline)?;
                 let got = match Self::read_line_bounded(&mut reader, &mut line, MAX_GREP_LINE_BYTES, &mut total_read, MAX_FILE_BYTES as u64) {
                     Ok(g) => g,
                     Err(_) => break, // file grew past the limit or a read error: stop this file, keep going
@@ -930,7 +930,7 @@ impl Workspace {
                 let Some(line_truncated) = got else { break };
                 index += 1;
                 let text = String::from_utf8_lossy(&line);
-                if !re.is_match(&text) { continue; }
+                if !re.is_match_checked(&text, || Self::check_search_budget(cancel, deadline))? { continue; }
                 let entry = if line_truncated { format!("{}:{}:{} …[line truncated]", rel_root, index, text) } else { format!("{}:{}:{}", rel_root, index, text) };
                 if hits.len() >= limit || total_bytes + entry.len() + 1 > MAX_GREP_BYTES {
                     truncated = true;
@@ -1093,11 +1093,32 @@ fn run_kill_tool(cmd: &mut Command, what: &str, notes: &mut Vec<String>) {
     }
 }
 
-fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) -> Result<ShellRun, String> {
-    run_shell_with_env(command, cwd, timeout_ms, cancel, &crate::platform::process_env())
+fn is_workspace_env_key_mode(key: &std::ffi::OsStr, case_insensitive: bool) -> bool {
+    let lossy = key.to_string_lossy();
+    let bytes = lossy.as_bytes();
+    const PREFIX: &[u8] = b"LEASH_WORKSPACE";
+    if case_insensitive {
+        bytes.get(..PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(PREFIX))
+    } else {
+        bytes.starts_with(PREFIX)
+    }
 }
 
-fn run_shell_with_env(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel, env: &crate::platform::Env) -> Result<ShellRun, String> {
+fn is_workspace_env_key(key: &std::ffi::OsStr) -> bool {
+    is_workspace_env_key_mode(key, cfg!(windows))
+}
+
+fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) -> Result<ShellRun, String> {
+    run_shell_with_extra_env(command, cwd, timeout_ms, cancel, &[])
+}
+
+fn run_shell_with_extra_env(
+    command: &str,
+    cwd: &Path,
+    timeout_ms: u64,
+    cancel: &rt::Cancel,
+    extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)],
+) -> Result<ShellRun, String> {
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
@@ -1115,10 +1136,21 @@ fn run_shell_with_env(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::C
         c.process_group(0);
         c
     };
-    // Strip LEASH_WORKSPACE* (e.g. LEASH_WORKSPACE_TOKEN) so a shell command can never read the server's secret.
-    cmd.env_clear()
-        .envs(env.iter().filter(|(k, _)| !k.starts_with("LEASH_WORKSPACE")))
-        .current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Strip LEASH_WORKSPACE* (e.g. LEASH_WORKSPACE_TOKEN) using vars_os + env_remove so non-UTF-8 vars are never
+    // touched (no panic) and a shell command does not inherit the server's workspace env vars (case-insensitive on Windows).
+    for (k, _) in std::env::vars_os() {
+        if is_workspace_env_key(&k) {
+            cmd.env_remove(&k);
+        }
+    }
+    for (k, v) in extra_env {
+        if is_workspace_env_key(k) {
+            cmd.env_remove(k);
+        } else {
+            cmd.env(k, v);
+        }
+    }
+    cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
     let stdout = child.stdout.take().ok_or_else(|| "failed to capture stdout".to_string())?;
     let stderr = child.stderr.take().ok_or_else(|| "failed to capture stderr".to_string())?;
