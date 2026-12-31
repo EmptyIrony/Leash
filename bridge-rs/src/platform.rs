@@ -307,11 +307,46 @@ impl SpawnedChild {
             Self::Session(c) => c.stdin().take(),
         }
     }
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        match self {
+            Self::Std(c) => c.stdout.take(),
+            #[cfg(unix)]
+            Self::Session(c) => c.stdout().take(),
+        }
+    }
+    pub fn take_stderr(&mut self) -> Option<std::process::ChildStderr> {
+        match self {
+            Self::Std(c) => c.stderr.take(),
+            #[cfg(unix)]
+            Self::Session(c) => c.stderr().take(),
+        }
+    }
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            Self::Std(c) => c.try_wait(),
+            #[cfg(unix)]
+            Self::Session(c) => c.try_wait(),
+        }
+    }
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Std(c) => c.kill(),
+            #[cfg(unix)]
+            Self::Session(c) => c.kill(),
+        }
+    }
     pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         match self {
             Self::Std(c) => c.wait(),
             #[cfg(unix)]
             Self::Session(c) => c.wait(),
+        }
+    }
+    pub fn wait_with_output(self) -> std::io::Result<std::process::Output> {
+        match self {
+            Self::Std(c) => c.wait_with_output(),
+            #[cfg(unix)]
+            Self::Session(c) => c.wait_with_output(),
         }
     }
 }

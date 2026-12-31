@@ -366,19 +366,18 @@ impl Hub {
         a.push("--b64".into());
         a.push(token);
         let mut cmd = std::process::Command::new(&helper[0]);
-        crate::platform::detach(&mut cmd);
         cmd.args(&a).env_clear().envs(env.iter()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
         #[cfg(windows)]
         { use std::os::windows::process::CommandExt; cmd.creation_flags(0x0800_0000); }
-        let mut child = cmd.spawn().map_err(|e| RpcError::internal(format!("helper failed: spawn {} {}", helper[0], acp::io_code(&e))))?;
+        let mut child = crate::platform::spawn(cmd, true).map_err(|e| RpcError::internal(format!("helper failed: spawn {} {}", helper[0], acp::io_code(&e))))?;
         let pid = child.id();
-        if let (Some(data), Some(mut w)) = (input, child.stdin.take()) {
+        if let (Some(data), Some(mut w)) = (input, child.take_stdin()) {
             // the helper may exit before reading it all (EPIPE): its JSON says why
             rt::spawn("helper-stdin", move || { let _ = w.write_all(data.as_bytes()); });
         }
-        let out = read_all(child.stdout.take());
-        let err = read_all(child.stderr.take());
+        let out = read_all(child.take_stdout());
+        let err = read_all(child.take_stderr());
         let child = Arc::new(Mutex::new(child));
         let done: Deferred<bool> = Deferred::new();
         { let c = child.clone(); let d = done.clone(); rt::spawn("helper-wait", move || { loop { if let Ok(Some(_)) = c.lock().unwrap().try_wait() { break; } rt::sleep_ms(5); } d.resolve(true); }); }

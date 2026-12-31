@@ -109,10 +109,9 @@ impl AcpProcess {
             }
         };
         let mut cmd = platform::command_for(&spec);
-        platform::detach(&mut cmd);
         cmd.env_clear().envs(o.env.iter()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(c) = o.cwd { cmd.current_dir(c); }
-        let mut child = match cmd.spawn() {
+        let mut child = match platform::spawn(cmd, true) {
             Ok(c) => c,
             Err(e) => {
                 let msg = format!("spawn {} {}", o.command, io_code(&e));
@@ -123,9 +122,9 @@ impl AcpProcess {
             }
         };
         *me.inner.pid.lock().unwrap() = Some(child.id());
-        *me.inner.stdin.lock().unwrap() = child.stdin.take();
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
+        *me.inner.stdin.lock().unwrap() = child.take_stdin();
+        let stdout = child.take_stdout().unwrap();
+        let stderr = child.take_stderr().unwrap();
         let read_done: Deferred<bool> = Deferred::new();
         {
             let me2 = me.clone();
