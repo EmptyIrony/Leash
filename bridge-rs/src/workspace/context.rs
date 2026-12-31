@@ -277,6 +277,16 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_claude_folder_that_is_a_link_hides_no_agents_md() {
+        let t = Tree::new(&[("up/proj/AGENTS.md", "agents"), ("up/proj/shared/settings.json", "{}")]);
+        std::os::unix::fs::symlink("shared", t.0.join("up/proj/.claude")).unwrap();
+        assert_eq!(t.names(&t.read(WorkspaceInstructionSet::Claude, 1000).0), ["up/proj/AGENTS.md"]);
+        fs::write(t.0.join("up/proj/shared/CLAUDE.md"), "claude").unwrap();
+        assert_eq!(t.names(&t.read(WorkspaceInstructionSet::Claude, 1000).0), ["up/proj/.claude/CLAUDE.md"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn links_do_not_lead_out_of_the_folder() {
         let t = Tree::new(&[("home/.ssh/id", "secret"), ("up/proj/README.md", "read me"), ("up/proj/.claude/rules/x.txt", "")]);
         std::os::unix::fs::symlink(t.0.join("home/.ssh/id"), t.0.join("up/proj/CLAUDE.md")).unwrap();

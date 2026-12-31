@@ -52,12 +52,12 @@ pub(super) fn below(name: &str, dir: &[String], within: &Path, home: Option<&Pat
 /// What `steps` below `within` lead to on the disk. Every link on the way has to stay in `within` too.
 pub(super) fn find(steps: &[String], within: &Path, alias: Option<&Path>) -> Place {
     let mut todo: VecDeque<String> = steps.iter().cloned().collect();
-    let (mut done, mut path, mut links) = (Vec::new(), within.to_path_buf(), 0);
+    let (mut done, mut path, mut links, mut is_link) = (Vec::new(), within.to_path_buf(), 0, false);
     while let Some(step) = todo.pop_front() {
         let next = path.join(&step);
         let Ok(m) = fs::symlink_metadata(&next) else {
-            // a link to nothing counts as there: someone meant it to be
-            return if links > 0 { Place::Refused } else { Place::Missing };
+            // a link to nothing counts as there: someone meant it to be. Not so a name in a folder that is a link
+            return if is_link { Place::Refused } else { Place::Missing };
         };
         if !m.file_type().is_symlink() {
             done.push(step);
@@ -65,6 +65,7 @@ pub(super) fn find(steps: &[String], within: &Path, alias: Option<&Path>) -> Pla
             continue;
         }
         links += 1;
+        is_link |= todo.is_empty();
         let target = if links > MAX_LINKS { None } else { link_target(&next).and_then(|t| below(&t, &done, within, None, alias)) };
         let Some(target) = target else { return Place::Refused };
         for s in target.into_iter().rev() { todo.push_front(s); }
@@ -203,12 +204,14 @@ mod tests {
         let whole = format!("{}/docs", within.display());
         for (name, target) in [
             ("good", "docs/x.md"), ("docs/up", "../docs"), ("whole", whole.as_str()), ("out", "../out.md"), ("nothing", "docs/y.md"), ("round", "round"),
-            ("net", "//host.invalid/share/x.md"), ("folder", "//host.invalid/share"),
+            ("net", "//host.invalid/share/x.md"), ("folder", "//host.invalid/share"), ("linked", "docs"), ("docs/gone", "y.md"),
         ] { std::os::unix::fs::symlink(target, within.join(name)).unwrap(); }
         let x = || Place::At(within.join("docs/x.md"));
         for (name, place) in [
             ("docs/x.md", x()), ("docs/y.md", Place::Missing), ("no/x.md", Place::Missing), ("good", x()), ("docs/up/x.md", x()), ("whole/x.md", x()),
             ("out", Place::Refused), ("nothing", Place::Refused), ("round", Place::Refused), ("net", Place::Refused), ("folder/x.md", Place::Refused),
+            // only a name that is a link itself counts as there
+            ("linked/y.md", Place::Missing), ("linked/gone", Place::Refused),
         ] { assert_eq!(find(&steps(name), &within, None), place, "{}", name); }
         let out = format!("{}/out.md", top.display());
         for (name, place) in [

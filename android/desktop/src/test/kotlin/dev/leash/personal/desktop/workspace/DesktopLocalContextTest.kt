@@ -73,6 +73,14 @@ class DesktopLocalContextTest {
         assertEquals("without the mark Windows editors put first", "for all", gather(WorkspaceInstructionSet.Claude).files[1].text)
     }
 
+    @Test fun aClaudeFolderThatIsALinkHidesNoAgentsMd() {
+        put("up/proj/AGENTS.md" to "agents", "up/proj/shared/settings.json" to "{}")
+        assumeTrue("Windows lets only some users make links", runCatching { Files.createSymbolicLink(project.resolve(".claude"), Path.of("shared")) }.isSuccess)
+        assertEquals(listOf("up/proj/AGENTS.md"), names(WorkspaceInstructionSet.Claude))
+        put("up/proj/shared/CLAUDE.md" to "claude")
+        assertEquals(listOf("up/proj/.claude/CLAUDE.md"), names(WorkspaceInstructionSet.Claude))
+    }
+
     @Test fun linksDoNotLeadOutOfTheFolder() {
         put("home/.ssh/id" to "secret", "up/proj/README.md" to "read me", "up/proj/.claude/rules/x.txt" to "")
         val links = runCatching {

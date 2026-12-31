@@ -59,18 +59,20 @@ internal object DesktopLocalPaths {
         var done = emptyList<String>()
         var path = within
         var links = 0
+        var isLink = false
         while (todo.isNotEmpty()) {
             val step = todo.removeFirst()
             val next = path.resolve(step)
             if (Files.isSymbolicLink(next)) {
                 if (++links > MAX_LINKS) return refused
+                if (todo.isEmpty()) isLink = true
                 val target = below(Files.readSymbolicLink(next).toString(), done, within, alias = alias) ?: return refused
                 todo.addAll(0, target)
                 done = emptyList()
                 path = within
             } else {
-                // a link to nothing counts as there: someone meant it to be
-                if (!Files.exists(next, LinkOption.NOFOLLOW_LINKS)) return if (links > 0) refused else missing
+                // a link to nothing counts as there: someone meant it to be. Not so a name in a folder that is a link
+                if (!Files.exists(next, LinkOption.NOFOLLOW_LINKS)) return if (isLink) refused else missing
                 done = done + step
                 path = next
             }

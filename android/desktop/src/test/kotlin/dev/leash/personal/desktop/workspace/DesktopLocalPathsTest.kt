@@ -55,7 +55,7 @@ class DesktopLocalPathsTest {
         val links = runCatching {
             for ((name, target) in listOf(
                 "good" to "docs/x.md", "docs/up" to "../docs", "whole" to "$within/docs", "out" to "../out.md", "nothing" to "docs/y.md", "round" to "round",
-                "net" to "//host.invalid/share/x.md", "folder" to "//host.invalid/share",
+                "net" to "//host.invalid/share/x.md", "folder" to "//host.invalid/share", "linked" to "docs", "docs/gone" to "y.md",
             )) Files.createSymbolicLink(within.resolve(name), Path.of(target))
         }
         assumeTrue("Windows lets only some users make links", links.isSuccess)
@@ -63,6 +63,7 @@ class DesktopLocalPathsTest {
             listOf("docs/x.md", "docs/x.md", "docs/x.md", "refused", "refused", "refused", "refused", "refused"),
             listOf("good", "docs/up/x.md", "whole/x.md", "out", "nothing", "round", "net", "folder/x.md").map(::find),
         )
+        assertEquals("only a name that is a link itself counts as there", listOf("missing", "refused"), listOf("linked/y.md", "linked/gone").map(::find))
         fun local(name: String) = DesktopLocalPaths.findLocal(name, within).let { it.file?.let(top::relativize)?.joinToString("/") ?: if (it.there) "refused" else "missing" }
         assertEquals(
             listOf("in/docs/x.md", "out.md", "out.md", "in/docs/x.md", "missing", "refused", "refused", "refused"),
