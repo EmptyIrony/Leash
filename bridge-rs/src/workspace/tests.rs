@@ -1903,3 +1903,48 @@ fn a_background_command_is_followed_through_its_file() {
     assert!(call("a", "Read", obj! { "file_path" => beside.to_string_lossy().as_ref() }).1, "only the files of its own commands");
     assert!(call("a", "Edit", obj! { "file_path" => path.as_str(), "old_string" => "one", "new_string" => "1" }).1, "and only to read");
 }
+
+/// The same cases as DesktopLocalProcessTest.kt has for cmd, in a real one.
+#[cfg(windows)]
+#[test]
+fn cmd_gets_every_command_to_the_letter() {
+    let dir = TempDir::new("cmd letters");
+    let run = |command: &str| {
+        let r = super::run_shell(command, &dir.path, 60_000, 1_000_000, &Cancel::new()).unwrap();
+        let code = r.exit_code;
+        (code, r.output.into_result(code, false).output)
+    };
+    let long = "long 中 ".repeat(1_100);
+    let cases: Vec<(&str, i32, String)> = vec![
+        (r#"echo "double quoted  words" 'single'"#, 0, "\"double quoted  words\" 'single'\r\n".into()),
+        (r#""%SystemRoot%\System32\cmd.exe" /c echo "a  b""#, 0, "\"a  b\"\r\n".into()),
+        (r#"echo "a & b | c < d > e ^ f" ^& ^| ^< ^> ^^ $ ` ! 中文 😀"#, 0, "\"a & b | c < d > e ^ f\" & | < > ^ $ ` ! 中文 😀\r\n".into()),
+        (r"echo C:\dir name\", 0, "C:\\dir name\\\r\n".into()),
+        (r#"echo "C:\dir name\""#, 0, "\"C:\\dir name\\\"\r\n".into()),
+        ("echo 100% %OS%", 0, "100% Windows_NT\r\n".into()),
+        ("(echo one)&&echo two||echo three", 0, "one\r\ntwo\r\n".into()),
+        ("for %i in (1 2) do @echo %i", 0, "1\r\n2\r\n".into()),
+        ("echo one\necho \"two  2\" 中文 😀\nif 1==1 (\n  echo three\n)\n", 0, "one\r\n\"two  2\" 中文 😀\r\nthree\r\n".into()),
+        ("exit 7", 7, String::new()),
+        ("cmd /c exit 3", 3, String::new()),
+        ("echo x\ncmd /c exit 4", 4, "x\r\n".into()),
+        ("echo x\nexit /b 5\necho y", 5, "x\r\n".into()),
+    ];
+    for (command, code, output) in cases { assert_eq!(run(command), (Some(code), output), "{}", command); }
+    assert_eq!(run(&format!("echo {}.", long)), (Some(0), format!("{}.\r\n", long)));
+
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).current_dir(&dir.path).output().unwrap();
+        assert!(out.status.success(), "{:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    };
+    git(&["init", "-q"]);
+    let (code, said) = run(r#"git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "fix(app): two  words & 中文 😀""#);
+    assert_eq!(code, Some(0), "{}", said);
+    assert_eq!(git(&["log", "-1", "--format=%B"]), "fix(app): two  words & 中文 😀");
+
+    let scripts = std::path::Path::new(&crate::platform::home_dir()).join(".leash").join("scripts");
+    let own = format!("{}-", std::process::id());
+    let left: Vec<_> = std::fs::read_dir(scripts).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with(&own)).collect();
+    assert!(left.is_empty(), "no batch file stays behind: {:?}", left);
+}
