@@ -47,7 +47,8 @@ fn title(tool: &str, input: &Value) -> String {
             else if from > 1 { format!("Read {} (from line {})", p, from) }
             else { format!("Read {}", p) }
         }
-        "Write" | "Edit" => path.map(|p| format!("{} {}", tool, p)).unwrap_or_else(|| tool.to_string()),
+        "Write" | "Edit" => path.map(|p| change_title(tool, p, input)).unwrap_or_else(|| tool.to_string()),
+        "Bash" if in_background(input) => format!("Run in the background: {}", input.get("command").as_str().unwrap_or("")),
         "Bash" => input.get("command").as_str().filter(|c| !c.is_empty()).unwrap_or("Terminal").to_string(),
         _ => {
             let pattern = input.get("pattern").as_str().unwrap_or("");
@@ -57,6 +58,19 @@ fn title(tool: &str, input: &Value) -> String {
         }
     }
 }
+
+/// "Edit a.rs (every occurrence)": what the diff of an approval does not show. Whether a file is there is only known on the
+/// workspace's computer, so a Write always says that it replaces all of it.
+pub(crate) fn change_title(tool: &str, path: &str, input: &Value) -> String {
+    let how = match tool {
+        "Edit" if input.get("replace_all").to_js_string() == "true" => " (every occurrence)",
+        "Write" => " (the whole file)",
+        _ => "",
+    };
+    format!("{} {}{}", tool, path, how)
+}
+
+pub(crate) fn in_background(input: &Value) -> bool { input.get("run_in_background").to_js_string() == "true" }
 
 /// The change an Edit or a Write makes, as the diff block the clients draw. None while the input is not complete.
 pub(crate) fn diff_of(tool: &str, input: &Value) -> Option<Value> {
@@ -184,7 +198,12 @@ mod tests {
         assert_eq!(end.get("title").as_str(), Some("Read a.md (5 - 6)"));
         assert_eq!(end.get("content").idx(0).at(&["content", "text"]).as_str(), Some("```\n5\t# x\n```"));
         assert!(!end.has("rawOutput"));
+        let watch = card(r#"{"sessionUpdate":"tool_call","toolCallId":"c","rawInput":{"server":"leash_workspace","tool":"Bash","arguments":{"command":"npm start","run_in_background":true}}}"#);
+        assert_eq!(watch.get("title").as_str(), Some("Run in the background: npm start"));
+        let every = card(r#"{"sessionUpdate":"tool_call","toolCallId":"c","rawInput":{"server":"leash_workspace","tool":"Edit","arguments":{"file_path":"a.rs","old_string":"a","new_string":"b","replace_all":true}}}"#);
+        assert_eq!(every.get("title").as_str(), Some("Edit a.rs (every occurrence)"));
         let wrote = card(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c","status":"completed","rawInput":{"server":"leash_workspace","tool":"Write","arguments":{"file_path":"n.txt","content":"x"}},"rawOutput":{"result":{"content":[{"type":"text","text":"File created successfully at: n.txt"}]},"error":null}}"#);
+        assert_eq!(wrote.get("title").as_str(), Some("Write n.txt (the whole file)"));
         assert_eq!(wrote.get("content").to_json(), r#"[{"type":"diff","path":"n.txt","oldText":null,"newText":"x"}]"#);
 
         let agy = card(r#"{"sessionUpdate":"tool_call","toolCallId":"g","name":"mcp_leash_workspace_Grep","args":{"pattern":"fn main","path":"src"}}"#);

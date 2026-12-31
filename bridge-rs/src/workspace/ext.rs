@@ -76,6 +76,16 @@ fn is_old_cli(tools: &[Value]) -> bool {
 }
 
 fn command_preview(command: &str) -> String {
+/// A long path keeps its start and, more important, its file name.
+fn clip_path(path: &str, max: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max { return path.to_string(); }
+    let name = chars.iter().rev().take_while(|c| !matches!(c, '/' | '\\')).count();
+    let end = (name + 1).max(max / 2).min(max - 1);
+    let start = max - 1 - end;
+    format!("{}…{}", chars[..start].iter().collect::<String>(), chars[chars.len() - end..].iter().collect::<String>())
+}
+
     let one_line = command.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.is_empty() { "(empty command)".into() } else { clip_chars(&one_line, MAX_TITLE_CHARS) }
 }
@@ -147,10 +157,12 @@ impl WorkspaceExtension {
     fn permission_tool_call(&self, tool: &str, args: &Value) -> Value {
         let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
         let path = args.get("file_path").as_str().map(str::trim).filter(|p| !p.is_empty())
-            .map(|p| clip_chars(&self.redact(p), MAX_TITLE_CHARS));
+            .map(|p| clip_path(&self.redact(p), MAX_TITLE_CHARS));
+        // The title is the tool call's own English text, as every harness writes it (claude-agent-acp: "Read a.rs (from line
+        // 5)"), and the apps show it as it comes. It is no message of Leash's that they would word themselves.
         let title = match tool {
-            "Write" | "Edit" => format!("{} {}", tool, path.as_deref().unwrap_or("(unknown path)")),
-            "Bash" if args.get("run_in_background").to_js_string() == "true" => format!("Run in the background: {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
+            "Write" | "Edit" => cards::change_title(tool, path.as_deref().unwrap_or("(unknown path)"), args),
+            "Bash" if cards::in_background(args) => format!("Run in the background: {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             "Bash" => format!("Run {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             _ => format!("Run {}", tool),
         };
@@ -425,5 +437,20 @@ impl Extension for WorkspaceExtension {
             return self.peers.is_some();
         }
         self.serves_static(agent_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_path_keeps_its_file_name() {
+        assert_eq!(clip_path("src/a.rs", 120), "src/a.rs");
+        let deep = format!("{}/the_file_that_changes.rs", "folder/".repeat(40));
+        let short = clip_path(&deep, 120);
+        assert_eq!(short.chars().count(), 120);
+        assert!(short.starts_with("folder/") && short.contains('…') && short.ends_with("/the_file_that_changes.rs"), "{}", short);
+        assert_eq!(clip_path(&format!("a/{}.rs", "n".repeat(300)), 20), format!("…{}.rs", "n".repeat(16)));
     }
 }
