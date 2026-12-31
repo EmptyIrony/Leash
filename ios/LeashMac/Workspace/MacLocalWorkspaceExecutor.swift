@@ -46,6 +46,8 @@ final class MacLocalWorkspaceExecutor: Sendable {
         let cancel = requests.begin(req.id)
         defer { requests.end(req.id) }
         do {
+            // before the user has chosen a folder nothing is open, also not what works without one. The other kinds need a root
+            if config.permittedRoots.isEmpty, [.mcpListTools, .mcpCallTool, .readSkill].contains(req.kind) { throw MacWorkspaceRoots.nothingAllowed }
             let payload: String
             switch req.kind {
             case .mcpListTools:

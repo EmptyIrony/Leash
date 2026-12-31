@@ -49,6 +49,8 @@ struct MacWorkspaceRoots: Sendable {
         }
     }
 
+    static let nothingAllowed = MacWorkspaceError("the user has not allowed any folder on this Mac yet: they can start a conversation in one on the Mac, or add one to Allowed Folders in Leash's settings there")
+
     private static func refusal(_ folder: String) -> MacWorkspaceError {
         MacWorkspaceError("\(folder) is not a folder the user allowed on this Mac: they can start a conversation in it on the Mac, or add it to Allowed Folders in Leash's settings there")
     }

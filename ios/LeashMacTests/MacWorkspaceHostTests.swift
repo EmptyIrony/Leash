@@ -107,10 +107,31 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
         XCTAssertFalse(hidden.ok)
         let shown = try await ask(.readSkill, root: project, ["name": "own"], config(picked: [project]))
         XCTAssertTrue(shown.ok, shown.error ?? "")
-        let global = try await ask(.readSkill, root: project, ["name": "global"], config())
+        let other = home.path + "/other"
+        try FileManager.default.createDirectory(atPath: other, withIntermediateDirectories: true)
+        let global = try await ask(.readSkill, root: project, ["name": "global"], config(picked: [other]))
         XCTAssertTrue(global.ok, global.error ?? "")
-        let outside = try await ask(.readSkill, root: nil, ["name": "global", "file": "../../../key"], config())
+        let outside = try await ask(.readSkill, root: nil, ["name": "global", "file": "../../../key"], config(picked: [other]))
         XCTAssertFalse(outside.ok)
+    }
+
+    /// Also what needs no folder: MCP servers and the skills of the home folder.
+    func testWithoutAFolderNothingIsOpen() async throws {
+        try write("hello", to: project + "/a.txt")
+        try write("---\nname: global\n---\nall", to: home.path + "/.claude/skills/global/SKILL.md")
+        let servers = [try makeServer("notes")]
+        _ = await mcp.reload(configs: servers)
+        let payload: [String: Any] = ["name": "global", "serverId": "notes", "tool": "t", "path": "a.txt", "command": "true", "op": "status", "args": [String]()]
+        let kinds: [WorkspaceRequestKind] = [.workspaceTool, .readSkill, .mcpListTools, .mcpCallTool, .browse, .readFile, .readFileChunk, .shell, .worktree, .projectContext]
+        for kind in kinds {
+            for root in [project, nil] {
+                let answer = try await ask(kind, root: root, payload, config())
+                XCTAssertFalse(answer.ok, "\(kind)")
+                XCTAssertNil(answer.payload, "\(kind)")
+            }
+        }
+        let called = try await ask(.mcpCallTool, root: project, payload, config(picked: [project]))
+        XCTAssertTrue(called.ok, called.error ?? "")
     }
 
     /// As with a repository on another volume: its worktrees are in the home folder all the same.
