@@ -21,6 +21,10 @@ enum MacProcessRunner {
         var timeout: TimeInterval
         /// Bytes kept of each of the two outputs.
         var cap = 128 * 1024
+        /// stderr goes where stdout goes, in the order it is written.
+        var mergesErrors = false
+        /// How long a cancel may take to be seen.
+        var patience: TimeInterval = 0.05
     }
 
     struct Captured: Sendable {
@@ -30,7 +34,7 @@ enum MacProcessRunner {
     }
 
     struct Output: Sendable {
-        /// Nil when a signal ended it, the time ran out or it was cancelled.
+        /// 128 and the signal when one ended it, as a shell has it. Nil when the time ran out or it was cancelled.
         var exitCode: Int32?
         var stdout = Captured()
         var stderr = Captured()
@@ -56,19 +60,28 @@ enum MacProcessRunner {
     static let killGrace: TimeInterval = 2
     /// How long output may still come after the child has exited.
     static let drainGrace: TimeInterval = 1
+    /// How often what the child has started is noted.
+    private static let lookEvery: TimeInterval = 0.5
 
-    static func run(_ command: Command, cancel: MacCancelToken, talk: Talk? = nil) throws -> Output {
+    /// `receive` gets stdout piece by piece, all of it, and the result has none.
+    static func run(_ command: Command, cancel: MacCancelToken, talk: Talk? = nil, receive: ((Data) -> Void)? = nil) throws -> Output {
         if cancel.isCancelled { return Output(cancelled: true) }
-        let child = try MacChildProcess(command, keepsInput: talk != nil)
+        return try follow(try MacChildProcess(command, keepsInput: talk != nil), command, cancel: cancel, talk: talk, receive: receive)
+    }
+
+    /// The same for a child that was started before.
+    static func follow(_ child: MacChildProcess, _ command: Command, cancel: MacCancelToken, talk: Talk? = nil, receive: ((Data) -> Void)? = nil) throws -> Output {
         var output = Output()
         var unsent = talk?.opening ?? Data()
         let deadline = now() + command.timeout
         var stoppedAt: TimeInterval?
         var exitedAt: TimeInterval?
+        var lookAt = now() + lookEvery
 
         while true {
             let time = now()
             if exitedAt == nil, child.hasExited() { exitedAt = time }
+            if exitedAt == nil, time >= lookAt { child.look(); lookAt = time + lookEvery }
             if stoppedAt == nil {
                 if cancel.isCancelled { output.cancelled = true } else if exitedAt == nil, time >= deadline { output.timedOut = true }
                 if output.cancelled || output.timedOut {
@@ -88,7 +101,7 @@ enum MacProcessRunner {
                 }
             }
 
-            let ready = child.wait(milliseconds: child.outputsClosed ? 10 : 50, wantsToWrite: !unsent.isEmpty)
+            let ready = child.wait(milliseconds: child.outputsClosed ? 10 : Int32(command.patience * 1000), wantsToWrite: !unsent.isEmpty)
             if ready.err, let data = child.read(.err) { keep(data, in: &output.stderr, cap: command.cap) }
             if ready.out, let data = child.read(.out) {
                 if let talk, stoppedAt == nil {
@@ -96,6 +109,8 @@ enum MacProcessRunner {
                     do { reply = try talk.receive(data) } catch { child.endInBackground(); throw error }
                     unsent.append(reply.send)
                     if reply.done { child.endInBackground(); return output }
+                } else if let receive {
+                    receive(data)
                 } else {
                     keep(data, in: &output.stdout, cap: command.cap)
                 }
@@ -107,7 +122,7 @@ enum MacProcessRunner {
         if stoppedAt != nil { child.signalAll(SIGKILL) }
         let status = child.reap(within: killGrace)
         if status == nil { output.notes.append("the process did not exit within \(Int(killGrace * 1000)) ms after the kill request") }
-        if stoppedAt == nil, let status, status & 0x7f == 0 { output.exitCode = (status >> 8) & 0xff }
+        if stoppedAt == nil, let status { output.exitCode = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + status & 0x7f }
         child.letGo()
         return output
     }

@@ -16,8 +16,7 @@ final class MacWorkspaceControllerTests: MacWorkspaceTestCase {
     }
 
     private func bash(_ command: String) throws -> WorkspaceRequestPush {
-        let payload = try JSONSerialization.data(withJSONObject: ["tool": "Bash", "arguments": ["command": command, "timeout_ms": 60_000]])
-        return WorkspaceRequestPush(id: UUID().uuidString, kind: .workspaceTool, root: project, payload: String(decoding: payload, as: UTF8.self), timeoutMs: 60_000)
+        WorkspaceRequestPush(id: UUID().uuidString, kind: .workspaceTool, root: project, payload: try json(call(.bash, bash: bashArgs(command))), timeoutMs: 60_000)
     }
 
     @MainActor

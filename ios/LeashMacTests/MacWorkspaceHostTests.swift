@@ -12,7 +12,15 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
     }
 
     private func read(_ file: String, root: String?, _ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
-        try await ask(.workspaceTool, root: root, ["tool": "Read", "arguments": ["path": file]], config)
+        try await ask(call(.read, read: readArgs(file)), root: root, config)
+    }
+
+    private func ask(_ tool: WorkspaceToolPayload, root: String?, id: String = "1", _ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
+        await executor.execute(req: WorkspaceRequestPush(id: id, kind: .workspaceTool, root: root, payload: try json(tool), timeoutMs: 1000), config: config, mcp: mcp)
+    }
+
+    private func bash(_ command: String, id: String, _ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
+        try await ask(call(.bash, bash: bashArgs(command)), root: project, id: id, config)
     }
 
     private func object(_ frame: WorkspaceResponseFrame) throws -> [String: Any] {
@@ -129,7 +137,7 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
             let work = try XCTUnwrap(made["cwd"] as? String)
             XCTAssertEqual(work, i == 1 ? tree + "/app" : tree)
 
-            let wrote = try await ask(.workspaceTool, root: work, ["tool": "Write", "arguments": ["path": "new\(i).txt", "content": "x"]], config)
+            let wrote = try await ask(call(.write, write: WorkspaceWriteArgs(filePath: "new\(i).txt", content: "x")), root: work, config)
             XCTAssertTrue(wrote.ok, wrote.error ?? "")
             let base = try XCTUnwrap(made["baseHead"] as? String)
             var refused = try await worktree("remove", root: project, [project, tree, "leash/t\(i)", "main", base], config)
@@ -187,30 +195,30 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
     func testCancelStopsOneRequest() async throws {
         let config = config(picked: [project])
         executor.accept("a")
-        async let answer = ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "sleep 30; echo never"]], id: "a", config)
-        async let other = ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "sleep 1; echo fine"]], id: "b", config)
+        async let answer = bash("sleep 30; echo never", id: "a", config)
+        async let other = bash("sleep 1; echo fine", id: "b", config)
         try await Task.sleep(nanoseconds: 300_000_000)
         executor.cancel(id: "a")
         let (first, second) = try await (answer, other)
         XCTAssertFalse(first.ok)
-        XCTAssertTrue(try XCTUnwrap(first.error).contains("cancelled: true"))
+        XCTAssertEqual(first.error, "cancelled")
         XCTAssertTrue(second.ok, second.error ?? "")
     }
 
     func testACancelRightBehindTheRequestCounts() async throws {
         executor.accept("a")
         executor.cancel(id: "a")
-        let answer = try await ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "touch started"]], id: "a", config(picked: [project]))
+        let answer = try await bash("touch started", id: "a", config(picked: [project]))
         XCTAssertFalse(answer.ok)
         XCTAssertFalse(MacPath.hasEntry(project + "/started"))
-        let again = try await ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "true"]], id: "a", config(picked: [project]))
+        let again = try await bash("true", id: "a", config(picked: [project]))
         XCTAssertTrue(again.ok, "a cancel is for one request")
     }
 
     func testCancelAllStopsEverything() async throws {
         let config = config(picked: [project])
         async let shell = ask(.shell, root: project, ["command": "sleep 30"], id: "a", config)
-        async let bash = ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "sleep 30", "timeout_ms": 60_000]], id: "b", config)
+        async let bash = bash("sleep 30", id: "b", config)
         try await Task.sleep(nanoseconds: 300_000_000)
         let start = MacProcessRunner.now()
         executor.cancelAll()

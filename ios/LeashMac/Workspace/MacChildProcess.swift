@@ -37,12 +37,13 @@ final class MacChildProcess {
             theirs.append(null)
         }
         try pipe(childReads: false)
-        try pipe(childReads: false)
+        if !command.mergesErrors { try pipe(childReads: false) }
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         for (target, fd) in theirs.enumerated() { posix_spawn_file_actions_adddup2(&actions, fd, Int32(target)) }
+        if command.mergesErrors { posix_spawn_file_actions_adddup2(&actions, 1, 2) }
         if let directory = command.directory { posix_spawn_file_actions_addchdir(&actions, directory) }
 
         var attributes: posix_spawnattr_t?
@@ -73,7 +74,7 @@ final class MacChildProcess {
             input = mine.removeFirst()
         }
         out = mine[0]
-        err = mine[1]
+        err = command.mergesErrors ? nil : mine[1]
     }
 
     deinit { letGo() }
@@ -160,6 +161,9 @@ final class MacChildProcess {
         var info = siginfo_t()
         return waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_signo == SIGCHLD
     }
+
+    /// Notes what it has started by now: that is found again when its parent is gone.
+    func look() { tree.look() }
 
     /// Signals its group, and what it started that is in another one.
     func signalAll(_ signal: Int32) {

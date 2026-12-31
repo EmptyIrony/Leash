@@ -96,32 +96,40 @@ struct MacWorkspaceFolder: Sendable {
 
     // MARK: walking
 
-    private static let skipped: Set<String> = [".git", "target", "node_modules"]
+    struct Found {
+        let path: String
+        let info: Info
+    }
 
-    /// Every regular file under `base` (or `base` itself), without following links.
-    func files(under base: String, cancel: MacCancelToken) throws -> [String] {
-        if Self.info(base)?.kind == .file { return [base] }
-        var found: [String] = []
-        var stack = [base]
-        while let folder = stack.popLast() {
-            if cancel.isCancelled { throw MacWorkspaceError("cancelled") }
-            let names: [String]
-            do { names = try FileManager.default.contentsOfDirectory(atPath: folder) } catch {
-                if folder == base { throw MacWorkspaceError("cannot read directory \(folder): \(error.localizedDescription)") }
-                continue
-            }
-            for name in names {
+    /// Folders of files nobody wrote, left out of a search unless it names them.
+    private static let skipped: Set<String> = [".git", "node_modules", "target", ".gradle", "build", ".idea", "DerivedData"]
+
+    /// The regular files under `base` whose path from there `fits`, without following links or entering another volume.
+    /// `asked`: what the search named. `unfinished`: not every file was looked at.
+    func files(under base: String, asked: String, limit: Int = 200_000, cancel: MacCancelToken, fits: (String) -> Bool) throws -> (files: [Found], unfinished: Bool) {
+        let skipped = Self.skipped.filter { !asked.contains($0) }
+        let place = MacPathWalk.remotePlace(base)
+        var found: [Found] = []
+        var unfinished = false
+        var seen = 0
+        var open = [base]
+        while let folder = open.popLast() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder))?.sorted() ?? [] {
+                if cancel.isCancelled { throw MacWorkspaceError("cancelled") }
                 let path = (folder == "/" ? "" : folder) + "/" + name
-                var info = stat()
-                guard lstat(path, &info) == 0 else { continue }
-                switch info.st_mode & S_IFMT {
-                case S_IFDIR: if !Self.skipped.contains(name.lowercased()) { stack.append(path) }
-                case S_IFREG: found.append(path)
-                default: break
+                guard !skipped.contains(name), MacPathWalk.remotePlace(path) == place, let info = Self.info(path, link: true) else { continue }
+                switch info.kind {
+                case .folder:
+                    if info.isNotHere { unfinished = true } else { open.append(path) }
+                case .file:
+                    seen += 1
+                    if seen > limit { return (found, true) }
+                    if fits(Self.relative(path, to: base)) { found.append(Found(path: path, info: info)) }
+                case .link, .other: break
                 }
             }
         }
-        return found
+        return (found, unfinished)
     }
 
     // MARK: writing

@@ -54,6 +54,35 @@ class MacWorkspaceTestCase: XCTestCase {
         try MacProcessRunner.run(command("ps -A -o args | grep -v grep | grep -q '\(marker)'"), cancel: MacCancelToken()).exitCode == 0
     }
 
+    // MARK: tool calls, with the bridge's defaults
+
+    var search: MacSearchTools { MacSearchTools(folder: MacWorkspaceFolder(root: project), cancel: MacCancelToken()) }
+
+    func call(_ tool: WorkspaceToolKind, read: WorkspaceReadArgs? = nil, write: WorkspaceWriteArgs? = nil, edit: WorkspaceEditArgs? = nil, bash: WorkspaceBashArgs? = nil,
+              command: WorkspaceCommandArgs? = nil, conversation: String? = nil) -> WorkspaceToolPayload {
+        WorkspaceToolPayload(tool: tool, read: read, write: write, edit: edit, glob: nil, grep: nil, bash: bash, command: command, conversation: conversation)
+    }
+
+    func readArgs(_ path: String, offset: Int = 1, limit: Int = 2000, maxBytes: Int = 100_000) -> WorkspaceReadArgs {
+        WorkspaceReadArgs(filePath: path, offset: offset, limit: limit, maxBytes: maxBytes)
+    }
+
+    func globArgs(_ pattern: String, path: String? = nil, limit: Int = 100) -> WorkspaceGlobArgs { WorkspaceGlobArgs(pattern: pattern, path: path, limit: limit) }
+
+    func grepArgs(_ pattern: String, path: String? = nil, globs: [String] = [], mode: WorkspaceGrepMode = .content, ignoreCase: Bool = false, multiline: Bool = false,
+                  onlyMatching: Bool = false, before: Int = 0, after: Int = 0, skip: Int = 0, limit: Int = 250, maxBytes: Int = 100_000) -> WorkspaceGrepArgs {
+        WorkspaceGrepArgs(pattern: pattern, path: path, globs: globs, mode: mode, ignoreCase: ignoreCase, multiline: multiline, onlyMatching: onlyMatching,
+                          before: before, after: after, skip: skip, limit: limit, maxBytes: maxBytes)
+    }
+
+    func bashArgs(_ command: String, timeoutMs: Double = 60_000, maxBytes: Int = 30_000, background: Bool = false) -> WorkspaceBashArgs {
+        WorkspaceBashArgs(command: command, timeoutMs: timeoutMs, maxBytes: maxBytes, background: background)
+    }
+
+    func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
+
+    func decoded<T: Decodable>(_ json: String?) throws -> T { try JSONDecoder().decode(T.self, from: Data(try XCTUnwrap(json).utf8)) }
+
     func tools(cancel: MacCancelToken = MacCancelToken()) -> MacWorkspaceTools {
         MacWorkspaceTools(folder: MacWorkspaceFolder(root: project), locks: MacPathLocks(), shell: MacWorkspaceShell(path: path), cancel: cancel)
     }

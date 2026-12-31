@@ -1,9 +1,26 @@
 import XCTest
 @testable import Leash
 
-/// Read, Write, Edit, Glob, Grep and Bash on this Mac, held to what bridge-rs/src/workspace does.
+/// Read, Write, Edit and Bash on this Mac: the cases of DesktopLocalFileToolsTest and DesktopLocalShellTest, and what only
+/// a Mac has.
 final class MacWorkspaceToolsTests: MacWorkspaceTestCase {
-    private func call(_ tool: String, _ args: [String: Any]) throws -> String { try tools().run(tool, args) }
+    private func read(_ path: String, offset: Int = 1, limit: Int = 2000, maxBytes: Int = 100_000) throws -> WorkspaceReadResult {
+        try decoded(tools().run(call(.read, read: readArgs(path, offset: offset, limit: limit, maxBytes: maxBytes))))
+    }
+
+    @discardableResult
+    private func write(_ path: String, _ content: String) throws -> WorkspaceChangeResult {
+        try decoded(tools().run(call(.write, write: WorkspaceWriteArgs(filePath: path, content: content))))
+    }
+
+    @discardableResult
+    private func edit(_ path: String, _ old: String, _ new: String, all: Bool = false) throws -> WorkspaceChangeResult {
+        try decoded(tools().run(call(.edit, edit: WorkspaceEditArgs(filePath: path, oldString: old, newString: new, replaceAll: all))))
+    }
+
+    private func bash(_ command: String, timeoutMs: Double = 20_000, maxBytes: Int = 30_000) throws -> WorkspaceBashResult {
+        try decoded(tools().run(call(.bash, bash: bashArgs(command, timeoutMs: timeoutMs, maxBytes: maxBytes))))
+    }
 
     // MARK: containment
 
@@ -14,76 +31,83 @@ final class MacWorkspaceToolsTests: MacWorkspaceTestCase {
         try FileManager.default.createSymbolicLink(atPath: project + "/dir", withDestinationPath: home.path)
         try FileManager.default.createSymbolicLink(atPath: project + "/dangling", withDestinationPath: home.path + "/not-there")
         for path in ["../secret.txt", "a/../../secret.txt", "link.txt", "dir/secret.txt", home.path + "/secret.txt", home.path + "/project-two/a.txt"] {
-            assertThrows("escapes workspace root") { try call("Read", ["path": path]) }
-            assertThrows("escapes workspace root") { try call("Write", ["path": path, "content": "x"]) }
-            assertThrows("escapes workspace root") { try call("Edit", ["path": path, "old_string": "s", "new_string": "x"]) }
+            assertThrows("escapes workspace root") { try read(path) }
+            assertThrows("escapes workspace root") { try write(path, "x") }
+            assertThrows("escapes workspace root") { try edit(path, "s", "x") }
+            assertThrows("escapes workspace root") { try edit(path, "", "x") }
         }
-        assertThrows("leads nowhere") { try call("Write", ["path": "dangling", "content": "x"]) }
-        assertThrows("escapes workspace root") { try call("Write", ["path": "dir/new/file", "content": "x"]) }
-        assertThrows("escapes workspace root") { try call("Bash", ["command": "ls", "cwd": "dir"]) }
-        assertThrows("escapes workspace root") { try call("Glob", ["pattern": "*", "path": "dir"]) }
+        assertThrows("leads nowhere") { try write("dangling", "x") }
+        assertThrows("escapes workspace root") { try write("dir/new/file", "x") }
+        assertThrows("escapes workspace root") { try search.glob(globArgs("*", path: "dir")) }
+        assertThrows("escapes workspace root") { try search.grep(grepArgs("s", path: "link.txt")) }
         XCTAssertEqual(try text(home.path + "/secret.txt"), "secret")
         XCTAssertFalse(MacPath.hasEntry(home.path + "/not-there"))
     }
 
-    func testGrepAndGlobDoNotFollowLinks() throws {
-        try write("needle", to: home.path + "/secret.txt")
-        try write("needle", to: project + "/mine.txt")
-        try FileManager.default.createSymbolicLink(atPath: project + "/link.txt", withDestinationPath: home.path + "/secret.txt")
-        try FileManager.default.createSymbolicLink(atPath: project + "/loop", withDestinationPath: project)
-        XCTAssertEqual(try call("Grep", ["pattern": "needle"]), "mine.txt:1:needle")
-        XCTAssertEqual(try call("Glob", ["pattern": "**/*.txt"]), "mine.txt")
+    func testAbsolutePathsInsideTheRoot() throws {
+        XCTAssertTrue(try write(project + "/a/b.txt", "x").created)
+        XCTAssertEqual(try read(project + "/a/./b.txt").text, "x")
+        XCTAssertFalse(try write("a/b.txt", "y").created)
     }
 
-    func testAbsolutePathsInsideTheRoot() throws {
-        XCTAssertEqual(try call("Write", ["path": project + "/a/b.txt", "content": "x"]), "Wrote 1 bytes to a/b.txt")
-        XCTAssertEqual(try call("Read", ["path": project + "/a/./b.txt"]), "1\tx")
+    func testACallWithoutItsArgumentsIsAnError() {
+        assertThrows("no arguments") { try tools().run(call(.write, read: readArgs("a"))) }
     }
 
     // MARK: Read
 
     func testABigFileIsReadableToItsEnd() throws {
-        let lines = (1...40_000).map { "line \($0)" }.joined(separator: "\n")
-        try write(lines, to: project + "/big.txt")
-        XCTAssertEqual(try call("Read", ["path": "big.txt", "offset": 39_999]), "39999\tline 39999\n40000\tline 40000")
-        XCTAssertEqual(try call("Read", ["path": "big.txt", "offset": 39_000, "limit": 1]), "39000\tline 39000\n[truncated: showed lines 39000-39000; more lines follow]")
-        XCTAssertEqual(try call("Read", ["path": "big.txt", "offset": 40_001]), "[truncated: offset 40001 is past the last line (40000)]")
-        XCTAssertTrue(try call("Read", ["path": "big.txt"]).hasSuffix("500\tline 500\n[truncated: showed lines 1-500; more lines follow]"))
+        try write((1...40_000).map { "line number \($0)" }.joined(separator: "\n"), to: project + "/big.txt")
+        let end = try read("big.txt", offset: 39_999)
+        XCTAssertEqual(end, WorkspaceReadResult(text: "line number 39999\nline number 40000", lines: 2, totalLines: 40_000, more: false, image: nil))
+        let start = try read("big.txt", limit: 2)
+        XCTAssertEqual(start, WorkspaceReadResult(text: "line number 1\nline number 2", lines: 2, totalLines: nil, more: true, image: nil))
+        let past = try read("big.txt", offset: 50_000)
+        XCTAssertEqual(past, WorkspaceReadResult(text: "", lines: 0, totalLines: 40_000, more: false, image: nil))
     }
 
-    func testReadSaysWhatItLeavesOut() throws {
-        try write("short\n" + String(repeating: "x", count: 200_000) + "\nend\n", to: project + "/wide.txt")
-        XCTAssertEqual(try call("Read", ["path": "wide.txt"]), "1\tshort\n[truncated: showed lines 1-1; more lines follow]")
-        XCTAssertEqual(try call("Read", ["path": "wide.txt", "offset": 2]), "[truncated: output byte cap reached before line 2]")
-        try write("a\nb\n", to: project + "/two.txt")
-        XCTAssertEqual(try call("Read", ["path": "two.txt", "limit": 2]), "1\ta\n2\tb", "nothing follows")
+    func testAReadStopsAtItsSizeWithWholeLines() throws {
+        try write([String](repeating: String(repeating: "x", count: 100), count: 10).joined(separator: "\n"), to: project + "/wide.txt")
+        let cut = try read("wide.txt", maxBytes: 350)
+        XCTAssertEqual([cut.lines, cut.text.count], [3, 302])
+        XCTAssertTrue(cut.more)
+        let none = try read("wide.txt", maxBytes: 50)
+        XCTAssertEqual(none, WorkspaceReadResult(text: "", lines: 0, totalLines: nil, more: true, image: nil))
+    }
+
+    func testTextIsReadWhateverItWasWrittenWith() throws {
+        try write("a\r\nb\r\n", to: project + "/ab.txt")
+        XCTAssertEqual(try read("ab.txt").text, "a\nb")
+        try write("\u{FEFF}a", to: project + "/bom.txt")
+        XCTAssertEqual(try read("bom.txt").text, "a")
+        try (Data([0xFF, 0xFE]) + XCTUnwrap("数据\r\n2".data(using: .utf16LittleEndian))).write(to: URL(fileURLWithPath: project + "/utf16.txt"))
+        XCTAssertEqual(try read("utf16.txt").text, "数据\n2")
+        XCTAssertEqual(try search.grep(grepArgs("据")).lines.map(\.line), [1])
         try write("", to: project + "/empty.txt")
-        XCTAssertEqual(try call("Read", ["path": "empty.txt"]), "")
+        XCTAssertEqual(try read("empty.txt"), WorkspaceReadResult(text: "", lines: 0, totalLines: 0, more: false, image: nil))
     }
 
     func testReadRefusesWhatIsNotText() throws {
         try write("a\0b", to: project + "/binary")
-        assertThrows("Refusing to read binary file: binary") { try call("Read", ["path": "binary"]) }
-        try Data([0x61, 0xff, 0x0a]).write(to: URL(fileURLWithPath: project + "/latin"))
-        assertThrows("not valid UTF-8") { try call("Read", ["path": "latin"]) }
-        assertThrows("Cannot read directory as file") { try call("Read", ["path": "."]) }
-        assertThrows("no such file") { try call("Read", ["path": "gone"]) }
+        assertThrows("Refusing to read binary file: binary") { try read("binary") }
+        assertThrows("is a directory, not a file") { try read(".") }
+        assertThrows("File does not exist: gone") { try read("gone") }
         XCTAssertEqual(mkfifo(project + "/fifo", 0o600), 0)
-        assertThrows("not a regular file") { try within(1) { try call("Read", ["path": "fifo"]) } }
+        assertThrows("not a regular file") { try within(1) { try read("fifo") } }
+        assertThrows("not a regular file") { try write("fifo", "x") }
         FileManager.default.createFile(atPath: project + "/huge", contents: nil)
         XCTAssertEqual(truncate(project + "/huge", 17 * 1024 * 1024), 0)
-        assertThrows("too large to read") { try call("Read", ["path": "huge"]) }
+        assertThrows("too large to read") { try read("huge") }
     }
 
-    func testArgumentsAreChecked() throws {
-        try write("a", to: project + "/a")
-        assertThrows("missing or invalid string argument 'path'") { try call("Read", [:]) }
-        assertThrows("argument 'path' must not be empty") { try call("Read", ["path": ""]) }
-        for bad in [0, 1.5, 100_000_001] as [Any] { assertThrows("must be an integer between 1 and 100000000") { try call("Read", ["path": "a", "offset": bad]) } }
-        assertThrows("must be a number") { try call("Read", ["path": "a", "offset": "1"]) }
-        assertThrows("must be a number") { try call("Read", ["path": "a", "offset": true]) }
-        XCTAssertEqual(try call("Read", ["path": "a", "offset": NSNull()]), "1\ta")
-        assertThrows("unknown workspace tool: Delete") { try call("Delete", [:]) }
+    func testAPictureComesAsAPicture() throws {
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 1])
+        try bytes.write(to: URL(fileURLWithPath: project + "/shot.png"))
+        XCTAssertEqual(try read("shot.png").image, WorkspaceImage(mimeType: "image/png", data: bytes.base64EncodedString()))
+        try (bytes + Data(count: 3_600_000)).write(to: URL(fileURLWithPath: project + "/huge.png"))
+        assertThrows("too large to look at") { try read("huge.png") }
+        try write("plain", to: project + "/plain.png")
+        XCTAssertNil(try read("plain.png").image)
     }
 
     // MARK: Write, Edit
@@ -91,9 +115,9 @@ final class MacWorkspaceToolsTests: MacWorkspaceTestCase {
     func testAFileKeepsItsMode() throws {
         for mode in [0o755, 0o600, 0o644] {
             try write("#!/bin/sh\necho a\n", to: project + "/run", mode: mode)
-            _ = try call("Write", ["path": "run", "content": "#!/bin/sh\necho b\n"])
+            try write("run", "#!/bin/sh\necho b\n")
             XCTAssertEqual(try self.mode(project + "/run"), mode)
-            _ = try call("Edit", ["path": "run", "old_string": "echo b", "new_string": "echo c"])
+            try edit("run", "echo b", "echo c")
             XCTAssertEqual(try self.mode(project + "/run"), mode)
         }
         XCTAssertEqual(try text(project + "/run"), "#!/bin/sh\necho c\n")
@@ -103,7 +127,7 @@ final class MacWorkspaceToolsTests: MacWorkspaceTestCase {
     func testWriteThroughALinkInsideTheRootKeepsTheLink() throws {
         try write("old", to: project + "/real.txt")
         try FileManager.default.createSymbolicLink(atPath: project + "/link.txt", withDestinationPath: "real.txt")
-        XCTAssertEqual(try call("Write", ["path": "link.txt", "content": "new"]), "Wrote 3 bytes to real.txt")
+        try write("link.txt", "new")
         XCTAssertEqual(try text(project + "/real.txt"), "new")
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: project + "/link.txt"), "real.txt")
     }
@@ -111,96 +135,79 @@ final class MacWorkspaceToolsTests: MacWorkspaceTestCase {
     func testEditKeepsCRLF() throws {
         let file = project + "/dos.txt"
         try write("one\r\ntwo\r\nthree\r\n", to: file)
-        XCTAssertEqual(try call("Edit", ["path": "dos.txt", "old_string": "one\ntwo", "new_string": "1\n2\n2b"]), "Edited dos.txt (line 1)")
+        XCTAssertEqual(try edit("dos.txt", "one\ntwo", "1\n2\n2b"), WorkspaceChangeResult(created: false, replaced: 1, warning: nil))
         XCTAssertEqual(try text(file), "1\r\n2\r\n2b\r\nthree\r\n")
-        XCTAssertEqual(try call("Edit", ["path": "dos.txt", "old_string": "three", "new_string": "3\n4"]), "Edited dos.txt (line 4)")
-        XCTAssertEqual(try text(file), "1\r\n2\r\n2b\r\n3\r\n4\r\n")
-        XCTAssertEqual(try call("Read", ["path": "dos.txt", "limit": 1, "offset": 5]), "5\t4")
+        try edit("dos.txt", "three", "3\r\n4\n5")
+        XCTAssertEqual(try text(file), "1\r\n2\r\n2b\r\n3\r\n4\r\n5\r\n")
     }
 
-    func testEditWantsExactlyOneMatch() throws {
+    func testEditWantsOneMatchOrAll() throws {
         try write("a b a", to: project + "/f")
-        assertThrows("old_string matched 2 times in f") { try call("Edit", ["path": "f", "old_string": "a", "new_string": "c"]) }
-        assertThrows("old_string not found in f") { try call("Edit", ["path": "f", "old_string": "z", "new_string": "c"]) }
+        assertThrows("Found 2 matches of the string to replace, but replace_all is false") { try edit("f", "a", "c") }
+        assertThrows("String to replace not found in file.\nString: z") { try edit("f", "z", "c") }
+        XCTAssertEqual(try edit("f", "a", "aa", all: true).replaced, 2)
+        XCTAssertEqual(try text(project + "/f"), "aa b aa")
         // bytes, not what looks the same: "é" as one character and as two
         try write("caf\u{65}\u{301}", to: project + "/nfd")
-        assertThrows("not found") { try call("Edit", ["path": "nfd", "old_string": "caf\u{e9}", "new_string": "x"]) }
-        XCTAssertEqual(try text(project + "/f"), "a b a")
+        assertThrows("not found") { try edit("nfd", "caf\u{e9}", "x") }
+        try Data([0x61, 0xFF]).write(to: URL(fileURLWithPath: project + "/latin"))
+        assertThrows("it is not UTF-8 text") { try edit("latin", "a", "b") }
+        assertThrows("File does not exist: gone") { try edit("gone", "a", "b") }
+    }
+
+    func testAnEditOfNothingMakesAFile() throws {
+        XCTAssertEqual(try edit("new/f", "", "text"), WorkspaceChangeResult(created: true, replaced: 0, warning: nil))
+        XCTAssertEqual(try text(project + "/new/f"), "text")
+        assertThrows("file already exists") { try edit("new/f", "", "other") }
+        try write("", to: project + "/empty")
+        try edit("empty", "", "filled")
+        XCTAssertEqual(try text(project + "/empty"), "filled")
     }
 
     func testEditsAtTheSameTimeLoseNothing() throws {
         try write((0..<20).map { "<\($0)>" }.joined(separator: "\n"), to: project + "/f")
         let shared = tools()
-        DispatchQueue.concurrentPerform(iterations: 20) { i in
-            _ = try? shared.run("Edit", ["path": "f", "old_string": "<\(i)>", "new_string": "done \(i)"])
-        }
+        let calls = (0..<20).map { call(.edit, edit: WorkspaceEditArgs(filePath: "f", oldString: "<\($0)>", newString: "done \($0)", replaceAll: false)) }
+        DispatchQueue.concurrentPerform(iterations: 20) { _ = try? shared.run(calls[$0]) }
         XCTAssertEqual(try text(project + "/f"), (0..<20).map { "done \($0)" }.joined(separator: "\n"))
-    }
-
-    // MARK: Glob, Grep
-
-    func testGlob() throws {
-        for path in ["main.rs", "src/main.rs", "src/a/b/lib.rs", ".hidden/x.rs", "target/no.rs", "node_modules/no.rs", ".git/no.rs", "build/yes.rs"] {
-            try write("", to: project + "/" + path)
-        }
-        XCTAssertEqual(try call("Glob", ["pattern": "*.rs"]), "main.rs")
-        XCTAssertEqual(try call("Glob", ["pattern": "**/*.rs"]), ".hidden/x.rs\nbuild/yes.rs\nmain.rs\nsrc/a/b/lib.rs\nsrc/main.rs")
-        XCTAssertEqual(try call("Glob", ["pattern": "**/*.rs", "path": "src", "limit": 1]), "src/a/b/lib.rs\n[truncated: showed 1 of 2 matches]")
-        XCTAssertEqual(try call("Glob", ["pattern": "*.ts"]), "")
-        assertThrows("not a directory") { try call("Glob", ["pattern": "*", "path": "main.rs"]) }
-    }
-
-    func testGlobPatterns() {
-        let yes = [("*.rs", "main.rs"), ("**/*.rs", "main.rs"), ("**/*.rs", "src/nested/main.rs"), ("a/**/b", "a/b"), ("a/**/b", "a/x/y/b"),
-                   ("src/**/test?.rs", "src/a/b/testx.rs"), ("src/[ab].rs", "src/a.rs"), ("src/file[0-9].txt", "src/file7.txt"),
-                   ("[!a].x", "b.x"), ("**", "a/b"), ("a[", "a["), ("[]]", "]")]
-        let no = [("*.rs", "src/main.rs"), ("**/*.rs", "src/main.ts"), ("a/**/b", "a/xb"), ("src/**/test?.rs", "src/test12.rs"),
-                  ("src/[ab].rs", "src/c.rs"), ("[!a].x", "a.x"), ("a?b", "a/b"), (String(repeating: "a", count: 2000), "a")]
-        for (pattern, path) in yes { XCTAssertTrue(MacGlobPattern(pattern).matches(path), "\(pattern) \(path)") }
-        for (pattern, path) in no { XCTAssertFalse(MacGlobPattern(pattern).matches(path), "\(pattern) \(path)") }
-        XCTAssertFalse(MacGlobPattern("**").matches(String(repeating: "a", count: 5000)))
-    }
-
-    func testGrep() throws {
-        try write("Alpha\r\nbeta\r\n", to: project + "/src/a.txt")
-        try write("alpha", to: project + "/src/b.md")
-        try write("alpha\0", to: project + "/binary")
-        XCTAssertEqual(try call("Grep", ["pattern": "alpha"]), "src/b.md:1:alpha")
-        XCTAssertEqual(try call("Grep", ["pattern": "^alpha$", "case_insensitive": true]), "src/a.txt:1:Alpha\nsrc/b.md:1:alpha")
-        XCTAssertEqual(try call("Grep", ["pattern": "beta", "path": "src/a.txt"]), "src/a.txt:2:beta", "a single file")
-        XCTAssertEqual(try call("Grep", ["pattern": "a", "glob": "*.md"]), "src/b.md:1:alpha")
-        XCTAssertEqual(try call("Grep", ["pattern": "a", "glob": "src/*.txt", "limit": 1]), "src/a.txt:1:Alpha\n[truncated: showed 1 lines]")
-        XCTAssertEqual(try call("Grep", ["pattern": "nowhere"]), "")
-        assertThrows("invalid regex '('") { try call("Grep", ["pattern": "("]) }
-    }
-
-    func testGrepLooksAtEveryFileAndSaysWhatItSkips() throws {
-        for i in 0..<2100 { try write("x", to: project + "/many/\(i).txt") }
-        try write("needle", to: project + "/z.txt")
-        FileManager.default.createFile(atPath: project + "/huge", contents: nil)
-        XCTAssertEqual(truncate(project + "/huge", 17 * 1024 * 1024), 0)
-        XCTAssertEqual(try call("Grep", ["pattern": "needle"]), "z.txt:1:needle\n[skipped 1 file(s) larger than 16 MiB]")
-    }
-
-    func testCancelStopsAnEndlessExpression() throws {
-        try write(String(repeating: "a", count: 60) + "b", to: project + "/evil.txt")
-        let cancel = MacCancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { cancel.cancel() }
-        assertThrows("cancelled") { try within(3) { try tools(cancel: cancel).run("Grep", ["pattern": "(a+)+$"]) } }
     }
 
     // MARK: Bash
 
-    func testBash() throws {
-        try write("", to: project + "/sub/x")
-        XCTAssertEqual(try call("Bash", ["command": "ls", "cwd": "sub"]), "exitCode: 0\nstdout:\nx\n")
-        XCTAssertEqual(try call("Bash", ["command": "true"]), "exitCode: 0")
-        assertThrows("exitCode: 4\nstdout:\nout\n\nstderr:\nerr\n") { try call("Bash", ["command": "echo out; echo err >&2; exit 4"]) }
-        assertThrows("exitCode: null\ntimedOut: true") { try within(4) { try call("Bash", ["command": "sleep 30", "timeout_ms": 200]) } }
-        assertThrows("must be an integer between 100 and 300000") { try call("Bash", ["command": "true", "timeout_ms": 600_000]) }
-        assertThrows("argument 'command' must not be empty") { try call("Bash", ["command": ""]) }
-        let long = try call("Bash", ["command": "head -c 200000 /dev/zero | tr '\\0' o"])
-        XCTAssertTrue(long.hasSuffix("o\n...[stdout truncated]"))
-        XCTAssertLessThan(long.utf8.count, 132_000)
+    func testOutputAndErrorsComeInTheOrderTheyWereWritten() throws {
+        XCTAssertEqual(try bash("echo one; echo two >&2; echo three; exit 3"),
+                       WorkspaceBashResult(output: "one\ntwo\nthree\n", tail: nil, leftOut: 0, exitCode: 3, timedOut: false))
+        XCTAssertEqual(try bash("pwd").output, project + "\n")
+        XCTAssertEqual(try bash("kill -9 $$").exitCode, 137, "as a shell has it")
+    }
+
+    func testACommandThatReadsItsInputEndsAtOnce() throws {
+        XCTAssertEqual(try within(5) { try bash("cat; echo done") }.output, "done\n")
+    }
+
+    func testOfALongOutputTheStartAndTheEndAreKept() throws {
+        let run = try bash("seq 1 100000", maxBytes: 1000)
+        XCTAssertTrue(run.output.hasPrefix("1\n2\n"))
+        XCTAssertTrue(try XCTUnwrap(run.tail).hasSuffix("99999\n100000\n"))
+        XCTAssertEqual([run.output.count, run.tail?.count, run.leftOut], [500, 500, 588_895 - 1000])
+    }
+
+    func testASlowCommandIsStoppedWithWhatItStarted() throws {
+        let run = try within(5) { try bash("echo first; (sleep 2; touch late) & sleep 30", timeoutMs: 500) }
+        XCTAssertEqual(run, WorkspaceBashResult(output: "first\n", tail: nil, leftOut: 0, exitCode: nil, timedOut: true))
+        usleep(2_500_000)
+        XCTAssertFalse(MacPath.hasEntry(project + "/late"), "the background part was stopped too")
+    }
+
+    func testCharactersAreNeverCutInTwo() {
+        let bytes = Data(String(repeating: "中", count: 100).utf8)
+        for step in [1, 7, 300] {
+            var captured = MacCapturedOutput(cap: 20)
+            for from in stride(from: 0, to: bytes.count, by: step) { captured.add(bytes[from..<min(from + step, bytes.count)]) }
+            XCTAssertEqual(captured.result(exitCode: 0, timedOut: false), WorkspaceBashResult(output: "中中中", tail: "中中中", leftOut: 300 - 18, exitCode: 0, timedOut: false))
+        }
+        var whole = MacCapturedOutput(cap: 1000)
+        whole.add(bytes)
+        XCTAssertEqual(whole.result(exitCode: 0, timedOut: false).output, String(repeating: "中", count: 100))
     }
 }

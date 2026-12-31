@@ -18,6 +18,9 @@ final class MacLocalWorkspaceController {
     /// The settings file could not be read. `aside`: where it was put; nil when it is still there, and nothing is saved.
     private(set) var damagedConfig: (aside: String?, found: Bool) = (nil, false)
 
+    /// What the bridge may ask of this version of the app.
+    static let abilities: [WorkspaceAbility] = [.tools]
+
     var configPath: String { home.configPath }
 
     @ObservationIgnored private let home: MacLocalHome
@@ -203,8 +206,7 @@ final class MacLocalWorkspaceController {
             roots: config.permittedRoots.map(home.expandTilde),
             mcpServers: mcpSummaries,
             skills: enabledSkills.map(\.wire),
-            // the executor does not take the typed tool requests yet: the bridge tells the agent so instead of sending them
-            abilities: nil
+            abilities: Self.abilities
         ))
     }
 

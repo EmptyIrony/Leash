@@ -63,13 +63,14 @@ final class MacLocalWorkspaceExecutor: Sendable {
                 disabledSkills: Set(config.disabledSkills), projectRoot: try? roots.validated(req.root), home: home
             ))
         case .workspaceTool:
-            guard let tool = payload["tool"] as? String else { throw MacWorkspaceError("missing tool") }
             let folder = MacWorkspaceFolder(root: try roots.validated(req.root))
-            let tools = MacWorkspaceTools(folder: folder, locks: locks, shell: shell, cancel: cancel)
-            return Self.toolResult(try tools.run(tool, (payload["arguments"] as? [String: Any]) ?? [:]))
+            return try MacWorkspaceTools(folder: folder, locks: locks, shell: shell, cancel: cancel)
+                .run(Self.decoded(req.payload, what: "workspace tool call"))
         case .shell:
             let root = try roots.validated(req.root)
-            return try Self.shellResult(shell.run((payload["command"] as? String) ?? "", in: root, timeout: 120, cap: 256 * 1024, cancel: cancel))
+            var command = shell.command((payload["command"] as? String) ?? "", in: root, timeout: 120)
+            command.cap = 256 * 1024
+            return try Self.shellResult(MacProcessRunner.run(command, cancel: cancel))
         case .browse:
             return try MacInspectorFiles(folder: MacWorkspaceFolder(root: try roots.validated(req.root))).browse(payload["path"] as? String)
         case .readFile:
@@ -90,6 +91,11 @@ final class MacLocalWorkspaceExecutor: Sendable {
         ]
         if let code = run.exitCode { result["exitCode"] = Int(code) }
         return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
+    }
+
+    /// A payload with a type of its own. Strict, as everything the bridge sends.
+    private static func decoded<T: Decodable>(_ json: String, what: String) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: Data(json.utf8)) } catch { throw ProtocolError(what: what, underlying: error) }
     }
 
     private static func object(_ json: String) -> [String: Any] {
