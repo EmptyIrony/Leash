@@ -382,7 +382,7 @@ fn per_agent_workspace_guidance_matches_each_harness() {
     assert_eq!(agentcfg::claude_disallowed_tools(), vec!["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit", "PowerShell", "Monitor"]);
     assert_eq!(
         agentcfg::claude_settings_fragment().to_json(),
-        r#"{"permissions":{"allow":["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep"]}}"#,
+        r#"{"permissions":{"allow":["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]}}"#,
         "Claude settings only allow read-only workspace tools so Auto mode classifier and default prompts still cover mutating tools; disallowedTools is an SDK option, not a settings key"
     );
     let fields = agentcfg::antigravity_agent_fields();
@@ -401,7 +401,7 @@ fn per_agent_workspace_guidance_matches_each_harness() {
     let claude = agentcfg::guidance_for("claude");
     assert_eq!(claude.get("disallowedTools").items().len(), 10);
     assert!(claude.get("settings").get("disallowedTools").is_null(), "disallowedTools is not a Claude settings key");
-    assert_eq!(claude.at(&["settings", "permissions", "allow"]).to_json(), r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep"]"#);
+    assert_eq!(claude.at(&["settings", "permissions", "allow"]).to_json(), r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#);
     let agy = agentcfg::guidance_for("agy");
     assert_eq!(agy.at(&["agentFields", "excludeDefaultComponents"]).as_bool(), Some(false));
     let c = agentcfg::guidance_for("codex");
@@ -1060,7 +1060,7 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     assert!(meta.at(&["claudeCode", "options", "settings", "disallowedTools"]).is_null(), "disallowedTools must not live under settings");
     assert_eq!(
         meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(),
-        r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep"]"#
+        r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#
     );
     assert_eq!(meta.at(&["claudeCode", "options", "settings", "env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]).as_str(), Some("1"), "other settings are preserved");
     assert!(plan.agent_file.is_none());
@@ -1069,7 +1069,7 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     assert_eq!(fresh_meta.at(&["claudeCode", "options", "disallowedTools"]).items().len(), 10);
     assert_eq!(
         fresh_meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(),
-        r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep"]"#
+        r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#
     );
 
     // existing Claude permissions (allow/deny/other keys) are kept and the read-only workspace rules are added once (never wildcard)
@@ -1077,11 +1077,11 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
         "permissions" => obj! { "allow" => arr!["Read(~/.zshrc)"], "deny" => arr!["Bash(rm *)"] }, "model" => "sonnet" } } } };
     let merged = agentcfg::claude_session_meta_with_workspace(Some(&with_perms));
     let s = merged.at(&["claudeCode", "options", "settings"]);
-    assert_eq!(s.at(&["permissions", "allow"]).to_json(), r#"["Read(~/.zshrc)","mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep"]"#);
+    assert_eq!(s.at(&["permissions", "allow"]).to_json(), r#"["Read(~/.zshrc)","mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#);
     assert_eq!(s.at(&["permissions", "deny"]).to_json(), r#"["Bash(rm *)"]"#);
     assert_eq!(s.get("model").as_str(), Some("sonnet"));
     let twice = agentcfg::claude_session_meta_with_workspace(Some(&merged));
-    assert_eq!(twice.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().len(), 4, "the workspace allow rules are never duplicated");
+    assert_eq!(twice.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().len(), 5, "the workspace allow rules are never duplicated");
 
     // Antigravity ON without opt-in: unchanged args, no file, a note explains the opt-in gate
     let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, Some("/home/u/.gemini/antigravity"), true, false);

@@ -84,9 +84,16 @@ struct State {
     peers: HashMap<String, PeerConn>,
     /// Last announced summary per peer id (retained across temporary disconnects so reloads keep tool schemas).
     known_peers: HashMap<String, WorkspacePeerSummary>,
+    /// Latest known `readOnlyHint` per `(peer_id, prefixed_tool_name)` from peer announces and live `tools/list`.
+    local_mcp_read_only: HashMap<(String, String), bool>,
     waits: HashMap<String, PendingCall>,
     /// Persisted sessionId -> desktop workspace binding (oldest first, capped at MAX_REMEMBERED_SESSIONS).
     sessions: VecDeque<(String, SessionWorkspaceRef)>,
+}
+
+pub(crate) fn sanitize_mcp_segment(s: &str) -> String {
+    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    if out.is_empty() { "server".into() } else { out }
 }
 
 fn drain_client_waits(st: &mut State, client_id: u64) -> Vec<(String, Deferred<Result<Value, PeerCallError>>)> {
@@ -145,8 +152,12 @@ impl WorkspacePeers {
                 let before = st.peers.len();
                 let removed_ids: Vec<String> = st.peers.iter().filter(|(_, p)| p.client.id == client.id).map(|(id, _)| id.clone()).collect();
                 st.peers.retain(|_, p| p.client.id != client.id);
-                for id in removed_ids { st.known_peers.remove(&id); }
+                for id in removed_ids {
+                    st.known_peers.remove(&id);
+                    st.local_mcp_read_only.retain(|(pid, _), _| pid != &id);
+                }
                 st.known_peers.remove(&peer_id);
+                st.local_mcp_read_only.retain(|(pid, _), _| pid != &peer_id);
                 let dropped = drain_client_waits(&mut st, client.id);
                 (st.peers.len() != before, dropped, "the desktop workspace peer disabled local workspace hosting")
             } else {
@@ -170,6 +181,15 @@ impl WorkspacePeers {
                     if old.client.id != client.id { Some(old.client.id) } else { None }
                 });
                 let changed = st.peers.get(&peer_id).map(|p| p.info != next || p.client.id != client.id).unwrap_or(true);
+                st.local_mcp_read_only.retain(|(pid, _), _| pid != &peer_id);
+                for srv in &next.mcp_servers {
+                    let sid = sanitize_mcp_segment(&srv.id);
+                    for t in srv.tools.as_deref().unwrap_or(&[]) {
+                        if !t.name.is_empty() {
+                            st.local_mcp_read_only.insert((peer_id.clone(), format!("{}__{}", sid, t.name)), t.read_only.unwrap_or(false));
+                        }
+                    }
+                }
                 st.known_peers.insert(peer_id.clone(), next.clone());
                 st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
                 let dropped = displaced_client.map(|old_id| drain_client_waits(&mut st, old_id)).unwrap_or_default();
@@ -250,6 +270,36 @@ impl WorkspacePeers {
         let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
         st.peers.get(peer_id).map(|p| p.info.clone())
             .or_else(|| st.known_peers.get(peer_id).cloned())
+    }
+
+    pub fn set_local_mcp_read_only(&self, peer_id: &str, prefixed_tool: &str, read_only: bool) {
+        self.st.lock().unwrap_or_else(|p| p.into_inner())
+            .local_mcp_read_only.insert((peer_id.to_string(), prefixed_tool.to_string()), read_only);
+    }
+
+    pub fn is_local_mcp_read_only(&self, peer_id: &str, prefixed_tool: &str) -> bool {
+        self.st.lock().unwrap_or_else(|p| p.into_inner())
+            .local_mcp_read_only.get(&(peer_id.to_string(), prefixed_tool.to_string())).copied().unwrap_or(false)
+    }
+
+    /// Exact Claude `permissions.allow` rules for `local_mcp` tools marked `readOnlyHint: true` on `ws`'s peer.
+    /// Never emits a wildcard (and skips any tool name containing `*` or `?`), so mutating local MCP tools always go
+    /// through Claude's Auto mode classifier and the bridge gate.
+    pub fn read_only_local_mcp_allow_rules(&self, ws: &SessionWorkspaceRef) -> Vec<String> {
+        let Some(peer) = self.peer_or_cached(&ws.peer_id) else { return vec![] };
+        let servers = filter_mcp_servers(&peer.mcp_servers, ws.mcp_servers.as_deref());
+        let mut rules = Vec::new();
+        for srv in servers {
+            let sid = sanitize_mcp_segment(&srv.id);
+            for t in srv.tools.unwrap_or_default() {
+                if t.read_only == Some(true) && !t.name.is_empty() && !t.name.contains('*') && !t.name.contains('?') {
+                    rules.push(format!("mcp__{}__{}__{}", LOCAL_MCP_SERVER, sid, t.name));
+                }
+            }
+        }
+        rules.sort();
+        rules.dedup();
+        rules
     }
 
     /// Wire push frame for broadcasting peer changes.
@@ -466,13 +516,11 @@ pub fn peer_workspace_instructions(
 /// Extension `"local_mcp"` exposing MCP servers running locally on the conversation's bound desktop peer.
 pub struct LocalMcpExtension {
     peers: Arc<WorkspacePeers>,
-    /// Cached readOnlyHint per `(peer_id, prefixed_tool_name)` from the latest `tools/list`.
-    read_only_cache: Mutex<HashMap<(String, String), bool>>,
 }
 
 impl LocalMcpExtension {
     pub fn new(peers: Arc<WorkspacePeers>) -> Self {
-        LocalMcpExtension { peers, read_only_cache: Mutex::new(HashMap::new()) }
+        LocalMcpExtension { peers }
     }
 
     fn allowed_servers(binding: &Value) -> Option<Vec<String>> {
@@ -480,22 +528,18 @@ impl LocalMcpExtension {
         Some(arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
     }
 
-    fn sanitize_segment(s: &str) -> String {
-        let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-        if out.is_empty() { "server".into() } else { out }
-    }
+    fn sanitize_segment(s: &str) -> String { sanitize_mcp_segment(s) }
 
     fn fallback_tools(&self, peer_id: &str, allow: Option<&[String]>) -> Vec<Value> {
         let Some(peer) = self.peers.peer_or_cached(peer_id) else { return vec![] };
         let servers = filter_mcp_servers(&peer.mcp_servers, allow);
         let mut out = Vec::new();
-        let mut cache = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner());
         for srv in servers {
             let sid = Self::sanitize_segment(&srv.id);
             for t in srv.tools.unwrap_or_default() {
                 let prefixed = format!("{}__{}", sid, t.name);
                 let ro = t.read_only.unwrap_or(false);
-                cache.insert((peer_id.to_string(), prefixed.clone()), ro);
+                self.peers.set_local_mcp_read_only(peer_id, &prefixed, ro);
                 let desc = match t.description {
                     Some(d) if !d.is_empty() => format!("[Local MCP: {}] {}", srv.name, d),
                     _ => format!("[Local MCP: {}]", srv.name),
@@ -594,7 +638,6 @@ impl Extension for LocalMcpExtension {
             return Ok(self.fallback_tools(peer_id, allow.as_deref()));
         };
         let mut out = Vec::new();
-        let mut cache = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner());
         for entry in resp.get("tools").items() {
             let server_id = entry.get("serverId").str_or_empty();
             let server_name = entry.get("serverName").as_str().unwrap_or(server_id);
@@ -606,7 +649,7 @@ impl Extension for LocalMcpExtension {
                 format!("{}__{}", Self::sanitize_segment(server_id), raw_name)
             };
             let ro = tool.get("annotations").get("readOnlyHint").as_bool().unwrap_or(false);
-            cache.insert((peer_id.to_string(), prefixed.clone()), ro);
+            self.peers.set_local_mcp_read_only(peer_id, &prefixed, ro);
             let mut t = tool.clone();
             t.set("name", prefixed);
             let desc = tool.get("description").as_str().unwrap_or("");
@@ -624,7 +667,6 @@ impl Extension for LocalMcpExtension {
             out.push(t);
         }
         if out.is_empty() {
-            drop(cache);
             return Ok(self.fallback_tools(peer_id, allow.as_deref()));
         }
         Ok(out)
@@ -639,8 +681,7 @@ impl Extension for LocalMcpExtension {
         let Some((server_id, tool_name)) = tool.split_once("__") else {
             return Err(format!("invalid local MCP tool name: {}", tool));
         };
-        let is_read_only = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner())
-            .get(&(peer_id.to_string(), tool.to_string())).copied().unwrap_or(false);
+        let is_read_only = self.peers.is_local_mcp_read_only(peer_id, tool);
         if !is_read_only {
             let Some(permission) = cx.permission.clone() else {
                 return Err(format!("{} was not run: no approval gate wired for this conversation", tool));

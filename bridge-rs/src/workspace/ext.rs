@@ -42,7 +42,7 @@ pub struct WorkspaceExtension {
 
 /// Read-only tools run without an approval card. Everything else (mutating Write/Edit/Bash, and any unknown tool)
 /// is gated, so a new tool cannot slip through ungated by default.
-fn is_read_only_tool(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill") }
+pub(crate) fn is_read_only_tool(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill") }
 
 fn clip_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max { return s.to_string(); }
@@ -96,7 +96,7 @@ impl WorkspaceExtension {
     /// The `toolCall` a native approval card shows: a descriptive title, the ACP kind (`edit` or `execute`), and the
     /// arguments redacted of any static workspace token and bounded in size.
     fn permission_tool_call(&self, tool: &str, args: &Value) -> Value {
-        let kind = if tool == "Bash" { "execute" } else { "edit" };
+        let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
         let path = args.get("path").as_str().map(str::trim).filter(|p| !p.is_empty())
             .map(|p| clip_chars(&self.redact(p), MAX_TITLE_CHARS));
         let title = match tool {

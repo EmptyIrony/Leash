@@ -133,7 +133,6 @@ impl Hub {
             s.loaded = false;
             s.loading = None;
             s.prompt_suggestions = None;
-            s.harness_approved_once.clear();
             if s.running {
                 s.running = false;
                 s.last_stop_reason = Some("agent_exited".into());
@@ -267,12 +266,19 @@ impl Hub {
 
     /// Merge this agent's _meta (e.g. Claude Code settings) into session/new|load|resume params.
     pub(crate) fn with_session_meta(&self, params: Value) -> Value {
-        self.with_session_meta_for(params, &Value::Null)
+        self.with_session_meta_for(params, &Value::Null, None)
     }
 
     /// Like `with_session_meta`, applying `workspace_session_meta` (e.g. Claude `disallowedTools`) ONLY when the
     /// `workspace` extension is actually attached to this session (`ext.names` contains `"workspace"`).
-    pub(crate) fn with_session_meta_for(&self, params: Value, ext: &Value) -> Value {
+    /// When `local_mcp` is attached, adds exact allow rules ONLY for tools marked `readOnlyHint: true` (never a
+    /// wildcard), so mutating local MCP tools always go through Claude's Auto mode classifier and the bridge gate.
+    pub(crate) fn with_session_meta_for(
+        &self,
+        params: Value,
+        ext: &Value,
+        workspace: Option<&crate::protocol::SessionWorkspaceRef>,
+    ) -> Value {
         fn merge(a: &Value, b: &Value) -> Value {
             if !a.is_object() { return b.clone(); }
             let mut out = a.clone();
@@ -297,12 +303,22 @@ impl Hub {
         };
         let mut meta = match chosen { Some(sm) => merge(&own, sm), None => own };
         if has_local_mcp && meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).is_array() {
-            let mut allow = meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().to_vec();
-            let rule = format!("mcp__{}__*", crate::workspace::LOCAL_MCP_SERVER);
-            if !allow.iter().any(|v| v.as_str() == Some(rule.as_str())) {
-                allow.push(Value::from(rule));
-                let patch = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! { "permissions" => obj! { "allow" => allow } } } } };
-                meta = merge(&meta, &patch);
+            if let (Some(peers), Some(ws)) = (&self.workspace_peers, workspace) {
+                let ro_rules = peers.read_only_local_mcp_allow_rules(ws);
+                if !ro_rules.is_empty() {
+                    let mut allow = meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().to_vec();
+                    let mut added = false;
+                    for rule in ro_rules {
+                        if !allow.iter().any(|v| v.as_str() == Some(rule.as_str())) {
+                            allow.push(Value::from(rule));
+                            added = true;
+                        }
+                    }
+                    if added {
+                        let patch = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! { "permissions" => obj! { "allow" => allow } } } } };
+                        meta = merge(&meta, &patch);
+                    }
+                }
             }
         }
         if meta.as_object().is_some_and(|m| !m.is_empty()) { params.set("_meta", meta); }

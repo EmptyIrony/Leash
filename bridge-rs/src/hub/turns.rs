@@ -472,7 +472,6 @@ impl Hub {
             let s = st.sessions.get_mut(sid).unwrap();
             s.running = false;
             s.synth_user_text.clear();
-            s.harness_approved_once.clear();
             self.broadcast_turn(&mut st, sid);
             drop(st);
         }

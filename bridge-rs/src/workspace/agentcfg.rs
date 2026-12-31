@@ -21,11 +21,12 @@ pub const CLAUDE_CONFLICTING_TOOLS: [&str; 10] = [
 pub fn claude_disallowed_tools() -> Vec<String> { CLAUDE_CONFLICTING_TOOLS.iter().map(|s| s.to_string()).collect() }
 
 /// Claude Code's MCP permission rules for the remote workspace server: allow only the read-only tools so Claude's
-/// own Auto mode classifier (and default-mode prompt) still evaluates mutating tools (`Write`, `Edit`, `Bash`).
-pub const CLAUDE_WORKSPACE_ALLOW_RULES: [&str; 3] = [
+/// own Auto mode classifier still evaluates mutating tools (`Write`, `Edit`, `Bash`).
+pub const CLAUDE_WORKSPACE_ALLOW_RULES: [&str; 4] = [
     "mcp__workspace__Read",
     "mcp__workspace__Glob",
     "mcp__workspace__Grep",
+    "mcp__workspace__ReadSkill",
 ];
 
 /// The Claude Code settings fragment (`{"permissions": {"allow": ["mcp__workspace__Read", ...]}}`),

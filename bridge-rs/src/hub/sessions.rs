@@ -133,7 +133,7 @@ impl Hub {
         mcp.extend(ext.get("mcpServers").items().iter().cloned());
         rest.set("mcpServers", mcp);
         rest.set("cwd", agent_cwd.as_str());
-        let call = { let st = self.lock(); self.with_session_meta_for(self.with_prompts(&st, rest, ext.get("prompts")), &ext) };
+        let call = { let st = self.lock(); self.with_session_meta_for(self.with_prompts(&st, rest, ext.get("prompts")), &ext, workspace.as_ref()) };
         let r = match agent.call("session/new", call, 0) { Ok(r) => r, Err(e) => { drop_all(&phone, &ext); return Err(e); } };
         let sid = r.get("sessionId").to_js_string();
         if let Some(p) = &phone { self.phone.bind(p.get("serverId").str_or_empty(), &sid); }
@@ -492,7 +492,8 @@ impl Hub {
         mcp.extend(ext.get("mcpServers").items().iter().cloned());
         let method = if caps.get("loadSession").truthy() { "session/load" } else if caps.at(&["sessionCapabilities", "resume"]).truthy() { "session/resume" } else { "" };
         if method.is_empty() { return Err(RpcError::of(-32003, CallProblem::new(CallFailure::CannotResume).agent(&self.id), "agent cannot load or resume sessions")); }
-        let params = self.with_session_meta_for(obj! { "sessionId" => sid, "cwd" => agent_cwd.as_str(), "mcpServers" => mcp }, &ext);
+        let ws = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(sid));
+        let params = self.with_session_meta_for(obj! { "sessionId" => sid, "cwd" => agent_cwd.as_str(), "mcpServers" => mcp }, &ext, ws.as_ref());
         let drop_ext = || if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } };
         let with = { let st = self.lock(); self.with_prompts(&st, params.clone(), ext.get("prompts")) };
         let r = match agent.call(method, with, 0) {

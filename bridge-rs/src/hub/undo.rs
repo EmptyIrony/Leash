@@ -760,9 +760,10 @@ impl Hub {
             });
         }
 
+        let fork_ws = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(&sid));
         let call = {
             let st = self.lock();
-            self.with_session_meta_for(self.with_prompts(&st, fork_params, ext.get("prompts")), &ext)
+            self.with_session_meta_for(self.with_prompts(&st, fork_params, ext.get("prompts")), &ext, fork_ws.as_ref())
         };
         let forked = match agent.call("session/fork", call, 30000) {
             Ok(r) => r,
