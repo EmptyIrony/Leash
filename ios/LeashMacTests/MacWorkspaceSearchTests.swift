@@ -79,7 +79,7 @@ final class MacWorkspaceSearchTests: MacWorkspaceTestCase {
         try write(String(repeating: "a", count: 400), to: project + "/a.txt")
         for (pattern, multiline) in [("(.*)(.*)(.*)(.*)(.*)(.*)Z", false), ("(a+)+Z", true)] {
             let cancel = MacCancelToken()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { cancel.cancel() }
+            after(0.2) { cancel.cancel() }
             let search = MacSearchTools(folder: MacWorkspaceFolder(root: project), cancel: cancel)
             assertThrows("cancelled") { try within(3) { try search.grep(grepArgs(pattern, multiline: multiline)) } }
         }

@@ -136,6 +136,13 @@ class MacWorkspaceTestCase: XCTestCase {
         return try body()
     }
 
+    /// Runs `body` after `seconds` on a thread of its own: AppKit's threaded `NSAnimation` from earlier UI tests can fill
+    /// libdispatch's 64-thread global pool when the screen is asleep, starving `DispatchQueue.global().asyncAfter`.
+    func after(_ seconds: TimeInterval, _ body: @escaping @Sendable () -> Void) {
+        let thread = Thread { Thread.sleep(forTimeInterval: seconds); body() }
+        thread.start()
+    }
+
     func assertThrows<T>(_ part: String, file: StaticString = #filePath, line: UInt = #line, _ body: () throws -> T) {
         XCTAssertThrowsError(try body(), file: file, line: line) {
             XCTAssertTrue($0.localizedDescription.contains(part), "\($0.localizedDescription) does not say \(part)", file: file, line: line)

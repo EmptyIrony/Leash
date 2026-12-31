@@ -86,7 +86,7 @@ final class MacWorkspaceRunnerTests: MacWorkspaceTestCase {
 
     func testCancelEndsAShellWithAChild() throws {
         let cancel = MacCancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { cancel.cancel() }
+        after(0.3) { cancel.cancel() }
         let done = try within(4) { try run(command("sleep 63; echo never", timeout: 30), cancel: cancel) }
         XCTAssertTrue(done.cancelled)
         XCTAssertFalse(done.timedOut)

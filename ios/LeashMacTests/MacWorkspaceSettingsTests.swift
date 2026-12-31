@@ -37,7 +37,7 @@ final class MacWorkspaceSettingsTests: MacWorkspaceTestCase {
 
     func testCancelStopsAServer() throws {
         let cancel = MacCancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { cancel.cancel() }
+        after(0.2) { cancel.cancel() }
         assertThrows("cancelled") { try within(4) { try list(try makeServer("hung", before: "sleep 60"), timeout: 30, cancel: cancel) } }
     }
 
@@ -93,7 +93,7 @@ final class MacWorkspaceSettingsTests: MacWorkspaceTestCase {
             XCTFail("an error of the server is an error")
         } catch { XCTAssertEqual(error.localizedDescription, "no such tool") }
         let cancel = MacCancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { cancel.cancel() }
+        after(0.3) { cancel.cancel() }
         let start = MacProcessRunner.now()
         do {
             _ = try await mcp.callTool(serverId: "good", tool: "slow", arguments: [:], cancel: cancel)
@@ -199,7 +199,7 @@ final class MacWorkspaceSettingsTests: MacWorkspaceTestCase {
     func testAFileInTheMiddleOfAWriteIsReadAgain() throws {
         let (home, good) = (home!, #"{"enabled":true,"peerId":"mac-1"}"#)
         try write(String(good.prefix(9)), to: home.configPath)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { try? Data(good.utf8).write(to: URL(fileURLWithPath: home.configPath)) }
+        after(0.05) { try? Data(good.utf8).write(to: URL(fileURLWithPath: home.configPath)) }
         guard case .fine(let config) = MacLocalWorkspaceConfig.load(home: home) else { return XCTFail("it is not damaged") }
         XCTAssertEqual(config.peerId, "mac-1")
     }

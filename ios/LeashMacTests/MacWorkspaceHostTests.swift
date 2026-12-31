@@ -3,8 +3,20 @@ import XCTest
 
 /// What the bridge may ask of this Mac: the folders the user allowed, their worktrees, and nothing after a cancel.
 final class MacWorkspaceHostTests: MacWorkspaceTestCase {
-    private lazy var executor = MacLocalWorkspaceExecutor(home: home, path: path)
-    private lazy var mcp = MacLocalMcpManager(path: path)
+    private var executor: MacLocalWorkspaceExecutor!
+    private var mcp: MacLocalMcpManager!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        executor = MacLocalWorkspaceExecutor(home: home, path: path)
+        mcp = MacLocalMcpManager(path: path)
+    }
+
+    override func tearDownWithError() throws {
+        executor?.stopAll()
+        executor?.waitUntilIdle(5)
+        try super.tearDownWithError()
+    }
 
     private func ask(_ kind: WorkspaceRequestKind, root: String?, _ payload: [String: Any], id: String = "1", _ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
         let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)

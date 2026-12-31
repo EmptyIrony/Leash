@@ -65,7 +65,7 @@ final class MacWorkspaceCommandsTests: MacWorkspaceTestCase {
     func testWaitingCanBeCancelledAndTheCommandGoesOn() throws {
         let state = try start("sleep 30")
         let cancel = MacCancelToken()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { cancel.cancel() }
+        after(0.2) { cancel.cancel() }
         assertThrows("cancelled") { try within(2) { try look(state.id, cancel: cancel) } }
         XCTAssertTrue(try look(state.id, waitMs: 0).running)
     }
