@@ -18,10 +18,8 @@ final class OutboxDisk: @unchecked Sendable {
         self.directory = url
     }
 
-    /// Application Support/Outbox.
     static func standard() -> OutboxDisk? {
-        let base = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return OutboxDisk(directory: base?.appendingPathComponent("Outbox", isDirectory: true))
+        OutboxDisk(directory: (try? AppFolder.support())?.appendingPathComponent("Outbox", isDirectory: true))
     }
 
     /// Nil when there is an index that cannot be read now (an iPhone not unlocked since it started): it must not be

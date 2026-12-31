@@ -94,7 +94,7 @@ struct MacSplitConversationTab: View {
                                 navigation.focusPane(.split)
                             } label: {
                                 HStack {
-                                    Text(verbatim: "\(s.displayTitle) · \(model.folderTitle(s.cwd, agent: s.agent).title)")
+                                    Text(verbatim: "\(s.displayTitle) · \(model.folderTitle(s).title)")
                                     if s.id == current.id { Image(systemName: "checkmark") }
                                 }
                             }

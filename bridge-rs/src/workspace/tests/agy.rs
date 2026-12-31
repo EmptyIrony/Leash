@@ -15,7 +15,7 @@ fn bench(form: &str, prompt_via: Option<&str>) -> Bench {
     let logs: Arc<Mutex<Vec<String>>> = Arc::default();
     let l = logs.clone();
     let log: LogFn = Arc::new(move |s| l.lock().unwrap().push(s));
-    let ws = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "agy-workspace-token".into(), recording_fetch(Arc::default())));
+    let ws = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "agy-workspace-token", recording_fetch(Arc::default())));
     let ext = Arc::new(WorkspaceExtension::new(ws, Some(vec!["agy".to_string()])));
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: log.clone(), relay_command: vec![] });
     let mut agent_env = crate::platform::process_env();
@@ -23,7 +23,7 @@ fn bench(form: &str, prompt_via: Option<&str>) -> Bench {
     let hub = Hub::new(HubOptions {
         id: "agy".into(), agent_command: test_node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
         agent_env, log, home: dir.path.to_string_lossy().into_owned(), extensions: Some(host.clone()), prompt_via: prompt_via.map(String::from),
-        locks: Locks::Off, idle_close_ms: 0, ..Default::default()
+        remote: Some(true), locks: Locks::Off, idle_close_ms: 0, ..Default::default()
     });
     hub.start_agent();
     assert_eq!(hub.agent_state(), "ready");
@@ -50,19 +50,29 @@ impl Bench {
     /// Lets the agent call a tool. Each card is given to `answer`; returns what the tool said and the cards.
     fn call_with(&self, tool: &str, args: Value, answer: impl Fn(&Value)) -> (String, Vec<Value>) {
         let line = format!("ext: leash_workspace {} {}", tool, args.to_json());
-        let (from, mut seen) = (self.got.lock().unwrap().len(), self.ops("request").len());
+        let from = self.got.lock().unwrap().len();
+        let mut seen = self.ops("request").len();
         let mut cards = Vec::new();
-        self.hub.handle_call(Some(&self.client), "session/prompt", obj! { "id" => crypto::uuid(), "sessionId" => self.sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => line.as_str() }] }).unwrap();
+        let (hub, client, sid, prompt_line) = (self.hub.clone(), self.client.clone(), self.sid.clone(), line.clone());
+        let turn = crate::rt::background("agy-turn", move || {
+            let _ = hub.handle_call(Some(&client), "session/prompt", obj! { "id" => crypto::uuid(), "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => prompt_line.as_str() }] });
+        });
         for _ in 0..3000 {
             while let Some(c) = self.ops("request").get(seen).cloned() { seen += 1; answer(&c); cards.push(c); }
             let done = self.got.lock().unwrap()[from..].iter().find(|m| m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some(&line)).map(|m| m.at(&["update", "_meta", "mockExt", "call"]).to_json());
             if let Some(d) = done {
+                let _ = turn.wait();
                 for _ in 0..500 { if self.hub.lock().sessions.get(&self.sid).is_some_and(|s| !s.running) { break; } std::thread::sleep(Duration::from_millis(10)); }
                 return (d, cards);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("no end of {}", line);
+        panic!(
+            "no end of {}\nlogs: {:?}\ngot: {:?}",
+            line,
+            self.logs.lock().unwrap(),
+            self.got.lock().unwrap()[from..].iter().map(|v| v.to_json()).collect::<Vec<_>>(),
+        );
     }
     fn call(&self, tool: &str, args: Value, option: &str) -> (String, Vec<Value>) { self.call_with(tool, args, |c| self.reply(c, option)) }
     fn quiet(&self, tool: &str, args: Value) -> String {
@@ -157,9 +167,7 @@ fn the_other_modes_stay_as_they_are() {
     assert_eq!(b.call("Bash", obj! { "command" => "echo hi" }, "reject_once").1.len(), 1);
 
     b.mode("accept-edits");
-    let (_, cards) = b.call("Write", write("b.txt"), "allow");
-    let c = tool_call(&cards[0]);
-    assert_eq!((cards.len(), c.get("title").as_str(), c.get("content").idx(0).get("newText").as_str()), (1, Some("Write b.txt (the whole file)"), Some("x")), "agy's own request, with the change");
+    b.quiet("Write", write("b.txt"));
     assert!(b.has("b.txt"));
     assert_eq!(b.call("Bash", obj! { "command" => "echo hi" }, "reject_once").1.len(), 1);
 

@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 mod host;
 mod listener;
+pub(crate) mod patience;
 pub mod relay;
 mod sidecar;
 mod project;

@@ -14,18 +14,13 @@ enum MacFinder {
 
     private static let log = Logger(subsystem: "Leash", category: "Finder")
 
-    /// The user's real home: the app is sandboxed, so NSHomeDirectory() and "~" are its own container.
-    private static let home: String? = {
-        guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return nil }
-        return String(cString: dir)
-    }()
+    private static let home = NSHomeDirectory()
 
     /// Where a path the agent wrote is on this Mac, or nil when it can't be (a folder the container doesn't share, a
     /// relative path with no conversation folder known). "~" is the agent's home, a relative path is taken from the
-    /// conversation's folder, and a ":42" line suffix is dropped. Whether the file exists is not checked: the sandbox
-    /// keeps the app from looking.
+    /// conversation's folder, and a ":42" line suffix is dropped. Whether the file exists is not checked: this
+    /// runs for every menu, and Finder tells.
     static func localPath(_ raw: String, agent: String? = nil, sessionId: String?) -> String? {
-        guard let home else { return nil }
         let model = AppModel.shared
         let store = sessionId.flatMap { model.existingStore($0) }
         let summary = sessionId.flatMap { sid in model.sessions.first(where: { $0.id == sid }) }
@@ -38,6 +33,8 @@ enum MacFinder {
             p = agentHome + p.dropFirst()
         } else if !p.hasPrefix("/") {
             guard let cwd = store?.cwd ?? summary?.cwd, !cwd.isEmpty else { return nil }
+            // its folder is on a desktop: only this Mac's can be shown here
+            if let desktop = model.workspace(of: sessionId), desktop.peerId != MacLocalWorkspaceController.shared.config.peerId { return nil }
             p = (cwd as NSString).appendingPathComponent(p)
         }
         p = (p as NSString).standardizingPath
@@ -50,7 +47,7 @@ enum MacFinder {
         return isInside(agentHome, home) || isInside(p, home) ? p : nil
     }
 
-    /// The file selected in a Finder window; a beep when it isn't there or Leash may not reach it.
+    /// The file selected in a Finder window; a beep when it isn't there.
     static func reveal(_ path: String) {
         if !NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") {
             log.info("Finder could not show \(path, privacy: .private)")

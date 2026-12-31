@@ -268,19 +268,24 @@ struct FetchedFile {
     let binary: Bool
     var name: String { (path as NSString).lastPathComponent }
 
+    /// Where local copies go. On a Mac every app has the same temporary folder.
+    nonisolated static var temporaryRoot: URL {
+        FileManager.default.temporaryDirectory.appending(path: "leash-files" + AppFolder.debugSuffix, directoryHint: .isDirectory)
+    }
+
     /// A local copy (for QuickLook and the share sheet); same file name, so "Save to Files" keeps it.
     func temporaryURL() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "leash-files/\(UUID().uuidString)", directoryHint: .isDirectory)
+        let dir = Self.temporaryRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appending(path: name.isEmpty ? "file" : name, directoryHint: .notDirectory)
         try data.write(to: url, options: .atomic)
         return url
     }
 
-    /// Removes stale local preview copies written under `temporaryDirectory/leash-files/`.
+    /// Removes stale local preview copies written under `temporaryRoot`.
     nonisolated static func cleanupStaleTempFiles(in root: URL? = nil, now: Date = Date(), maxAge: TimeInterval = 24 * 3600) {
         let fm = FileManager.default
-        let base = root ?? fm.temporaryDirectory.appending(path: "leash-files", directoryHint: .isDirectory)
+        let base = root ?? temporaryRoot
         guard let entries = try? fm.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey], options: []) else { return }
         for entry in entries {
             let mtime = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -400,7 +405,7 @@ extension AppModel {
         onProgress: @escaping @MainActor (FileDownloadProgress) -> Void = { _ in }
     ) async throws -> DownloadedFile {
         let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appending(path: "leash-files/\(UUID().uuidString)", directoryHint: .isDirectory)
+        let dir = FetchedFile.temporaryRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         var handle: FileHandle?
         var fileURL: URL?
         var resolvedPath = path

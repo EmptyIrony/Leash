@@ -55,12 +55,12 @@ extension ChatView {
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(Theme.textPrimary)
 
-                if let cwd = store.cwd, !cwd.isEmpty {
+                if let folder = model.folderShown(store), !folder.isEmpty {
                     HStack(spacing: 6) {
                         Image(systemName: "folder.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.accent)
-                        Text(verbatim: model.shortPath(cwd, agent: store.agent))
+                        Text(verbatim: folder)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Theme.textSecondary)
                     }

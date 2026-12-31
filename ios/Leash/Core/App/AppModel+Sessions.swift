@@ -36,7 +36,7 @@ extension AppModel {
         settleAgents()
         for r in next {
             guard let s = stores[r.id] else { continue }
-            if s.cwd == nil, !r.cwd.isEmpty { s.cwd = r.cwd }
+            if s.cwd == nil || (r.isLocalWorkspace && s.cwd != r.cwd), !r.cwd.isEmpty { s.cwd = r.cwd }
             if (s.title?.isEmpty ?? true), let t = r.title, !t.isEmpty { s.title = t }
         }
         // the chat on screen was opened before the list knew its turn had ended (back from the background, a launch):
@@ -220,7 +220,8 @@ extension AppModel {
             let a = try r.without(AppModel.attachContentKeys).decoded(as: AttachResult.self, what: "bridge/attach result")
             statuses = a.outbox ?? []
             applyAttachPayload(a, events: r["events"]?.array ?? [], to: s)
-            s.cwd = a.cwd ?? s.cwd
+            // the agent of a conversation on a desktop runs in some folder of the bridge's computer: that is not its folder
+            s.cwd = workspace(of: s.sessionId)?.root ?? a.cwd ?? s.cwd
             if let t = a.title { s.title = t }
             s.running = a.running
             if !s.running {

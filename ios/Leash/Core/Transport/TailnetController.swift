@@ -7,7 +7,7 @@ import Observation
 /// and AppModel stops it when Leash has no reason to run (not on screen, no Live Activity keep-alive, no work).
 ///
 /// The auth key and the control URL live in the Keychain and are never logged; the node's identity lives in
-/// Application Support/Tailnet (excluded from backups), so the key is only needed until the node is registered.
+/// `AppFolder`/Tailnet (excluded from backups), so the key is only needed until the node is registered.
 @Observable
 @MainActor
 final class TailnetController {
@@ -28,11 +28,11 @@ final class TailnetController {
         get { requested && TailnetNode.isAvailable }
         set { requested = newValue; if newValue { logoutNote = nil } }
     }
-    private var requested = false { didSet { UserDefaults.standard.set(requested, forKey: "tailnetEnabled") } }
+    private var requested = false { didSet { if saves(requested, oldValue) { UserDefaults.standard.set(requested, forKey: "tailnetEnabled") } } }
     /// Tailscale auth key (tskey-auth-…). Not kept in UserDefaults if the Keychain refuses it.
-    var authKey = "" { didSet { Keychain.set("tailnetAuthKey", authKey, fallback: false) } }
+    var authKey = "" { didSet { if saves(authKey, oldValue) { Keychain.set("tailnetAuthKey", authKey, fallback: false) } } }
     /// Empty for Tailscale's own control server; a Headscale URL otherwise.
-    var controlURL = "" { didSet { Keychain.set("tailnetControlURL", controlURL) } }
+    var controlURL = "" { didSet { if saves(controlURL, oldValue) { Keychain.set("tailnetControlURL", controlURL) } } }
     private(set) var status: Status = .off
     /// Control could not be told about a log out (the local state is gone anyway).
     private(set) var logoutNote: String?
@@ -49,11 +49,26 @@ final class TailnetController {
 
     private static let hostname = "leash-ios"
 
-    init() {
+    @ObservationIgnored private let persisting: Bool
+    @ObservationIgnored private var loading = false
+    /// Only a change is written: observers run in `init` too, and a value that could not be read must not replace the real one.
+    private func saves<T: Equatable>(_ new: T, _ old: T) -> Bool { persisting && !loading && new != old }
+
+    /// `persisting` false: starts off, and neither reads nor writes the settings (tests).
+    init(persisting: Bool = true) {
+        self.persisting = persisting
+        loadSettings()
+    }
+
+    /// Also when they could not be read before (see AppModel.reloadSettings).
+    func loadSettings() {
+        guard persisting else { return }
+        loading = true
+        defer { loading = false }
         requested = UserDefaults.standard.bool(forKey: "tailnetEnabled")
-        authKey = Keychain.get("tailnetAuthKey", fallback: false) ?? ""
-        controlURL = Keychain.get("tailnetControlURL") ?? ""
-        if enabled { status = .stopped }
+        if case .value(let kept) = Keychain.read("tailnetAuthKey", fallback: false) { authKey = kept }
+        if case .value(let kept) = Keychain.read("tailnetControlURL") { controlURL = kept }
+        if enabled, status == .off { status = .stopped }
     }
 
     private var trimmedKey: String { authKey.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -114,6 +129,7 @@ final class TailnetController {
         // off and keyless before the first await: the bridge connection's retry must not start the node again
         let url = trimmedURL
         authKey = ""
+        if persisting { Keychain.set("tailnetAuthKey", "", fallback: false) }   // also one that could not be read
         enabled = false
         var note: String?
         if TailnetNode.isAvailable {
@@ -226,10 +242,9 @@ final class TailnetController {
         }
     }
 
-    /// Application Support/Tailnet, excluded from backups (the node's identity must not move to another device).
+    /// `AppFolder`/Tailnet, excluded from backups (the node's identity must not move to another device).
     private static func stateDirectory() throws -> URL {
-        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var url = base.appendingPathComponent("Tailnet", isDirectory: true)
+        var url = try AppFolder.support().appendingPathComponent("Tailnet", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

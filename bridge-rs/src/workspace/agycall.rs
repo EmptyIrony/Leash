@@ -34,6 +34,46 @@ pub struct Calls {
 /// A call of a workspace tool, in the shape that names the tool itself.
 pub(crate) struct Plain { pub tool: String, pub call: Value }
 
+/// Structured fields of an Antigravity `call_mcp_tool` event or permission `toolCall` (any MCP server).
+/// Never inspects `title`, rejects contradicting `args` / `rawInput`, and accepts JSON-string `Arguments`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct McpCall {
+    pub server: String,
+    pub tool: String,
+    pub input: Option<Value>,
+}
+
+/// Recognizes an Antigravity `call_mcp_tool` wrapper (with `name == "call_mcp_tool"`, or missing `name` when the
+/// wrapper object contains only `ServerName` / `ToolName` / `Arguments` / `AGY_NOTES`). Returns `None` on missing
+/// server/tool names, unknown wrapper keys, or contradictions between `args` and `rawInput`.
+pub(crate) fn mcp_call(u: &Value) -> Option<McpCall> {
+    let name = u.get("name");
+    let named_lazy = match name.as_str() {
+        Some(LAZY) => true,
+        None if name.is_null() => false,
+        _ => return None,
+    };
+    let inputs: Vec<&Value> = ["args", "rawInput"].into_iter().map(|k| u.get(k)).filter(|v| v.truthy()).collect();
+    if inputs.is_empty() { return None; }
+    let mut parsed = inputs.into_iter().map(|v| parse_wrapper(named_lazy, v));
+    let first = parsed.next()??;
+    parsed.all(|next| next.as_ref() == Some(&first)).then_some(first)
+}
+
+fn parse_wrapper(named_lazy: bool, raw: &Value) -> Option<McpCall> {
+    let obj = object(raw)?;
+    if !named_lazy {
+        let exact = obj.as_object().is_some_and(|m| {
+            m.keys().all(|k| matches!(k.as_str(), "ServerName" | "ToolName" | "Arguments") || args::AGY_NOTES.contains(&k.as_str()))
+        });
+        if !exact { return None; }
+    }
+    let server = obj.get("ServerName").as_str().filter(|s| !s.is_empty())?;
+    let tool = obj.get("ToolName").as_str().filter(|t| !t.is_empty())?;
+    let input = object(obj.get("Arguments"));
+    Some(McpCall { server: server.to_string(), tool: tool.to_string(), input })
+}
+
 impl Calls {
     /// What `u` (a tool event, or the toolCall of an approval request) is when it is about a tool of the workspace.
     pub(crate) fn plain(&mut self, session: &str, u: &Value) -> Option<Plain> {
@@ -98,26 +138,24 @@ fn one(name: &Value, input: Option<&Value>) -> Said {
     let wrapped = input.is_some_and(|i| i.has("ServerName") || i.has("ToolName"));
     let Some(n) = name.as_str() else {
         if !name.is_null() { return Said::Other; }
-        // without a name only the exact shape of the wrapper says which tool it is
-        let exact = input.and_then(Value::as_object).is_some_and(|m| m.keys().all(|k| matches!(k.as_str(), "ServerName" | "ToolName" | "Arguments") || args::AGY_NOTES.contains(&k.as_str())));
-        return if wrapped && exact { target(input) } else { Said::Nothing };
+        let Some(i) = input.filter(|_| wrapped) else { return Said::Nothing };
+        return match parse_wrapper(false, i) {
+            Some(c) if c.server == WORKSPACE_SERVER && known_tool(&c.tool) => Said::Ours { tool: c.tool, input: c.input },
+            _ => Said::Other,
+        };
     };
-    if n == LAZY { return if input.is_none_or(|i| i.as_object().is_none_or(|m| m.is_empty())) { Said::Nothing } else { target(input) }; }
+    if n == LAZY {
+        let Some(i) = input.filter(|i| i.as_object().is_some_and(|m| !m.is_empty())) else { return Said::Nothing };
+        return match parse_wrapper(true, i) {
+            Some(c) if c.server == WORKSPACE_SERVER && known_tool(&c.tool) => Said::Ours { tool: c.tool, input: c.input },
+            _ => Said::Other,
+        };
+    }
     let bare = n.strip_prefix(&format!("mcp__{}__", WORKSPACE_SERVER)).or_else(|| n.strip_prefix(&format!("mcp_{}_", WORKSPACE_SERVER)));
     match bare.filter(|t| known_tool(t) && !wrapped) {
         Some(t) => Said::Ours { tool: t.to_string(), input: input.cloned() },
         None => Said::Other,
     }
-}
-
-fn target(input: Option<&Value>) -> Said {
-    let Some(i) = input else { return Said::Nothing };
-    let (server, tool) = (i.get("ServerName").as_str(), i.get("ToolName").as_str());
-    let Some(tool) = tool.filter(|t| server == Some(WORKSPACE_SERVER) && known_tool(t)) else { return Said::Other };
-    let given = i.get("Arguments");
-    let input = object(given);
-    // text that is no JSON: the call will fail, but which tool it is for is clear
-    Said::Ours { tool: tool.to_string(), input }
 }
 
 /// What a request is made of, for the log: names and keys, never what was written into it.

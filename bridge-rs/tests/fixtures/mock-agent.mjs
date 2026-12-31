@@ -68,7 +68,9 @@ const MCP_ACP = process.env.MOCK_MCP_ACP === '1';
 const MCP_PERMISSION = process.env.MOCK_MCP_PERMISSION || '';
 const MCP_META = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 'mock-harness', version: '0' }, 'io.modelcontextprotocol/clientCapabilities': {} };
 let mcpRequests = 0;
-const mcp = (serverId, method, params = {}) => ask('mcp/message', { serverId, requestId: 'mock-mcp-' + (++mcpRequests), method, params: { ...params, _meta: MCP_META } });
+const mcp = (serverId, method, params = {}, meta = {}) => ask('mcp/message', { serverId, requestId: 'mock-mcp-' + (++mcpRequests), method, params: { ...params, _meta: { ...MCP_META, ...meta } } });
+// what the bridge said about an "ext:" call before it answered; the flag "progress" asks for it, as Claude Code always does
+const mcpNotes = [];
 // MOCK_SYSPROMPT=1: take ACP's systemPrompt (append), like claude-agent-acp and codex-acp; like codex-acp, refuse a load
 // that would change it when MOCK_SYSPROMPT_STRICT=1
 const SYSPROMPT = process.env.MOCK_SYSPROMPT === '1';
@@ -431,7 +433,7 @@ async function prompt(m, p, r) {
       if (text.includes('ext:')) {
         const s = sessions.get(sid);
         const [server, tool, ...rest] = text.slice(text.indexOf('ext:') + 4).split('\n')[0].trim().split(' ');
-        const json = rest.filter(w => w !== 'giveup' && w !== 'stale' && w !== 'slow').join(' ');   // flags may follow the arguments
+        const json = rest.filter(w => w !== 'giveup' && w !== 'stale' && w !== 'slow' && w !== 'progress').join(' ');   // flags may follow the arguments
         const args = json ? JSON.parse(json) : {};
         const decl = s.mcpServers?.find(x => x.name === server);
         let call = null;
@@ -449,7 +451,7 @@ async function prompt(m, p, r) {
           if (!allowed) call = 'denied';
         }
         if (allowed && decl?.type === 'acp') {
-          const pending = mcp(text.includes('stale') ? s.staleServerId ?? decl.serverId : decl.serverId, 'tools/call', { name: tool, arguments: args });
+          const pending = mcp(text.includes('stale') ? s.staleServerId ?? decl.serverId : decl.serverId, 'tools/call', { name: tool, arguments: args }, text.includes('progress') ? { progressToken: 'token-1' } : {});
           if (text.includes('giveup')) setTimeout(() => out({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: pending.id } }), 150);
           call = await pending;
         } else if (allowed && decl?.command) {
@@ -458,7 +460,7 @@ async function prompt(m, p, r) {
           if (text.includes('giveup')) setTimeout(() => c.notify('notifications/cancelled', { requestId: pending.id, reason: 'stopped' }), 150);
           call = await pending;
         }
-        mockExt = { servers: s.mcpServers ?? [], setup: s.setup?.[server] ?? null, call, systemPrompt: s.systemPrompt, meta: s.meta, loads: s.loads ?? 0, loadSystemPrompt: s.loadSystemPrompt ?? null, loadMeta: s.loadMeta ?? null };
+        mockExt = { servers: s.mcpServers ?? [], setup: s.setup?.[server] ?? null, call, systemPrompt: s.systemPrompt, meta: s.meta, loads: s.loads ?? 0, loadSystemPrompt: s.loadSystemPrompt ?? null, loadMeta: s.loadMeta ?? null, notes: [...mcpNotes], requests: mcpRequests };
       }
       if (text.includes('fail-with-usage')) {
         update(sid, { sessionUpdate: 'usage_update', _meta: { antigravity: { turnUsage: { inputTokens: 2400, cachedReadTokens: 800, cachedWriteTokens: 0, outputTokens: 120, thoughtTokens: 40, totalTokens: 3320 } } } });
@@ -508,6 +510,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (!line.trim()) return;
   const m = JSON.parse(line);
   if (m.method === 'session/cancel') { cancelled.add(m.params.sessionId); return; }
+  if (m.method === 'mcp/message' && m.id == null) { mcpNotes.push(m.params); return; }
   if (m.method && m.id != null) { handle(m); return; }
   if (!m.method && pendingClient.has(m.id)) { const f = pendingClient.get(m.id); pendingClient.delete(m.id); f(m.error ? { rpcError: m.error } : m.result); }
 });

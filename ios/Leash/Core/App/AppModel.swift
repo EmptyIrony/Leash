@@ -18,14 +18,19 @@ final class AppModel {
     /// Skips built-in Tailscale routing during local fake-bridge UI smoke tests without mutating saved settings.
     @ObservationIgnored var bypassTailnetForTesting = false
 
+    /// What is set right now comes from the settings.
+    @ObservationIgnored private var loadingSettings = false
+    /// Only a change is written: observers run in `init` too, and a value that could not be read must not replace the real one.
+    private func saves<T: Equatable>(_ new: T, _ old: T) -> Bool { persistSettings && !loadingSettings && new != old }
+
     // persisted connection settings
-    var host: String = "" { didSet { if persistSettings { UserDefaults.standard.set(host, forKey: "host") } } }
-    var port: Int = 8787 { didSet { if persistSettings { UserDefaults.standard.set(port, forKey: "port") } } }
-    var token: String = "" { didSet { if persistSettings { Keychain.set("token", token) } } }
-    var macName: String = "" { didSet { if persistSettings { UserDefaults.standard.set(macName, forKey: "macName") } } }
+    var host: String = "" { didSet { if saves(host, oldValue) { UserDefaults.standard.set(host, forKey: "host") } } }
+    var port: Int = 8787 { didSet { if saves(port, oldValue) { UserDefaults.standard.set(port, forKey: "port") } } }
+    var token: String = "" { didSet { if saves(token, oldValue) { Keychain.set("token", token) } } }
+    var macName: String = "" { didSet { if saves(macName, oldValue) { UserDefaults.standard.set(macName, forKey: "macName") } } }
     /// What was typed but not sent in each conversation, by session id, kept across launches (ChatView saves it when
     /// the chat goes away or the app leaves the foreground); the list shows it under the title.
-    var drafts: [String: String] = [:] { didSet { if persistSettings { UserDefaults.standard.set(drafts, forKey: "drafts") } } }
+    var drafts: [String: String] = [:] { didSet { if saves(drafts, oldValue) { UserDefaults.standard.set(drafts, forKey: "drafts") } } }
 
     // live state
     var connection: BridgeConnection.State = .idle
@@ -106,7 +111,7 @@ final class AppModel {
     @ObservationIgnored var userPromptedSessions: Set<String> = []
     @ObservationIgnored var backgroundJobs = 0
     /// Conversations started with Phone Use (the bridge says so on create and attach), kept across launches.
-    @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { if persistSettings { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } } }
+    @ObservationIgnored private(set) var phoneUseSessions: Set<String> = [] { didSet { if saves(phoneUseSessions, oldValue) { UserDefaults.standard.set(Array(phoneUseSessions), forKey: "phoneUseSessions") } } }
     var notifier: LocalNotifier { .shared }
     let link: BridgeConnection
     /// The user's messages the bridge has not confirmed (AppModel+Outbox).
@@ -121,7 +126,7 @@ final class AppModel {
     /// Stops the connection swallowed, by conversation: the turn (its `startedAt`) each was for.
     @ObservationIgnored var stops: [String: Double] = [:]
     /// Built-in Tailscale (Settings): the bridge connection goes through the node it runs in-process.
-    let tailnet = TailnetController()
+    let tailnet: TailnetController
     /// moves with every list asked for or pushed: only the newest one is applied
     @ObservationIgnored var listVersion = 0
     /// Coalesced rapid streaming text chunks per session so high-throughput token bursts apply once per frame.
@@ -173,8 +178,10 @@ final class AppModel {
         let testArgs = (persisting && !inUnitTests) ? Self.testBridgeArgs() : nil
         let persists = persisting && !inUnitTests && testArgs == nil
         self.persistSettings = persists
+        let storedToken = persists ? Keychain.read("token") : .none
+        self.tailnet = TailnetController(persisting: persists)
         self.outbox = Outbox(disk: outboxDisk ?? (persists ? OutboxDisk.standard() : nil))
-        self.link = BridgeConnection(installId: persists ? Self.installId() : UUID().uuidString)
+        self.link = BridgeConnection(installId: persists ? Self.installId(with: storedToken) : UUID().uuidString)
         self.bypassTailnetForTesting = !persisting || inUnitTests || testArgs != nil
         if !inUnitTests {
             Task.detached(priority: .utility) { FetchedFile.cleanupStaleTempFiles() }
@@ -187,6 +194,9 @@ final class AppModel {
             }
             BackgroundKeepAlive.shared.onExpired = { [weak self] in
                 self?.keepAliveExpired()
+            }
+            NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reloadSettings() }
             }
         }
         IOSPowerPolicy.shared.registerMemoryTrim {
@@ -206,14 +216,7 @@ final class AppModel {
                 openRequest = OpenRequest(sessionId: "", projectId: projectId)
             }
         } else if persistSettings {
-            let d = UserDefaults.standard
-            host = d.string(forKey: "host") ?? ""
-            let p = d.integer(forKey: "port")
-            port = p == 0 ? 8787 : p
-            token = Keychain.get("token") ?? ""
-            macName = d.string(forKey: "macName") ?? ""
-            drafts = d.dictionary(forKey: "drafts") as? [String: String] ?? [:]
-            phoneUseSessions = Set(d.stringArray(forKey: "phoneUseSessions") ?? [])
+            loadSettings(token: storedToken)
         }
         link.onState = { [weak self] s in
             guard let self else { return }
@@ -239,10 +242,39 @@ final class AppModel {
         if isConfigured { reconfigure() }
     }
 
-    /// Tells this installation from the user's other devices, on the bridge.
-    private static func installId() -> String {
+    private func loadSettings(token stored: Keychain.Reading) {
+        loadingSettings = true
+        defer { loadingSettings = false }
+        let d = UserDefaults.standard
+        host = d.string(forKey: "host") ?? ""
+        let p = d.integer(forKey: "port")
+        port = p == 0 ? 8787 : p
+        if case .value(let kept) = stored { token = kept }
+        macName = d.string(forKey: "macName") ?? ""
+        drafts = d.dictionary(forKey: "drafts") as? [String: String] ?? [:]
+        phoneUseSessions = Set(d.stringArray(forKey: "phoneUseSessions") ?? [])
+    }
+
+    #if os(iOS)
+    /// Reads the settings again if Leash knows no bridge. A Live Activity button or a notification can start it before
+    /// the iPhone was unlocked for the first time, when neither the Keychain nor the preferences can be read.
+    func reloadSettings() {
+        guard persistSettings, !isConfigured else { return }
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+        let stored = Keychain.read("token")
+        loadSettings(token: stored)
+        link.installId = Self.installId(with: stored)
+        tailnet.loadSettings()
+        if isConfigured { reconfigure() }
+    }
+    #endif
+
+    /// Tells this installation from the user's other devices, on the bridge. A new one is not kept while the settings
+    /// cannot be read: the real one is still there.
+    private static func installId(with token: Keychain.Reading) -> String {
         if let id = UserDefaults.standard.string(forKey: "installId") { return id }
         let id = UUID().uuidString
+        if case .unreadable = token { return id }
         UserDefaults.standard.set(id, forKey: "installId")
         return id
     }
@@ -272,6 +304,9 @@ final class AppModel {
     }
 
     func foreground() {
+        #if os(iOS)
+        reloadSettings()
+        #endif
         guard isConfigured else { return }
         link.check()
         if isConnected {

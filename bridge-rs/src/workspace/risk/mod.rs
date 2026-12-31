@@ -57,6 +57,12 @@ pub(crate) fn shells(known: Option<Shell>, root: &str) -> Vec<Shell> {
     }
 }
 
+/// Key identifying one exact call for per-call `allow_always` and escalation deduplication.
+pub(crate) fn call_key(tool: &str, args: &Value) -> String {
+    let what = if tool == "Bash" { args.get("command").as_str().unwrap_or("").to_string() } else { args.to_json() };
+    format!("{}:{}\n{}", WORKSPACE_SERVER, tool, what)
+}
+
 /// Why a call of a workspace tool asks although the mode would run it, or None. The workspace's computer itself refuses
 /// file tools outside of the folder (docs/remote-workspace.md), so that needs no question here.
 pub(crate) fn of(tool: &str, args: &Value, shells: &[Shell]) -> Option<Risk> {
@@ -75,8 +81,7 @@ pub(crate) fn of(tool: &str, args: &Value, shells: &[Shell]) -> Option<Risk> {
         "Glob" | "BashOutput" | "KillShell" | "ReadSkill" => None,
         _ => Some(Unclear),
     }?;
-    let what = if tool == "Bash" { text("command").to_string() } else { args.to_json() };
-    Some(Risk { kind, key: format!("{}:{}\n{}", WORKSPACE_SERVER, tool, what) })
+    Some(Risk { kind, key: call_key(tool, args) })
 }
 
 // MARK: paths
@@ -427,7 +432,7 @@ impl Look {
             "systemctl" => when(!(sub.is_empty() || sub.starts_with("list-") || sub.starts_with("is-") || matches!(sub, "status" | "show" | "cat")), Process),
             "service" => when(operand(args, 1) != "status", Process),
             "launchctl" => when(!matches!(sub, "list" | "print" | ""), Process),
-            "sc" if !(power && !p.text.contains('.')) => when(!sub.starts_with("query") && sub != "qc", Process),
+            "sc" if !power || p.text.contains('.') => when(!sub.starts_with("query") && sub != "qc", Process),
             "net" => when(matches!(sub, "start" | "stop" | "user" | "localgroup" | "share" | "use" | "accounts"), Process),
             "wmic" => when(any(args, &["call", "delete", "set", "create"]), Process),
             "tmux" | "screen" => when(args.iter().any(|a| a.text.starts_with("kill-") || is(a, "quit")), Process),
@@ -791,8 +796,8 @@ impl Look {
                     n if n.starts_with("data") || n.starts_with("form") || matches!(n, "json" | "upload-file" | "url-query") => return Some(Publish),
                     n if n.starts_with("netrc") || matches!(n, "user" | "oauth2-bearer" | "cookie" | "cert" | "key" | "proxy-user" | "aws-sigv4") => return Some(Credentials),
                     "config" => return Some(Unclear),
-                    "request" => if !reads_only(&v) { return Some(Publish); },
-                    "header" => if is_key_header(&v) { return Some(Credentials); },
+                    "request" if !reads_only(&v) => return Some(Publish),
+                    "header" if is_key_header(&v) => return Some(Credentials),
                     "output" => self.save(&v),
                     "remote-name" | "remote-name-all" | "remote-header-name" => by_url = true,
                     _ => {}

@@ -6,6 +6,7 @@
 //! - log.rs: recording updates, trimming, bridge/media
 //! - subagents.rs: child sessions, and the ones made up from agy's invoke_subagent
 //! - inbound.rs: what the agent sends (notifications, permission and MCP requests)
+//! - working.rs: keeps the agent waiting for an MCP call that takes long
 //! - locks.rs: "open elsewhere" locks and idle closing
 //! - sessions.rs: session/new, load, list and attach
 //! - turns.rs: prompts, steering, the queue
@@ -31,6 +32,7 @@ mod turns;
 mod extras;
 mod undo;
 pub mod update;
+mod working;
 mod calls;
 pub mod toolnotes;
 pub mod projectnotes;
@@ -374,12 +376,12 @@ impl Core {
 
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
     pub fn protocol_steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
-    pub fn prompt_steers(&self, st: &State) -> bool {
-        self.is_antigravity(st) && !st.steering_broken
+    /// Whether this hub runs Antigravity (`agy acp`), known from its config (`prompt_via`) or its ACP capabilities.
+    pub fn is_agy(&self, st: &State) -> bool {
+        self.prompt_via.as_deref() == Some("antigravity")
+            || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()
     }
-    pub fn is_antigravity(&self, st: &State) -> bool {
-        self.prompt_via.as_deref() == Some("antigravity") || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()
-    }
+    pub fn prompt_steers(&self, st: &State) -> bool { self.is_agy(st) && !st.steering_broken }
     pub fn steers(&self, st: &State) -> bool { Self::protocol_steers(st) || self.prompt_steers(st) }
     pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
     /// The agent takes ACP session/fork (agy 1.5.23+), so /btw can ask a throwaway fork over ACP.

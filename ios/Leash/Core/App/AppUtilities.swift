@@ -1,5 +1,4 @@
 import Foundation
-import Security
 #if os(iOS)
 import UIKit
 #endif
@@ -72,33 +71,3 @@ enum Haptics {
     }
 }
 #endif
-
-enum Keychain {
-    private static let disabledForTestHost = ProcessInfo.processInfo.arguments.contains("-leash-test-host")
-
-    /// `fallback`: keep the value in UserDefaults when the Keychain refuses it (ad-hoc profiles without keychain
-    /// entitlements). Not for secrets that can be typed in again.
-    static func set(_ key: String, _ value: String, fallback: Bool = true) {
-        guard !disabledForTestHost else { return }
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrService as String: "leash"]
-        SecItemDelete(base as CFDictionary)
-        guard !value.isEmpty else { UserDefaults.standard.removeObject(forKey: "kc." + key); return }
-        var add = base
-        add[kSecValueData as String] = Data(value.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        let status = SecItemAdd(add as CFDictionary, nil)
-        // Some ad-hoc profiles lack keychain entitlements; keep the app usable.
-        if status != errSecSuccess, fallback { UserDefaults.standard.set(value, forKey: "kc." + key) }
-        else { UserDefaults.standard.removeObject(forKey: "kc." + key) }
-    }
-    static func get(_ key: String, fallback: Bool = true) -> String? {
-        guard !disabledForTestHost else { return nil }
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrService as String: "leash",
-                                kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else {
-            return fallback ? UserDefaults.standard.string(forKey: "kc." + key) : nil
-        }
-        return String(data: d, encoding: .utf8)
-    }
-}

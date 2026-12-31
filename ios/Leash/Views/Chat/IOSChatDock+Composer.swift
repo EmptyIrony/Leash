@@ -236,7 +236,7 @@ extension IOSChatDock {
                 Text("Shell commands run when the agent finishes")
             } else {
                 Image(systemName: "terminal")
-                Text("Shell · \(store.cwd.map { model.shortPath($0, agent: store.agent) } ?? "~")")
+                Text("Shell · \(model.folderShown(store) ?? "~")")
             }
         }
         .font(.caption.weight(.medium))

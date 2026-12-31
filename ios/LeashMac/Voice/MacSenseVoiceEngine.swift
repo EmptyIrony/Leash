@@ -49,8 +49,8 @@ final class SenseVoiceEngine: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: dylibURL.path) else { return nil }
 
         var candidates: [URL] = []
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            candidates.append(appSupport.appendingPathComponent("Leash/Models/sensevoice-small", isDirectory: true))
+        if let own = try? AppFolder.support() {
+            candidates.append(own.appendingPathComponent("Models/sensevoice-small", isDirectory: true))
         }
         if let res = Bundle.main.resourceURL {
             candidates.append(res.appendingPathComponent("Models/sensevoice-small", isDirectory: true))

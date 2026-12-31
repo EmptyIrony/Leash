@@ -66,6 +66,21 @@ final class OutboxDeliveryTests: XCTestCase {
         XCTAssertEqual(ran, texts, file: file, line: line)
     }
 
+    /// The bridge answers with the folder its agent runs in; the folder of such a conversation is on the desktop.
+    func testAConversationInADesktopsFolderKeepsThatFolder() async throws {
+        let (model, s) = try await open()
+        defer { model.link.disconnect() }
+        XCTAssertEqual(s.cwd, "/tmp/leash-demo")
+        let listed = await waitUntil { !model.sessions.isEmpty }
+        XCTAssertTrue(listed)
+        let workspace = SessionWorkspaceRef(peerId: "pc", peerName: nil, root: #"C:\Users\me\app"#, mcpServers: nil, skills: nil)
+        let row = SessionSummary(id: s.sessionId, agent: s.agent, cwd: workspace.root, title: nil, updatedAt: Date(), running: false, pendingCount: 0, workspace: workspace)
+        model.applySessions(model.sessions.filter { $0.id != row.id } + [row], failed: [])
+        await model.attach(s)
+        XCTAssertEqual(model.workspace(of: s.sessionId), workspace)
+        XCTAssertEqual(s.cwd, workspace.root)
+    }
+
     func testAMessageOnAGoodLinkRunsOnce() async throws {
         let (model, s) = try await open()
         defer { model.link.disconnect() }

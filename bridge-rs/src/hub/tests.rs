@@ -2163,3 +2163,387 @@ fn workspace_session_preserves_binding_on_undo_uses_agent_home_after_reload_and_
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn agy_call_mcp_tool_workspace_permissions_and_cards_across_modes() {
+    use crate::ext::{ExtensionHost, HostOptions};
+    use crate::protocol::{
+        SessionWorkspaceRef, WorkspaceAnnounceFrame, WorkspaceMcpServerInfo, WorkspaceMcpToolSummary,
+        WorkspacePeerPlatform,
+    };
+    use crate::workspace::{LocalMcpExtension, WorkspaceExtension, WorkspacePeers};
+
+    let tmp = std::env::temp_dir().join(format!("leash-hub-agy-ws-{}", crate::crypto::random_hex(4)));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let home = tmp.to_string_lossy().into_owned();
+    let peers = WorkspacePeers::new(Some(&home));
+    let peer_client = Phone::new(89);
+    peers.announce(&peer_client.client, WorkspaceAnnounceFrame {
+        peer_id: "win-1".into(), name: "WinPC".into(), platform: WorkspacePeerPlatform::Windows,
+        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![],
+        abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
+        mcp_servers: vec![WorkspaceMcpServerInfo {
+            id: "db".into(), name: "DB".into(), transport: "stdio".into(), tool_count: 1, error: None,
+            tools: Some(vec![
+                WorkspaceMcpToolSummary { name: "mutate".into(), description: None, read_only: Some(false) },
+            ]),
+        }],
+    });
+    let host = ExtensionHost::new(HostOptions {
+        extensions: vec![
+            Arc::new(WorkspaceExtension::with_peers(None, None, peers.clone())),
+            Arc::new(LocalMcpExtension::new(peers.clone())),
+        ],
+        state_dir: None, version: "test".into(), log: Arc::new(|_| {}),
+        relay_command: vec![node(), format!("{}/tests/fixtures/mcp-relay.mjs", env!("CARGO_MANIFEST_DIR"))],
+    });
+    let mut env = platform::process_env();
+    env.insert("MOCK_MODES".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), label: "Antigravity".into(),
+        agent_command: node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        agent_env: env, log: Arc::new(|_| {}), home: home.clone(),
+        locks: Locks::Off, idle_close_ms: 0,
+        prompt_via: Some("antigravity".into()),
+        extensions: Some(host.clone() as Arc<dyn ExtensionsApi>),
+        workspace_peers: Some(peers.clone()), ..Default::default()
+    });
+    h.start_agent();
+    assert_eq!(h.agent_state(), "ready");
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+
+    let ws_ref = SessionWorkspaceRef {
+        peer_id: "win-1".into(), peer_name: Some("WinPC".into()),
+        root: r"D:\Proj".into(), mcp_servers: None, skills: None,
+    };
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! {
+        "cwd" => r"D:\Proj",
+        "workspace" => protocol::to_value(&ws_ref),
+    }).unwrap().get("sessionId").to_js_string();
+    let plain_sid = h.handle_call(Some(&p.client), "session/new", obj! {
+        "cwd" => home.as_str(),
+    }).unwrap().get("sessionId").to_js_string();
+    let mut seen = p.ops("request").len();
+
+    let ws_srv = crate::workspace::WORKSPACE_SERVER;
+    let lm_srv = crate::workspace::LOCAL_MCP_SERVER;
+
+    // Recorded agy 1.6.7 `session/request_permission` shape for `call_mcp_tool`.
+    let agy_req_review = |session: &str, rpc_id: u64, server: &str, tool: &str, arguments: Value, review: Option<Value>| {
+        let wrap = obj! {
+            "Arguments" => arguments,
+            "ServerName" => server,
+            "ToolName" => tool,
+        };
+        let mut params = obj! {
+            "sessionId" => session,
+            "toolCall" => obj! {
+                "sessionUpdate" => "tool_call",
+                "toolCallId" => format!("call_{}", rpc_id),
+                "name" => "call_mcp_tool",
+                "args" => wrap.clone(),
+                "status" => "pending",
+                "kind" => "execute",
+                "title" => format!("MCP Tool {}", tool),
+                "rawInput" => wrap,
+            },
+            "options" => arr![
+                obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+                obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+            ],
+        };
+        if let Some(ar) = review {
+            params.set("_meta", obj! { "antigravity" => obj! { "autoReview" => ar } });
+        }
+        h.on_agent_request(Value::from(rpc_id), "session/request_permission", params);
+    };
+    let agy_req = |session: &str, rpc_id: u64, server: &str, tool: &str, arguments: Value, mode_meta: Option<&str>| {
+        let review = mode_meta.map(|m| obj! {
+            "decision" => "escalated",
+            "mode" => m,
+            "trigger" => obj! { "type" => "default_fallback" },
+        });
+        agy_req_review(session, rpc_id, server, tool, arguments, review);
+    };
+
+    let make_gate_tc = |tool: &str, kind: &str, raw_input: Value| obj! {
+        "toolCallId" => format!("ws-{}", tool),
+        "name" => tool,
+        "title" => format!("Run {}", tool),
+        "kind" => kind,
+        "status" => "pending",
+        "rawInput" => raw_input,
+    };
+
+    // 1) auto mode: Bash, Write, Edit are answered allow_once with 0 cards when autoReview is default_fallback or absent;
+    //    bridge gate allows with 0 cards.
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
+    agy_req(&sid, 1001, ws_srv, "Bash", obj! { "command" => "echo hello" }, Some("auto"));
+    agy_req(&sid, 1002, ws_srv, "Write", obj! { "file_path" => "b.txt", "content" => "hi" }, Some("auto"));
+    agy_req(&sid, 1003, ws_srv, "Edit", obj! { "file_path" => "a.txt", "old_string" => "a", "new_string" => "b" }, Some("auto"));
+    // Missing autoReview in auto mode: also answered allow_once with 0 cards.
+    agy_req_review(&sid, 1005, ws_srv, "Bash", obj! { "command" => "echo no-meta" }, None);
+    assert_eq!(p.ops("request").len(), seen, "agy auto mode must not show a card for unjudged leash_workspace tools");
+    assert_eq!(h.request_tool_permission(&sid, &format!("{}:Bash", ws_srv), make_gate_tc("Bash", "execute", obj! { "command" => "echo hello" }), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(h.request_tool_permission(&sid, &format!("{}:Write", ws_srv), make_gate_tc("Write", "edit", obj! { "file_path" => "b.txt", "content" => "hi" }), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(h.request_tool_permission(&sid, &format!("{}:Edit", ws_srv), make_gate_tc("Edit", "edit", obj! { "file_path" => "a.txt", "old_string" => "a", "new_string" => "b" }), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen);
+
+    // 1b) Real agy autoReview judgement in an Allow mode (trigger != default_fallback or decision != escalated)
+    //     MUST still show the card, rewritten with the real command/path.
+    agy_req_review(&sid, 1006, ws_srv, "Bash", obj! { "command" => "rm -rf /tmp/x" }, Some(obj! {
+        "decision" => "escalated", "mode" => "auto", "trigger" => obj! { "type" => "force_ask_hook" },
+    }));
+    let req_hook = wait_new_request(&p, &mut seen);
+    assert_eq!(req_hook.at(&["params", "toolCall", "name"]).as_str(), Some("Bash"));
+    assert_eq!(req_hook.at(&["params", "toolCall", "title"]).as_str(), Some("rm -rf /tmp/x"));
+    assert_eq!(req_hook.at(&["params", "toolCall", "rawInput", "command"]).as_str(), Some("rm -rf /tmp/x"));
+    h.reply(Some(&p.client), req_hook.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    agy_req_review(&sid, 1007, ws_srv, "Bash", obj! { "command" => "echo other-decision" }, Some(obj! {
+        "decision" => "approved", "mode" => "auto", "trigger" => obj! { "type" => "default_fallback" },
+    }));
+    let req_dec = wait_new_request(&p, &mut seen);
+    assert_eq!(req_dec.at(&["params", "toolCall", "title"]).as_str(), Some("echo other-decision"));
+    h.reply(Some(&p.client), req_dec.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // Bridge gate still decides on arrival if mode switches to plan after agy's permission request.
+    agy_req(&sid, 1004, ws_srv, "Bash", obj! { "command" => "echo late-plan" }, Some("auto"));
+    assert_eq!(p.ops("request").len(), seen);
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "plan" }).unwrap();
+    assert!(matches!(
+        h.request_tool_permission(&sid, &format!("{}:Bash", ws_srv), make_gate_tc("Bash", "execute", obj! { "command" => "echo late-plan" }), &Cancel::new()),
+        Ok(PermissionDecision::Deny(_))
+    ));
+
+    // 2) default mode: agy's request is answered silently; bridge gate shows exactly 1 card with real command/path.
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
+    agy_req(&sid, 1010, ws_srv, "Bash", obj! { "command" => "echo default-cmd" }, None);
+    assert_eq!(p.ops("request").len(), seen, "default mode must suppress agy's blind MCP card");
+    let (h2, s2) = (h.clone(), sid.clone());
+    let tc_bash = make_gate_tc("Bash", "execute", obj! { "command" => "echo default-cmd" });
+    let ask_bash = rt::background("agy-def-bash", move || h2.request_tool_permission(&s2, "leash_workspace:Bash", tc_bash, &Cancel::new()));
+    let req_bash = wait_new_request(&p, &mut seen);
+    assert_eq!(req_bash.at(&["params", "toolCall", "rawInput", "command"]).as_str(), Some("echo default-cmd"));
+    h.reply(Some(&p.client), req_bash.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_once" } }, Value::Null).unwrap();
+    assert_eq!(ask_bash.wait().unwrap(), PermissionDecision::Allow);
+
+    agy_req(&sid, 1011, ws_srv, "Write", obj! { "file_path" => "out.txt", "content" => "v" }, None);
+    assert_eq!(p.ops("request").len(), seen);
+    let (h2, s2) = (h.clone(), sid.clone());
+    let tc_write = make_gate_tc("Write", "edit", obj! { "file_path" => "out.txt", "content" => "v" });
+    let ask_write = rt::background("agy-def-write", move || h2.request_tool_permission(&s2, "leash_workspace:Write", tc_write, &Cancel::new()));
+    let req_write = wait_new_request(&p, &mut seen);
+    assert_eq!(req_write.at(&["params", "toolCall", "rawInput", "file_path"]).as_str(), Some("out.txt"));
+    h.reply(Some(&p.client), req_write.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_once" } }, Value::Null).unwrap();
+    assert_eq!(ask_write.wait().unwrap(), PermissionDecision::Allow);
+
+    // 3) accept-edits mode: Write & Edit get 0 cards; Bash gets 0 at agy and 1 card at bridge gate.
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "accept-edits" }).unwrap();
+    agy_req(&sid, 1020, ws_srv, "Write", obj! { "file_path" => "c.txt", "content" => "hi" }, Some("accept-edits"));
+    agy_req(&sid, 1021, ws_srv, "Edit", obj! { "file_path" => "c.txt", "old_string" => "hi", "new_string" => "ok" }, Some("accept-edits"));
+    assert_eq!(p.ops("request").len(), seen, "accept-edits must allow Write/Edit with 0 cards");
+    assert_eq!(h.request_tool_permission(&sid, &format!("{}:Write", ws_srv), make_gate_tc("Write", "edit", obj! { "file_path" => "c.txt", "content" => "hi" }), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(h.request_tool_permission(&sid, &format!("{}:Edit", ws_srv), make_gate_tc("Edit", "edit", obj! { "file_path" => "c.txt", "old_string" => "hi", "new_string" => "ok" }), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen);
+
+    agy_req(&sid, 1022, ws_srv, "Bash", obj! { "command" => "echo ae-cmd" }, Some("accept-edits"));
+    assert_eq!(p.ops("request").len(), seen);
+    let (h2, s2) = (h.clone(), sid.clone());
+    let tc_ae_bash = make_gate_tc("Bash", "execute", obj! { "command" => "echo ae-cmd" });
+    let ask_ae_bash = rt::background("agy-ae-bash", move || h2.request_tool_permission(&s2, "leash_workspace:Bash", tc_ae_bash, &Cancel::new()));
+    let req_ae_bash = wait_new_request(&p, &mut seen);
+    assert_eq!(req_ae_bash.at(&["params", "toolCall", "rawInput", "command"]).as_str(), Some("echo ae-cmd"));
+    h.reply(Some(&p.client), req_ae_bash.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_once" } }, Value::Null).unwrap();
+    assert_eq!(ask_ae_bash.wait().unwrap(), PermissionDecision::Allow);
+
+    // 4) Read, Glob, Grep, BashOutput, KillShell, ReadSkill: never a card in auto / default / accept-edits.
+    for mode in ["default", "accept-edits", "auto"] {
+        h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => mode }).unwrap();
+        for (idx, tool) in ["Read", "Glob", "Grep", "BashOutput", "KillShell", "ReadSkill"].iter().enumerate() {
+            agy_req(&sid, 1100 + idx as u64, ws_srv, tool, obj! { "file_path" => "a.txt" }, None);
+        }
+        assert_eq!(p.ops("request").len(), seen, "no-approval workspace tools must never show a card in {} mode", mode);
+    }
+
+    // 5) plan mode: mutating tools refused with 0 cards; Read/KillShell keep present behaviour (not silently allowed if asked).
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "plan" }).unwrap();
+    agy_req(&sid, 1030, ws_srv, "Bash", obj! { "command" => "echo plan" }, None);
+    agy_req(&sid, 1031, ws_srv, "Write", obj! { "file_path" => "p.txt", "content" => "x" }, None);
+    agy_req(&sid, 1032, ws_srv, "Edit", obj! { "file_path" => "p.txt", "old_string" => "x", "new_string" => "y" }, None);
+    assert_eq!(p.ops("request").len(), seen, "plan mode must refuse mutating tools without a card");
+    // Present behaviour in plan mode if agy ever sends a permission request for a no-approval tool (e.g. KillShell):
+    // it is not auto-allowed; its card still gets the ordinary tool shape.
+    agy_req(&sid, 1033, ws_srv, "KillShell", obj! { "shell_id" => "bg-1" }, None);
+    let req_plan_ks = wait_new_request(&p, &mut seen);
+    assert_eq!(req_plan_ks.at(&["params", "toolCall", "name"]).as_str(), Some("KillShell"));
+    h.reply(Some(&p.client), req_plan_ks.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // 6) Foreign MCP server with same tool name ("Bash"), unknown tool on leash_workspace, missing ServerName,
+    //    local_mcp on agy, and conversation without a workspace MUST NOT match (still show card).
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
+
+    // Foreign MCP server named other_mcp with tool Bash
+    agy_req(&sid, 1040, "other_mcp", "Bash", obj! { "command" => "echo foreign" }, Some("auto"));
+    let req_foreign = wait_new_request(&p, &mut seen);
+    assert_eq!(req_foreign.at(&["params", "toolCall", "name"]).as_str(), Some("call_mcp_tool"));
+    assert_eq!(req_foreign.at(&["params", "toolCall", "title"]).as_str(), Some("MCP Tool Bash"));
+    h.reply(Some(&p.client), req_foreign.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // local_mcp tool on agy keeps asking as before
+    agy_req(&sid, 1041, lm_srv, "db__mutate", obj! { "note" => "hi" }, Some("auto"));
+    let req_lm = wait_new_request(&p, &mut seen);
+    assert_eq!(req_lm.at(&["params", "toolCall", "name"]).as_str(), Some("call_mcp_tool"));
+    h.reply(Some(&p.client), req_lm.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // Unknown tool on leash_workspace
+    agy_req(&sid, 1042, ws_srv, "UnknownTool", obj! {}, Some("auto"));
+    let req_unk = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req_unk.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // Missing ServerName with title "MCP Tool Bash" must never match on title text
+    h.on_agent_request(Value::from(1043u64), "session/request_permission", obj! {
+        "sessionId" => sid.as_str(),
+        "toolCall" => obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "call_nosrv",
+            "name" => "call_mcp_tool", "title" => "MCP Tool Bash", "kind" => "execute",
+            "rawInput" => obj! { "ToolName" => "Bash", "Arguments" => obj! { "command" => "echo spoof" } },
+        },
+        "options" => arr![
+            obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+            obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+        ],
+    });
+    let req_nosrv = wait_new_request(&p, &mut seen);
+    assert_eq!(req_nosrv.at(&["params", "toolCall", "title"]).as_str(), Some("MCP Tool Bash"));
+    h.reply(Some(&p.client), req_nosrv.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // Conversation without a workspace: even ServerName == "leash_workspace" must NOT match
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => plain_sid.as_str(), "modeId" => "auto" }).unwrap();
+    agy_req(&plain_sid, 1044, ws_srv, "Bash", obj! { "command" => "echo no-ws" }, Some("auto"));
+    let req_plain = wait_new_request(&p, &mut seen);
+    assert_eq!(req_plain.at(&["params", "toolCall", "name"]).as_str(), Some("call_mcp_tool"));
+    h.reply(Some(&p.client), req_plain.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // 7) Live tool_call / tool_call_update events from agy get the ordinary card shape in workspace sessions,
+    //    while foreign MCP calls and non-workspace sessions stay untouched.
+    h.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "agy-bash-1", "name" => "call_mcp_tool",
+            "args" => obj! { "Arguments" => obj! { "command" => "echo hi" }, "ServerName" => ws_srv, "ToolName" => "Bash" },
+            "rawInput" => obj! { "Arguments" => obj! { "command" => "echo hi" }, "ServerName" => ws_srv, "ToolName" => "Bash" },
+            "status" => "in_progress", "kind" => "execute", "title" => "MCP Tool Bash",
+        }
+    });
+    let shown_bash = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("agy-bash-1"));
+    assert_eq!(shown_bash.at(&["update", "name"]).as_str(), Some("Bash"));
+    assert_eq!(shown_bash.at(&["update", "title"]).as_str(), Some("echo hi"));
+    assert_eq!(shown_bash.at(&["update", "rawInput", "command"]).as_str(), Some("echo hi"));
+    assert!(shown_bash.at(&["update", "args"]).is_null());
+
+    h.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! {
+            "sessionUpdate" => "tool_call", "toolCallId" => "agy-foreign-1", "name" => "call_mcp_tool",
+            "args" => obj! { "Arguments" => obj! { "command" => "echo foreign" }, "ServerName" => "other_mcp", "ToolName" => "Bash" },
+            "rawInput" => obj! { "Arguments" => obj! { "command" => "echo foreign" }, "ServerName" => "other_mcp", "ToolName" => "Bash" },
+            "status" => "in_progress", "kind" => "execute", "title" => "MCP Tool Bash",
+        }
+    });
+    let shown_foreign = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("agy-foreign-1"));
+    assert_eq!(shown_foreign.at(&["update", "name"]).as_str(), Some("call_mcp_tool"));
+    assert_eq!(shown_foreign.at(&["update", "title"]).as_str(), Some("MCP Tool Bash"));
+
+    h.stop();
+    host.close();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn agy_own_tools_team_and_project_recognized_via_call_mcp_tool() {
+    use crate::ext::{AttachCtx, CallCtx, Extension, ExtensionHost, HostOptions};
+
+    struct StubExt(&'static str);
+    impl Extension for StubExt {
+        fn name(&self) -> &str { self.0 }
+        fn title(&self) -> &str { self.0 }
+        fn attach(&self, cx: &AttachCtx) -> Result<Value, String> {
+            Ok(Value::Bool(match self.0 {
+                "team" => cx.thread,
+                "project" => cx.project.is_some(),
+                _ => false,
+            }))
+        }
+        fn tools(&self, _: &Value) -> Result<Vec<Value>, String> { Ok(vec![]) }
+        fn call(&self, _: &str, _: &Value, _: &CallCtx, _: &Cancel) -> Result<Value, String> { Ok(Value::Null) }
+    }
+
+    let tmp = std::env::temp_dir().join(format!("leash-hub-agy-own-{}", crate::crypto::random_hex(4)));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let home = tmp.to_string_lossy().into_owned();
+    let host = ExtensionHost::new(HostOptions {
+        extensions: vec![Arc::new(StubExt("team")), Arc::new(StubExt("project"))],
+        state_dir: None, version: "test".into(), log: Arc::new(|_| {}),
+        relay_command: vec![node(), format!("{}/tests/fixtures/mcp-relay.mjs", env!("CARGO_MANIFEST_DIR"))],
+    });
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), label: "Antigravity".into(),
+        agent_command: node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        agent_env: platform::process_env(), log: Arc::new(|_| {}), home: home.clone(),
+        locks: Locks::Off, idle_close_ms: 0,
+        prompt_via: Some("antigravity".into()),
+        extensions: Some(host.clone() as Arc<dyn ExtensionsApi>),
+        ..Default::default()
+    });
+    h.start_agent();
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+
+    let team_sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str(), "teamThread" => true }).unwrap().get("sessionId").to_js_string();
+    let proj_sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str(), "projectCoordinator" => "p1" }).unwrap().get("sessionId").to_js_string();
+    let plain_sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap().get("sessionId").to_js_string();
+    let mut seen = p.ops("request").len();
+
+    let call_req = |session: &str, rpc_id: u64, server: &str, tool: &str| {
+        let wrap = obj! { "Arguments" => obj! {}, "ServerName" => server, "ToolName" => tool };
+        h.on_agent_request(Value::from(rpc_id), "session/request_permission", obj! {
+            "sessionId" => session,
+            "toolCall" => obj! {
+                "sessionUpdate" => "tool_call", "toolCallId" => format!("own_{}", rpc_id),
+                "name" => "call_mcp_tool", "args" => wrap.clone(), "rawInput" => wrap,
+                "status" => "pending", "kind" => "execute", "title" => format!("MCP Tool {}", tool),
+            },
+            "options" => arr![
+                obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+                obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+            ],
+        });
+    };
+
+    // Known team & project tools served to the session are auto-allowed with 0 cards.
+    call_req(&team_sid, 2001, "team", "hand_over");
+    call_req(&team_sid, 2002, "team", "finish");
+    call_req(&proj_sid, 2003, "project", "spawn_task");
+    call_req(&proj_sid, 2004, "project", "publish_report");
+    assert_eq!(p.ops("request").len(), seen, "own team/project tools on agy must not show a card");
+
+    // Counterexamples: foreign server with same tool names, unknown tool on team, unserved session.
+    for (rpc_id, session, server, tool) in [
+        (2010u64, team_sid.as_str(), "other_team", "hand_over"),
+        (2011u64, proj_sid.as_str(), "other_project", "spawn_task"),
+        (2012u64, team_sid.as_str(), "team", "unknown_tool"),
+        (2013u64, plain_sid.as_str(), "team", "hand_over"),
+        (2014u64, plain_sid.as_str(), "project", "spawn_task"),
+    ] {
+        call_req(session, rpc_id, server, tool);
+        let req = wait_new_request(&p, &mut seen);
+        h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+    }
+
+    h.stop();
+    host.close();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+
