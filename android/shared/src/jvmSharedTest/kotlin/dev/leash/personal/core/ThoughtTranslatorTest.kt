@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -181,6 +182,86 @@ class ThoughtTranslatorTest {
             "[ja] Checking the layout constraints.\n\n[ja] Still typing next line",
             item.displayedThoughtText(translate = true),
         )
+    }
+
+    /** A backend that keeps its models itself: the download reports how far it is and ends when the test says so. */
+    private class KeptModelBackend : ThoughtTranslationBackend {
+        val started = mutableListOf<String>()
+        val installed = mutableSetOf<String>()
+        var gate = CompletableDeferred<Unit>()
+
+        override suspend fun isModelDownloaded(targetLanguage: String) =
+            if (targetLanguage in installed) TranslationAvailability.Installed else TranslationAvailability.DownloadRequired
+        override suspend fun downloadModel(targetLanguage: String) = error("the download with progress is used")
+        override suspend fun downloadModel(targetLanguage: String, onProgress: (Float) -> Unit) {
+            started += targetLanguage
+            onProgress(0.4f)
+            gate.await()
+            installed += targetLanguage
+        }
+        override suspend fun translate(text: String, targetLanguage: String) = "[$targetLanguage] $text"
+        override suspend fun storedBytes() = installed.size * 50L
+        override suspend fun deleteModels() = installed.clear()
+    }
+
+    @Test
+    fun downloadTellsHowFarItIsAndSwitchingOffGivesItUp() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val backend = KeptModelBackend()
+        val translator = ThoughtTranslator(scope, backend)
+        translator.configure(enabled = false, savedTargetLang = "zh")
+        translator.setEnabled(true)
+        scope.advanceUntilIdle()
+        assertTrue(translator.state.value.isDownloading)
+        assertEquals(0.4f, translator.state.value.downloadFraction)
+
+        translator.setEnabled(false)
+        assertFalse(translator.state.value.isDownloading)
+        assertNull(translator.state.value.downloadFraction)
+        scope.advanceUntilIdle()
+        assertTrue(backend.installed.isEmpty())
+
+        backend.gate.complete(Unit)
+        translator.setEnabled(true)
+        scope.advanceUntilIdle()
+        assertEquals(TranslationAvailability.Installed, translator.state.value.availability)
+        assertEquals(50L, translator.state.value.storedBytes)
+        assertFalse(translator.state.value.isDownloading)
+    }
+
+    @Test
+    fun anotherLanguageReplacesTheRunningDownload() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val backend = KeptModelBackend()
+        val translator = ThoughtTranslator(scope, backend)
+        translator.configure(enabled = false, savedTargetLang = "zh")
+        translator.setEnabled(true)
+        scope.advanceUntilIdle()
+        translator.setTargetLanguage("ja")
+        scope.advanceUntilIdle()
+        assertEquals(listOf("zh", "ja"), backend.started)
+        assertTrue(translator.state.value.isDownloading)
+        backend.gate.complete(Unit)
+        scope.advanceUntilIdle()
+        assertEquals(setOf("ja"), backend.installed)
+        assertEquals(TranslationAvailability.Installed, translator.state.value.availability)
+        assertFalse(translator.state.value.isDownloading)
+    }
+
+    @Test
+    fun deletingTheModelsAsksForADownloadAgain() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val backend = KeptModelBackend().apply { gate.complete(Unit) }
+        val translator = ThoughtTranslator(scope, backend)
+        translator.setEnabled(true)
+        scope.advanceUntilIdle()
+        assertEquals(50L, translator.state.value.storedBytes)
+        translator.setEnabled(false)
+        translator.deleteModels()
+        scope.advanceUntilIdle()
+        assertEquals(0L, translator.state.value.storedBytes)
+        assertEquals(TranslationAvailability.DownloadRequired, translator.state.value.availability)
+        assertEquals("deleting starts no download", 1, backend.started.size)
     }
 
     @Test
