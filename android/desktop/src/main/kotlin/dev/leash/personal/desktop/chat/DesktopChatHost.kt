@@ -1,11 +1,7 @@
 package dev.leash.personal.desktop.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -30,15 +26,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Dp
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.folderShown
@@ -61,7 +52,7 @@ import dev.leash.personal.desktop.res.chatd_show_folder_in_explorer
 import dev.leash.personal.desktop.res.chatd_split_help_bottom
 import dev.leash.personal.desktop.res.chatd_split_help_trailing
 import dev.leash.personal.desktop.res.Res
-import dev.leash.personal.desktop.ui.Desk
+import dev.leash.personal.desktop.ui.DesktopSplitHandle
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.DesktopToolbarItems
 import dev.leash.personal.desktop.ui.ToolbarIconButton
@@ -73,7 +64,6 @@ import dev.leash.personal.ui.design.components.LocalSheetPresenter
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.plainTextClipEntry
-import java.awt.Cursor
 import java.io.File
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -104,10 +94,15 @@ fun DesktopChatHost(sessionId: String, openSession: (String) -> Unit) {
                 val panel = (total * ratio).coerceIn(minOf(minPane, total / 2), maxOf(total - minPane, total / 2))
                 Column(Modifier.fillMaxSize()) {
                     primary(Modifier.weight(1f).fillMaxWidth())
-                    SplitHandle(Orientation.Vertical, onDrag = { px ->
-                        val totalPx = with(density) { total.toPx() }
-                        if (totalPx > 0f) nav.bottomSplitRatio = (nav.bottomSplitRatio - px / totalPx).coerceIn(RATIO_MIN, RATIO_MAX)
-                    }, onReset = { nav.bottomSplitRatio = RATIO_DEFAULT })
+                    DesktopSplitHandle(
+                        orientation = Orientation.Vertical,
+                        onDrag = { px ->
+                            val totalPx = with(density) { total.toPx() }
+                            if (totalPx > 0f) nav.bottomSplitRatio = (nav.bottomSplitRatio - px / totalPx).coerceIn(RATIO_MIN, RATIO_MAX)
+                        },
+                        thickness = 7.dp,
+                        onReset = { nav.bottomSplitRatio = RATIO_DEFAULT },
+                    )
                     DesktopInspectorPanel(sessionId, Modifier.height(panel).fillMaxWidth())
                 }
             }
@@ -116,9 +111,14 @@ fun DesktopChatHost(sessionId: String, openSession: (String) -> Unit) {
                 val density = LocalDensity.current
                 Row(Modifier.fillMaxSize()) {
                     primary(Modifier.weight(1f).fillMaxHeight())
-                    SplitHandle(Orientation.Horizontal, onDrag = { px ->
-                        width = (width - with(density) { px.toDp().value }).coerceIn(TRAILING_MIN, TRAILING_MAX)
-                    }, onReset = { width = TRAILING_IDEAL })
+                    DesktopSplitHandle(
+                        orientation = Orientation.Horizontal,
+                        onDrag = { px ->
+                            width = (width - with(density) { px.toDp().value }).coerceIn(TRAILING_MIN, TRAILING_MAX)
+                        },
+                        thickness = 7.dp,
+                        onReset = { width = TRAILING_IDEAL },
+                    )
                     DesktopInspectorPanel(sessionId, Modifier.width(width.dp).fillMaxHeight())
                 }
             }
@@ -201,22 +201,5 @@ private fun MoreMenu(state: AppState, store: ChatStore, actions: ChatPaneActions
                 scope.launch { DesktopOpener.openFile(File(cwd!!)) }
             }, icon = LeashIcons.openExternal)
         }
-    }
-}
-
-/** The bar between the conversation and the panel: drag to resize, double-click to reset. */
-@Composable
-private fun SplitHandle(orientation: Orientation, onDrag: (Float) -> Unit, onReset: () -> Unit) {
-    val vertical = orientation == Orientation.Vertical
-    val cursor = PointerIcon(Cursor(if (vertical) Cursor.N_RESIZE_CURSOR else Cursor.E_RESIZE_CURSOR))
-    val thickness: Dp = 7.dp
-    Box(
-        (if (vertical) Modifier.fillMaxWidth().height(thickness) else Modifier.fillMaxHeight().width(thickness))
-            .pointerHoverIcon(cursor)
-            .draggable(rememberDraggableState { onDrag(it) }, orientation)
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onReset() }) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box((if (vertical) Modifier.fillMaxWidth().height(1.dp) else Modifier.fillMaxHeight().width(1.dp)).background(Desk.colors.hairline))
     }
 }

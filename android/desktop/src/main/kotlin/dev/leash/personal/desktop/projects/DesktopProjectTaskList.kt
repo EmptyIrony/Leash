@@ -496,6 +496,7 @@ private fun TaskRowFacts(task: ProjectTask, agentLabel: String, nowMs: Long) {
                             style = DeskType.meta.tabular(),
                             color = if (task.status == ProjectTaskStatus.Done) c.attention else c.textSecondary,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

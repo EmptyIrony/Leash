@@ -90,8 +90,8 @@ val screens: List<ScreenSpec> = listOf(
     // the same composer while the microphone opens: empty, then slow under typed text
     ScreenSpec("voice-connecting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.connecting) }),
     ScreenSpec("voice-waiting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.waiting) }),
-    // the Windows project side pane (Mac port): 440 px & 300 px min width, task detail page, ProjectNoteRow cards, thread flight frames
-    ScreenSpec("project-pane", content = { ProjectScreens.Pane(it, 440.dp) }),
+    // the Windows project side pane (Mac port): 360 dp & 300 dp min width, task detail page, ProjectNoteRow cards, thread flight frames
+    ScreenSpec("project-pane", content = { ProjectScreens.Pane(it, 360.dp) }),
     ScreenSpec("project-pane-min", content = { ProjectScreens.Pane(it, 300.dp) }),
     ScreenSpec("project-task-detail", content = { ProjectScreens.TaskDetail(it) }),
     ScreenSpec("project-notes-card", content = { ProjectScreens.NoteCards(it) }),

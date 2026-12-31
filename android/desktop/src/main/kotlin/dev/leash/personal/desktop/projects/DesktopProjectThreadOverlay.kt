@@ -136,6 +136,7 @@ internal class DesktopProjectThreads(private val scope: CoroutineScope) {
         openTaskId: String?,
         reduceMotion: Boolean,
         isWindowVisible: Boolean = true,
+        isDraggingDivider: Boolean = false,
     ) {
         machine.currentProject = project
         val cur = machine.context
@@ -151,8 +152,16 @@ internal class DesktopProjectThreads(private val scope: CoroutineScope) {
                 taskId = openTaskId,
                 transcriptPinned = transcriptPinned,
                 reduceMotion = reduceMotion,
+                isDraggingDivider = isDraggingDivider,
             ),
         )
+    }
+
+    fun setDraggingDivider(dragging: Boolean) {
+        val cur = machine.context
+        if (cur.isDraggingDivider != dragging) {
+            machine.updateContext(cur.copy(isDraggingDivider = dragging))
+        }
     }
 
     fun reportTranscriptPinned(pinned: Boolean) {

@@ -67,6 +67,7 @@ class DesktopPrefs(private val file: Path?) {
         const val TEXT_ZOOM = "textZoomStep"
         const val SIDEBAR_WIDTH = "sidebarWidth"
         const val SIDEBAR_HIDDEN = "sidebarHidden"
+        const val PROJECT_PANE_WIDTH = "projectsPaneWidth"
         const val WINDOW_X = "windowX"
         const val WINDOW_Y = "windowY"
         const val WINDOW_W = "windowWidth"
