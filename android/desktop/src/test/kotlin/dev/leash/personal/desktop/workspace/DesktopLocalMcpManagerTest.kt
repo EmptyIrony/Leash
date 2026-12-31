@@ -7,6 +7,7 @@ import java.io.File
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.JsonObject
@@ -108,6 +109,18 @@ class DesktopLocalMcpManagerTest {
         assertProcessesGone()
         manager.stop()
         assertTrue(manager.summaries().isEmpty())
+    }
+
+    /** With a server that takes its whole minute, the others show up as they answer and not all at the end. */
+    @Test fun eachServerIsReportedWhenItAnswers() {
+        val manager = DesktopLocalMcpManager(probeTimeoutMs = 60_000)
+        val reports = CopyOnWriteArrayList<List<String>>()
+        val round = manager.begin(listOf(FakeMcpServer.config("slow", "silent", pids.path), FakeMcpServer.config("fine", "answer"), FakeMcpServer.config("late", "late")))
+        thread(isDaemon = true) { round.await(partialAfterMs = 100) { known -> reports += known.map { it.id } } }
+        eventually(seconds = 40, what = "both that answer are reported, got $reports") { reports.lastOrNull() == listOf("fine", "late") }
+        assertTrue("$reports", listOf("fine") in reports)
+        manager.stop()
+        assertProcessesGone()
     }
 
     @Test fun aCancelEndsACallToAServer() {

@@ -1,11 +1,13 @@
 package dev.leash.personal.desktop.workspace
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,6 +51,43 @@ class DesktopLocalWorkspaceConfigTest {
         assertTrue(DesktopLocalWorkspaceConfig.save(loaded, file))
         assertEquals(loaded, DesktopLocalWorkspaceConfig.load(file))
         assertTrue(dir.listFiles()!!.any { it != file && it.readText() == "oops" })
+    }
+
+    /** Held by another program for a moment: that is no damage, and the defaults must not replace what is saved. */
+    @Test fun aFileThatCannotBeReadIsLeftAlone() {
+        val saved = DesktopLocalWorkspaceConfig(enabled = true, peerId = "win-1", name = "PC", pickedRoots = listOf("/a"))
+        DesktopLocalWorkspaceConfig.save(saved, file)
+        val unread = DesktopLocalWorkspaceConfig.load(file) { throw IOException("used by another process") }
+        assertTrue(unread.unread)
+        assertFalse(DesktopLocalWorkspaceConfig.save(unread.copy(name = "New"), file))
+        assertEquals(listOf(file.name), dir.list()!!.toList())
+        // The next change starts from what is saved.
+        assertEquals(saved, DesktopLocalWorkspaceConfig.current(unread, file))
+        assertEquals("a loaded one is not read again", saved.copy(name = "New"), DesktopLocalWorkspaceConfig.current(saved.copy(name = "New"), file))
+
+        var attempts = 0
+        assertEquals(saved, DesktopLocalWorkspaceConfig.load(file) { if (++attempts < 3) throw IOException("busy") else it.readText() })
+    }
+
+    @Test fun theHomeFolderAndDrivesAreOnlyPickedWithConsent() {
+        val home = DesktopLocalWorkspaceConfig.homeDir()
+        val start = DesktopLocalWorkspaceConfig()
+        for (broad in listOf(home, "~", File(home).toPath().root.toString(), File(home).parent)) {
+            assertTrue(broad, start.needsConsent(broad))
+            assertEquals(broad, start, start.withPickedRoot(broad))
+            assertEquals(broad, dir.path, start.proposal(listOf(broad, dir.path)))
+        }
+        assertNull(start.proposal(listOf(home)))
+        assertFalse(start.needsConsent(dir.path))
+
+        val agreed = start.withPickedRoot(home, agreed = true)
+        assertEquals(listOf(File(home).toPath().toRealPath().toString()), agreed.pickedRoots)
+        assertFalse("asked once", agreed.needsConsent(home))
+        assertEquals(home, agreed.proposal(listOf(home)))
+        // With a list in Settings a pick opens nothing, so there is nothing to ask, and it is not kept for later either.
+        val listed = start.copy(allowedRoots = listOf(dir.path))
+        assertFalse(listed.needsConsent(home))
+        assertEquals(listed, listed.withPickedRoot(home))
     }
 
     @Test fun serverIdsAreUsableAsToolPrefixesAndUnique() {

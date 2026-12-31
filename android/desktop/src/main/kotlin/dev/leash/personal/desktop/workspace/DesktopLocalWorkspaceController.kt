@@ -71,7 +71,7 @@ class DesktopLocalWorkspaceController(
     }
 
     fun updateConfig(mutate: (DesktopLocalWorkspaceConfig) -> DesktopLocalWorkspaceConfig, reloadRuntime: Boolean = false) {
-        val before = _state.value.config
+        val before = DesktopLocalWorkspaceConfig.current(_state.value.config, configFile)
         val next = mutate(before)
         DesktopLocalWorkspaceConfig.save(next, configFile)
         _state.update { it.copy(config = next) }
@@ -84,10 +84,13 @@ class DesktopLocalWorkspaceController(
         }
     }
 
-    /** The user chose `path` on this computer for a conversation or a project: agents may work in it from now on. */
-    fun rememberPickedRoot(path: String) {
-        val before = _state.value.config
-        val next = before.withPickedRoot(path)
+    /**
+     * The user chose `path` on this computer for a conversation or a project: agents may work in it from now on. `agreed`
+     * when they were asked about their home folder or a whole drive (`needsConsent`).
+     */
+    fun rememberPickedRoot(path: String, agreed: Boolean = false) {
+        val before = DesktopLocalWorkspaceConfig.current(_state.value.config, configFile)
+        val next = before.withPickedRoot(path, agreed)
         if (next == before) return
         DesktopLocalWorkspaceConfig.save(next, configFile)
         _state.update { it.copy(config = next) }

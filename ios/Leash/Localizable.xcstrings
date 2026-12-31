@@ -18532,6 +18532,16 @@
         }
       }
     },
+    "Agents may not use this folder on %@ yet. On that computer, start a conversation or project in it once, or add it in Settings › Local › Allowed Folders.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未允许 Agent 使用这个目录。请先在那台电脑上用它新建一次对话或项目，或在“设置 › 本机 › 允许访问的目录”中添加。"
+          }
+        }
+      }
+    },
     "workspace.location": {
       "comment": "Which computer a conversation or project works on: a desktop or the bridge's computer (not the location permission)",
       "localizations": {

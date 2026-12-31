@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.WorkspacePick
 import dev.leash.personal.core.createProject
+import dev.leash.personal.core.permits
 import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.protocol.ProjectTint
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
@@ -63,6 +64,7 @@ import dev.leash.personal.desktop.res.proj_new
 import dev.leash.personal.desktop.res.proj_settings
 import dev.leash.personal.desktop.res.ws_choose_folder
 import dev.leash.personal.desktop.res.ws_location_label
+import dev.leash.personal.desktop.res.ws_not_permitted
 import dev.leash.personal.desktop.res.ws_peer_offline
 import dev.leash.personal.desktop.settings.FormField
 import dev.leash.personal.desktop.settings.pickLocalDirectory
@@ -72,6 +74,8 @@ import dev.leash.personal.desktop.ui.SheetBanner
 import dev.leash.personal.desktop.ui.SheetFooter
 import dev.leash.personal.desktop.ui.SheetHeader
 import dev.leash.personal.desktop.ui.desktopErrorText
+import dev.leash.personal.desktop.welcome.BroadFolderAsk
+import dev.leash.personal.desktop.welcome.DesktopBroadFolderDialog
 import dev.leash.personal.desktop.welcome.DesktopNewSessionWorkspacePicker
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.components.ButtonSize
@@ -136,6 +140,7 @@ internal fun DesktopNewProjectSheet(
     var notes by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var broadAsk by remember { mutableStateOf<BroadFolderAsk?>(null) }
 
     val pick = remember(selectedPeerId, state.workspacePeers, lastPeer) { WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer) }
     LaunchedEffect(pick) { if (pick.online) lastPeer = pick.peer }
@@ -161,7 +166,9 @@ internal fun DesktopNewProjectSheet(
     LaunchedEffect(selectedPeerId, visible) {
         if (!visible) return@LaunchedEffect
         val peer = activePeer ?: return@LaunchedEffect
-        folder = state.recentLocalFolders(peer.peerId).firstOrNull() ?: peer.roots.firstOrNull() ?: peer.home
+        // With nothing to go by the field stays empty: which folder agents get on a desktop is the user's choice.
+        val known = state.recentLocalFolders(peer.peerId) + peer.roots
+        folder = (if (isThisPc) wsState.config.proposal(known) else known.firstOrNull()).orEmpty()
     }
 
     // On the bridge's computer each agent has a home and folders of its own.
@@ -171,6 +178,37 @@ internal fun DesktopNewProjectSheet(
     }
 
     val canCreate = name.trim().isNotEmpty() && state.isReady(agent) && (selectedPeerId == null || folder.trim().isNotEmpty()) && !busy && !pick.blocked
+
+    fun create(agreed: Boolean = false) {
+        val trimmedFolder = folder.trim()
+        if (isThisPc && !agreed && wsState.config.needsConsent(trimmedFolder)) {
+            broadAsk = BroadFolderAsk(trimmedFolder) { create(agreed = true) }
+            return
+        }
+        val ws = pick.ref(trimmedFolder, mcpOff, skillsOff)
+        if (isThisPc) shell.localWorkspace.rememberPickedRoot(trimmedFolder, agreed)
+        busy = true
+        error = null
+        scope.launch {
+            runCatching {
+                shell.model.createProject(
+                    name = name.trim(),
+                    agent = agent,
+                    cwd = trimmedFolder.ifEmpty { null },
+                    workspace = ws,
+                    tint = tint,
+                    context = notes.trim().ifEmpty { null },
+                    goal = goal.trim().ifEmpty { null },
+                )
+            }.onSuccess { made ->
+                busy = false
+                onCreated(made.id)
+            }.onFailure { e ->
+                busy = false
+                error = desktopErrorText(e)
+            }
+        }
+    }
 
     DesktopSheet(visible = visible, onDismiss = { if (!busy) onDismiss() }, maxWidth = 540.dp) {
         SheetHeader(stringResource(Res.string.proj_new), close = { if (!busy) onDismiss() })
@@ -253,7 +291,10 @@ internal fun DesktopNewProjectSheet(
                         )
                     }
                 }
-                FormField(folder, { folder = it }, activePeer?.home ?: state.home(agent).orEmpty(), mono = true)
+                FormField(folder, { folder = it }, if (activePeer != null) "~/…" else state.home(agent).orEmpty(), mono = true)
+                if (activePeer != null && !isThisPc && pick.online && !activePeer.permits(folder)) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, activePeer.name), Icons.Outlined.ErrorOutline, c.attention)
+                }
                 if (activePeer != null) {
                     Text(stringResource(Res.string.proj_local_footer, activePeer.name), style = DeskType.of(11f), color = c.textTertiary)
                 }
@@ -273,38 +314,14 @@ internal fun DesktopNewProjectSheet(
             LeashButton(stringResource(Res.string.newsession_cancel), onDismiss, style = ButtonStyle.Plain, size = ButtonSize.Large, enabled = !busy)
             LeashButton(
                 stringResource(Res.string.proj_form_create),
-                {
-                    val trimmedFolder = folder.trim()
-                    val ws = pick.ref(trimmedFolder, mcpOff, skillsOff)
-                    if (isThisPc) shell.localWorkspace.rememberPickedRoot(trimmedFolder)
-                    busy = true
-                    error = null
-                    scope.launch {
-                        runCatching {
-                            shell.model.createProject(
-                                name = name.trim(),
-                                agent = agent,
-                                cwd = trimmedFolder.ifEmpty { null },
-                                workspace = ws,
-                                tint = tint,
-                                context = notes.trim().ifEmpty { null },
-                                goal = goal.trim().ifEmpty { null },
-                            )
-                        }.onSuccess { made ->
-                            busy = false
-                            onCreated(made.id)
-                        }.onFailure { e ->
-                            busy = false
-                            error = desktopErrorText(e)
-                        }
-                    }
-                },
+                { create() },
                 style = ButtonStyle.Prominent,
                 size = ButtonSize.Large,
                 enabled = canCreate,
             )
         }
     }
+    DesktopBroadFolderDialog(broadAsk.takeIf { visible }) { broadAsk = null }
 }
 
 @Composable
@@ -325,9 +342,41 @@ internal fun DesktopProjectSettingsSheet(
     var wakes by remember(project?.id) { mutableStateOf(project?.wakes?.enabled ?: true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var broadAsk by remember { mutableStateOf<BroadFolderAsk?>(null) }
 
     val p = project
     val changed = p != null && (name.trim() != p.name || tint != p.tint || folder.trim() != p.cwd || wakes != p.wakes.enabled)
+    val isThisPc = p?.workspace?.peerId == wsState.config.peerId
+
+    fun save(p: Project, agreed: Boolean = false) {
+        val newFolder = folder.trim().takeIf { it != p.cwd }
+        if (isThisPc && newFolder != null) {
+            if (!agreed && wsState.config.needsConsent(newFolder)) {
+                broadAsk = BroadFolderAsk(newFolder) { save(p, agreed = true) }
+                return
+            }
+            shell.localWorkspace.rememberPickedRoot(newFolder, agreed)
+        }
+        busy = true
+        error = null
+        scope.launch {
+            runCatching {
+                shell.model.updateProject(
+                    projectId = p.id,
+                    name = name.trim().takeIf { it != p.name },
+                    tint = tint.takeIf { it != p.tint },
+                    cwd = newFolder,
+                    wakes = wakes.takeIf { it != p.wakes.enabled },
+                )
+            }.onSuccess {
+                busy = false
+                onDismiss()
+            }.onFailure { e ->
+                busy = false
+                error = desktopErrorText(e)
+            }
+        }
+    }
 
     DesktopSheet(visible = p != null, onDismiss = { if (!busy) onDismiss() }, maxWidth = 480.dp) {
         if (p == null) return@DesktopSheet
@@ -358,7 +407,7 @@ internal fun DesktopProjectSettingsSheet(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(Res.string.proj_form_folder), style = DeskType.of(12f, FontWeight.Medium), color = c.textSecondary)
                     Spacer(Modifier.weight(1f))
-                    if (ws?.peerId == wsState.config.peerId) {
+                    if (isThisPc) {
                         LeashButton(
                             stringResource(Res.string.ws_choose_folder),
                             { pickLocalDirectory(chooseFolderTitle, folder.ifBlank { null })?.let { folder = it } },
@@ -368,6 +417,10 @@ internal fun DesktopProjectSettingsSheet(
                     }
                 }
                 FormField(folder, { folder = it }, p.cwd, mono = true)
+                val peer = ws?.let { w -> state.workspacePeers.firstOrNull { it.peerId == w.peerId && it.online } }
+                if (peer != null && !isThisPc && !peer.permits(folder)) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, peer.name), Icons.Outlined.ErrorOutline, c.attention)
+                }
                 Text(stringResource(Res.string.proj_form_folder_footer), style = DeskType.of(11f), color = c.textTertiary)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -379,34 +432,14 @@ internal fun DesktopProjectSettingsSheet(
             LeashButton(stringResource(Res.string.newsession_cancel), onDismiss, style = ButtonStyle.Plain, size = ButtonSize.Large, enabled = !busy)
             LeashButton(
                 stringResource(Res.string.proj_form_save),
-                {
-                    busy = true
-                    error = null
-                    if (folder.trim() != p.cwd && p.workspace?.peerId == wsState.config.peerId) shell.localWorkspace.rememberPickedRoot(folder.trim())
-                    scope.launch {
-                        runCatching {
-                            shell.model.updateProject(
-                                projectId = p.id,
-                                name = name.trim().takeIf { it != p.name },
-                                tint = tint.takeIf { it != p.tint },
-                                cwd = folder.trim().takeIf { it != p.cwd },
-                                wakes = wakes.takeIf { it != p.wakes.enabled },
-                            )
-                        }.onSuccess {
-                            busy = false
-                            onDismiss()
-                        }.onFailure { e ->
-                            busy = false
-                            error = desktopErrorText(e)
-                        }
-                    }
-                },
+                { save(p) },
                 style = ButtonStyle.Prominent,
                 size = ButtonSize.Large,
                 enabled = changed && name.trim().isNotEmpty() && !busy,
             )
         }
     }
+    DesktopBroadFolderDialog(broadAsk.takeIf { p != null }) { broadAsk = null }
 }
 
 @Composable

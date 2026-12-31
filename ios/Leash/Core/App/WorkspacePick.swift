@@ -30,6 +30,20 @@ struct WorkspacePick: Equatable {
     }
 }
 
+extension WorkspacePeerSummary {
+    /// Whether agents may work in `folder` on this computer, as far as its announced folders tell: it lies in one of them.
+    /// A task's worktree is left to that computer, which knows the repository it belongs to; so is an empty field.
+    func permits(_ folder: String) -> Bool {
+        let path = WorkspacePath.expandHome(folder, home: home)
+        return path.isEmpty || SessionSummary.isTaskWorktreePath(path) || roots.contains { WorkspacePath.contains(path, in: $0) }
+    }
+
+    /// What a form says about a folder this computer does not permit, and where to change that.
+    var notPermittedHint: String {
+        String(localized: "Agents may not use this folder on \(name) yet. On that computer, start a conversation or project in it once, or add it in Settings › Local › Allowed Folders.")
+    }
+}
+
 private extension WorkspacePeerSummary {
     var offline: WorkspacePeerSummary {
         WorkspacePeerSummary(peerId: peerId, name: name, platform: platform, home: home, roots: roots,

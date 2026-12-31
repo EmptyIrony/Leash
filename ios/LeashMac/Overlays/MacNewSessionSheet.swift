@@ -51,6 +51,12 @@ struct MacNewSessionSheet: View {
     }
     private var canStart: Bool { !resolvedPath.isEmpty && ready && creating == nil && !pick.isOffline }
 
+    /// The computer that would refuse the folder in the field: it is none of those its user allowed there.
+    private var refusingPeer: WorkspacePeerSummary? {
+        guard let peer = activePeer, !pick.isOffline, !isLocalPeerThisMac, !peer.permits(resolvedPath) else { return nil }
+        return peer
+    }
+
     private func displayPath(_ cwd: String) -> String {
         if let peer = activePeer { return model.shortLocalPath(cwd, home: peer.home) }
         return model.shortPath(cwd, agent: agent)
@@ -121,6 +127,7 @@ struct MacNewSessionSheet: View {
         .animation(Motion.quick, value: agent)
         .animation(Motion.quick, value: selectedPeerId)
         .animation(Motion.layout, value: pick.isOffline)
+        .animation(Motion.layout, value: refusingPeer?.peerId)
         .animation(Motion.layout, value: ready)
         .animation(Motion.layout, value: error)
         .animation(Motion.quick, value: creating)
@@ -244,6 +251,9 @@ struct MacNewSessionSheet: View {
             .macSheetSunken(stroke: focus == .folder ? Theme.accent.opacity(0.65) : Theme.hairline)
             .onHover { fieldHovered = $0 }
             .animation(Motion.quick, value: focus)
+            if let peer = refusingPeer {
+                MacSheetBanner(text: Text(verbatim: peer.notPermittedHint), systemImage: "exclamationmark.triangle", tint: Theme.attention)
+            }
         }
     }
 
@@ -382,13 +392,14 @@ struct MacNewSessionSheet: View {
         }
     }
 
-    /// The active host's most recent folder, or its home when it has none.
+    /// The active host's most recent folder. Without one, the agent's home on the bridge's computer and nothing on a
+    /// desktop: which folder agents get there is the user's choice.
     private func resetFolder() {
         if let first = recent.first {
             choose(first)
-        } else if let peer = activePeer {
+        } else if activePeer != nil {
             selectedFolder = nil
-            folderPath = peer.roots.first.map { displayPath($0) } ?? displayPath(peer.home)
+            folderPath = ""
         } else {
             selectedFolder = nil
             folderPath = model.home(for: agent).map { model.shortPath($0, agent: agent) } ?? ""
@@ -413,16 +424,7 @@ struct MacNewSessionSheet: View {
 
     /// "~", "~/…" and "~\\…" expand against the selected peer's home (or the cloud agent's home).
     private func expand(_ raw: String) -> String {
-        let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let home = activePeer?.home ?? model.home(for: agent)
-        guard p == "~" || p.hasPrefix("~/") || p.hasPrefix("~\\"), let home, !home.isEmpty else { return p }
-        if p == "~" { return home }
-        let rest = String(p.dropFirst(2))
-        if home.contains("\\") && !home.contains("/") {
-            let tail = rest.replacingOccurrences(of: "/", with: "\\")
-            return home.hasSuffix("\\") ? home + tail : home + "\\" + tail
-        }
-        return (home as NSString).appendingPathComponent(rest)
+        WorkspacePath.expandHome(raw, home: activePeer?.home ?? model.home(for: agent))
     }
 
     /// Starts in the given folder (a double-clicked row) or the resolved one. Return can reach here twice (the field's

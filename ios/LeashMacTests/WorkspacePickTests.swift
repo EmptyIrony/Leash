@@ -5,8 +5,8 @@ import XCTest
 /// conversations and files that follow from one belong to.
 @MainActor
 final class WorkspacePickTests: XCTestCase {
-    private func peer(_ id: String, online: Bool = true) -> WorkspacePeerSummary {
-        WorkspacePeerSummary(peerId: id, name: "PC \(id)", platform: .windows, home: #"C:\Users\me"#, roots: [], mcpServers: [], skills: [], online: online)
+    private func peer(_ id: String, online: Bool = true, roots: [String] = []) -> WorkspacePeerSummary {
+        WorkspacePeerSummary(peerId: id, name: "PC \(id)", platform: .windows, home: #"C:\Users\me"#, roots: roots, mcpServers: [], skills: [], online: online)
     }
 
     private func session(_ id: String, _ cwd: String, workspace: SessionWorkspaceRef? = nil) -> SessionSummary {
@@ -36,6 +36,29 @@ final class WorkspacePickTests: XCTestCase {
         let peers = [peer("a"), peer("b", online: false)]
         XCTAssertEqual(WorkspacePick(id: "a", peers: peers, last: nil).choices(from: peers).map(\.peerId), ["a"])
         XCTAssertEqual(WorkspacePick(id: nil, peers: peers, last: peer("b")).choices(from: peers).map(\.peerId), ["a"])
+    }
+
+    func testAFolderOutsideTheAnnouncedOnesIsNotPermitted() {
+        let nothing = peer("a")
+        XCTAssertFalse(nothing.permits(#"C:\Work\App"#))
+        XCTAssertFalse(nothing.permits("~"))
+        XCTAssertTrue(nothing.permits(" "), "nothing entered yet")
+        let some = peer("a", roots: [#"C:\Work\App"#, #"C:\Users\me\code"#])
+        XCTAssertTrue(some.permits("c:/work/app"))
+        XCTAssertTrue(some.permits(#"C:\Work\App\src"#))
+        XCTAssertTrue(some.permits(#"~\code\x"#))
+        XCTAssertTrue(some.permits("~/code"))
+        XCTAssertFalse(some.permits(#"C:\Work"#))
+        XCTAssertFalse(some.permits(#"C:\Work\App2"#))
+        XCTAssertTrue(peer("a", roots: [#"D:\"#]).permits(#"D:\x"#), "a whole drive")
+        XCTAssertTrue(nothing.permits(#"C:\Users\me\.leash\worktrees\p\t"#), "that computer knows whose worktree it is")
+    }
+
+    func testATasksWorktreeIsNoRecentFolder() {
+        let model = AppModel(persisting: false)
+        let task = #"C:\Users\me\.leash\worktrees\p\t"#
+        model.applySessions([session("task", task, workspace: folder(task)), session("own", #"C:\Work\App"#, workspace: folder(#"C:\Work\App"#))], failed: [])
+        XCTAssertEqual(model.recentLocalFolders(peerId: "a"), [#"C:\Work\App"#])
     }
 
     func testAFileInTheConversationsDesktopFolderIsReadThere() {

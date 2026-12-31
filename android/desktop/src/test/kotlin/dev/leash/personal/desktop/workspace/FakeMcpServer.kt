@@ -20,6 +20,10 @@ object FakeMcpServer {
     fun main(args: Array<String>) {
         when (args[0]) {
             "answer" -> answer()
+            "late" -> {
+                Thread.sleep(6_000)
+                answer()
+            }
             // Far more than a pipe holds: a server that logs this much stands still unless somebody reads it.
             "noisy" -> {
                 repeat(20_000) { System.err.println("log line $it " + "x".repeat(80)) }

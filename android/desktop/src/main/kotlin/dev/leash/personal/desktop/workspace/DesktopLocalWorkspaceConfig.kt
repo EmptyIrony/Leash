@@ -2,15 +2,18 @@ package dev.leash.personal.desktop.workspace
 
 import dev.leash.personal.core.protocol.WorkspacePeerPlatform
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -51,18 +54,36 @@ data class DesktopLocalWorkspaceConfig(
         "~/.codex/skills",
     ),
     val disabledSkills: List<String> = emptyList(),
+    /** These are the defaults because the saved config could not be read just then; they must not replace it. */
+    @Transient val unread: Boolean = false,
 ) {
     /** The folders a request may work in: the allowlist, or without one the folders picked on this computer. */
     val permittedRoots: List<String> get() = allowedRoots.ifEmpty { pickedRoots }
 
-    /** This config with `path` remembered as picked; unchanged when it is no folder or a picked one covers it already. */
-    fun withPickedRoot(path: String): DesktopLocalWorkspaceConfig {
-        val added = runCatching { File(expandHome(path)).toPath().toRealPath() }.getOrNull()?.takeIf { Files.isDirectory(it) } ?: return this
-        fun real(root: String) = runCatching { File(expandHome(root)).toPath().toRealPath() }.getOrNull()
-        if (pickedRoots.any { root -> real(root)?.let { added.startsWith(it) } == true }) return this
-        val kept = pickedRoots.filterNot { root -> real(root)?.startsWith(added) == true }
+    /**
+     * This config with `path` remembered as picked; unchanged when it is no folder or a picked one covers it already. The
+     * home folder or a whole drive is remembered only when the user `agreed` to that.
+     */
+    fun withPickedRoot(path: String, agreed: Boolean = false): DesktopLocalWorkspaceConfig {
+        val added = realFolder(path) ?: return this
+        if (covers(pickedRoots, added)) return this
+        if (!agreed && isBroad(added)) return this
+        val kept = pickedRoots.filterNot { root -> realFolder(root)?.startsWith(added) == true }
         return copy(pickedRoots = kept + added.toString())
     }
+
+    /** Whether picking `path` would open the home folder or a whole drive to agents, which the user has not agreed to yet. */
+    fun needsConsent(path: String): Boolean = allowedRoots.isEmpty() && opensTooMuch(path)
+
+    /** The first of `folders` a form may fill in by itself: not the home folder or a drive, unless agents may work there already. */
+    fun proposal(folders: List<String>): String? = folders.firstOrNull { !opensTooMuch(it) }
+
+    private fun opensTooMuch(path: String): Boolean {
+        val folder = realFolder(path) ?: return false
+        return isBroad(folder) && !covers(permittedRoots, folder)
+    }
+
+    private fun covers(roots: List<String>, folder: Path): Boolean = roots.any { root -> realFolder(root)?.let { folder.startsWith(it) } == true }
 
     /** The servers in `found` this config does not have yet (by name, or started the same way), each with an id of its own. */
     fun newServersFrom(found: List<DesktopLocalMcpServerConfig>): List<DesktopLocalMcpServerConfig> {
@@ -120,25 +141,48 @@ data class DesktopLocalWorkspaceConfig(
 
         fun configFile(): File = File(File(homeDir(), ".leash"), "desktop-workspace.json")
 
-        /** The saved config. One that cannot be read is moved aside (never overwritten), and the defaults apply. */
-        fun load(file: File = configFile()): DesktopLocalWorkspaceConfig {
+        /**
+         * The saved config. A damaged one is moved aside (never overwritten), and the defaults apply. One that cannot be
+         * read, because another program holds it for a moment, stays where it is: the defaults are then marked `unread`.
+         */
+        fun load(file: File = configFile()): DesktopLocalWorkspaceConfig = load(file, File::readText)
+
+        internal fun load(file: File, read: (File) -> String): DesktopLocalWorkspaceConfig {
             if (!file.isFile) return DesktopLocalWorkspaceConfig()
             restrictToOwner(file)
-            decode(file)?.let { return it.withUsableServerIds() }
+            val text = readPatiently(file, read) ?: return DesktopLocalWorkspaceConfig(unread = true)
+            decode(text)?.let { return it.withUsableServerIds() }
             setAside(file)
             return DesktopLocalWorkspaceConfig()
+        }
+
+        /** What a change starts from: `current`, or the saved config when that could not be read before. */
+        fun current(current: DesktopLocalWorkspaceConfig, file: File): DesktopLocalWorkspaceConfig = if (current.unread) load(file) else current
+
+        private fun readPatiently(file: File, read: (File) -> String): String? {
+            repeat(READ_ATTEMPTS) { attempt ->
+                if (attempt > 0) Thread.sleep(READ_PAUSE_MS)
+                try {
+                    return read(file)
+                } catch (_: IOException) {
+                    // Held by a virus scanner or a backup, most likely.
+                }
+            }
+            return null
         }
 
         /**
          * Writes `config` in one step into a file only its owner can read (MCP environments and headers hold secrets). On
          * Windows it takes over the access rules of the user's profile folder. False when nothing was written: the disk
-         * refused, or a file that cannot be read is in the way and cannot be moved aside.
+         * refused, a file that cannot be read is there, or a damaged one that cannot be moved aside.
          */
         fun save(config: DesktopLocalWorkspaceConfig, file: File = configFile()): Boolean = runCatching {
+            if (config.unread) return@runCatching false
             val target = file.absoluteFile
             val folder = target.parentFile.toPath()
             Files.createDirectories(folder)
-            if (target.isFile && decode(target) == null && !setAside(target)) return@runCatching false
+            // Reading throws when the file is held: then nothing is written.
+            if (target.isFile && decode(target.readText()) == null && !setAside(target)) return@runCatching false
             // createTempFile makes it readable by its owner only where the file system knows POSIX permissions.
             val tmp = Files.createTempFile(folder, ".${target.name}-", ".tmp")
             try {
@@ -154,8 +198,18 @@ data class DesktopLocalWorkspaceConfig(
             true
         }.getOrDefault(false)
 
-        private fun decode(file: File): DesktopLocalWorkspaceConfig? =
-            runCatching { json.decodeFromString<DesktopLocalWorkspaceConfig>(file.readText()) }.getOrNull()
+        private const val READ_ATTEMPTS = 4
+        private const val READ_PAUSE_MS = 150L
+
+        private fun decode(text: String): DesktopLocalWorkspaceConfig? =
+            runCatching { json.decodeFromString<DesktopLocalWorkspaceConfig>(text) }.getOrNull()
+
+        /** Where the folder `path` really is; null when there is none. */
+        private fun realFolder(path: String): Path? =
+            runCatching { File(expandHome(path)).toPath().toRealPath() }.getOrNull()?.takeIf { Files.isDirectory(it) }
+
+        /** The user's home folder, one above it, or a whole drive. */
+        private fun isBroad(folder: Path): Boolean = folder.parent == null || realFolder(homeDir())?.startsWith(folder) == true
 
         private fun setAside(file: File): Boolean = runCatching {
             val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
