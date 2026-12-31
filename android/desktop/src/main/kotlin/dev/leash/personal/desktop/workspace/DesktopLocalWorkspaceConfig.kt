@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.LocalDateTime
@@ -59,14 +60,30 @@ data class DesktopLocalWorkspaceConfig(
     /** The folders a request may work in: the allowlist, or without one the folders picked on this computer. */
     val permittedRoots: List<String> get() = allowedRoots.ifEmpty { pickedRoots }
 
-    /** This config with `path` remembered as picked; unchanged when it is no folder or a picked one covers it already. */
-    fun withPickedRoot(path: String): DesktopLocalWorkspaceConfig {
-        val added = runCatching { File(expandHome(path)).toPath().toRealPath() }.getOrNull()?.takeIf { Files.isDirectory(it) } ?: return this
-        fun real(root: String) = runCatching { File(expandHome(root)).toPath().toRealPath() }.getOrNull()
-        if (pickedRoots.any { root -> real(root)?.let { added.startsWith(it) } == true }) return this
-        val kept = pickedRoots.filterNot { root -> real(root)?.startsWith(added) == true }
+    /**
+     * This config with `path` remembered as picked; unchanged when it is no folder or a picked one covers it already. The
+     * home folder or a whole drive is remembered only when the user `agreed` to that.
+     */
+    fun withPickedRoot(path: String, agreed: Boolean = false): DesktopLocalWorkspaceConfig {
+        val added = realFolder(path) ?: return this
+        if (covers(pickedRoots, added)) return this
+        if (!agreed && isBroad(added)) return this
+        val kept = pickedRoots.filterNot { root -> realFolder(root)?.startsWith(added) == true }
         return copy(pickedRoots = kept + added.toString())
     }
+
+    /** Whether picking `path` would open the home folder or a whole drive to agents, which the user has not agreed to yet. */
+    fun needsConsent(path: String): Boolean = allowedRoots.isEmpty() && opensTooMuch(path)
+
+    /** The first of `folders` a form may fill in by itself: not the home folder or a drive, unless agents may work there already. */
+    fun proposal(folders: List<String>): String? = folders.firstOrNull { !opensTooMuch(it) }
+
+    private fun opensTooMuch(path: String): Boolean {
+        val folder = realFolder(path) ?: return false
+        return isBroad(folder) && !covers(permittedRoots, folder)
+    }
+
+    private fun covers(roots: List<String>, folder: Path): Boolean = roots.any { root -> realFolder(root)?.let { folder.startsWith(it) } == true }
 
     /** The servers in `found` this config does not have yet (by name, or started the same way), each with an id of its own. */
     fun newServersFrom(found: List<DesktopLocalMcpServerConfig>): List<DesktopLocalMcpServerConfig> {
@@ -186,6 +203,13 @@ data class DesktopLocalWorkspaceConfig(
 
         private fun decode(text: String): DesktopLocalWorkspaceConfig? =
             runCatching { json.decodeFromString<DesktopLocalWorkspaceConfig>(text) }.getOrNull()
+
+        /** Where the folder `path` really is; null when there is none. */
+        private fun realFolder(path: String): Path? =
+            runCatching { File(expandHome(path)).toPath().toRealPath() }.getOrNull()?.takeIf { Files.isDirectory(it) }
+
+        /** The user's home folder, one above it, or a whole drive. */
+        private fun isBroad(folder: Path): Boolean = folder.parent == null || realFolder(homeDir())?.startsWith(folder) == true
 
         private fun setAside(file: File): Boolean = runCatching {
             val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))

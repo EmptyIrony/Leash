@@ -60,5 +60,8 @@
     <string name="ws_choose_folder">Choose Folder</string>
     <string name="ws_location_offline">Offline</string>
     <string name="ws_peer_offline">%1$s is offline</string>
+    <string name="ws_broad_title">Allow agents to use all of this folder?</string>
+    <string name="ws_broad_detail">%1$s is your home folder or a whole drive. Agents will be able to read everything in it without asking, including saved keys and passwords. It’s safer to choose just the project’s folder.</string>
+    <string name="ws_broad_confirm">Allow and Continue</string>
     <string name="ws_no_recent_local_hint">Type a folder path above or choose a folder on %1$s.</string>
 </resources>

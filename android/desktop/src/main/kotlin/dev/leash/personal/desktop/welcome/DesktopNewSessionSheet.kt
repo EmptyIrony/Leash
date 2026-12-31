@@ -103,8 +103,9 @@ import org.jetbrains.compose.resources.stringResource
 fun DesktopNewSessionSheet(visible: Boolean, onCreated: (String) -> Unit, onDismiss: () -> Unit) {
     var browsing by remember { mutableStateOf<BrowseRequest?>(null) }
     var picked by remember { mutableStateOf<String?>(null) }
+    var broadAsk by remember { mutableStateOf<BroadFolderAsk?>(null) }
     DesktopSheet(visible, onDismiss, maxWidth = 564.dp) {
-        NewSessionContent(onCreated, onDismiss, onBrowse = { browsing = it }, browsedFolder = picked, onBrowsedTaken = { picked = null })
+        NewSessionContent(onCreated, onDismiss, onBrowse = { browsing = it }, onBroadFolder = { broadAsk = it }, browsedFolder = picked, onBrowsedTaken = { picked = null })
     }
     val req = browsing
     DesktopFolderBrowserSheet(
@@ -114,6 +115,7 @@ fun DesktopNewSessionSheet(visible: Boolean, onCreated: (String) -> Unit, onDism
         onPick = { picked = it },
         onDismiss = { browsing = null },
     )
+    DesktopBroadFolderDialog(broadAsk.takeIf { visible }) { broadAsk = null }
 }
 
 /** What the folder browser opens on. */
@@ -125,6 +127,7 @@ private fun NewSessionContent(
     onCreated: (String) -> Unit,
     onDismiss: () -> Unit,
     onBrowse: (BrowseRequest) -> Unit,
+    onBroadFolder: (BroadFolderAsk) -> Unit,
     browsedFolder: String?,
     onBrowsedTaken: () -> Unit,
 ) {
@@ -188,13 +191,14 @@ private fun NewSessionContent(
     }
     fun resetFolder(st: AppState, a: String) {
         val list = if (activePeer != null) (st.recentLocalFolders(activePeer.peerId) + activePeer.roots).distinct() else st.recentFolders(a)
-        val first = list.firstOrNull()
+        val first = if (isLocalThisComputer) localWs.config.proposal(list) else list.firstOrNull()
         if (first != null) {
             selectedFolder = first
             folderPath = displayPath(first)
         } else if (activePeer != null) {
+            // Which folder agents get on a desktop is the user's choice.
             selectedFolder = null
-            folderPath = displayPath(activePeer.roots.firstOrNull() ?: activePeer.home)
+            folderPath = ""
         } else {
             selectedFolder = null
             folderPath = st.home(a)?.let { st.shortPath(it, a) }.orEmpty()
@@ -223,14 +227,18 @@ private fun NewSessionContent(
         }
     }
     // Enter can arrive twice (the field and the sheet), so it checks creating first
-    fun start(folder: String? = null) {
+    fun start(folder: String? = null, agreed: Boolean = false) {
         if (creating != null || !ready || pick.blocked) return
         if (folder != null) choose(folder)
         val cwd = folder ?: resolvedPath
         if (cwd.isEmpty()) return
+        if (isLocalThisComputer && !agreed && localWs.config.needsConsent(cwd)) {
+            onBroadFolder(BroadFolderAsk(cwd) { start(cwd, agreed = true) })
+            return
+        }
         val a = agent
         val wsRef = pick.ref(cwd, mcpOff, skillsOff)
-        if (isLocalThisComputer) shell.localWorkspace.rememberPickedRoot(cwd)
+        if (isLocalThisComputer) shell.localWorkspace.rememberPickedRoot(cwd, agreed)
         creating = cwd
         error = null
         scope.launch {

@@ -60,5 +60,8 @@
     <string name="ws_choose_folder">选择目录</string>
     <string name="ws_location_offline">离线</string>
     <string name="ws_peer_offline">%1$s 已离线</string>
+    <string name="ws_broad_title">允许 Agent 使用整个目录？</string>
+    <string name="ws_broad_detail">%1$s 是你的主目录或整个磁盘。允许后，Agent 无需询问就能读取其中的所有内容，包括保存在里面的密钥和密码。只选择项目所在的目录会更安全。</string>
+    <string name="ws_broad_confirm">允许并继续</string>
     <string name="ws_no_recent_local_hint">在上方输入路径，或选择 %1$s 上的本机目录。</string>
 </resources>

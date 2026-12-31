@@ -7,6 +7,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,6 +67,27 @@ class DesktopLocalWorkspaceConfigTest {
 
         var attempts = 0
         assertEquals(saved, DesktopLocalWorkspaceConfig.load(file) { if (++attempts < 3) throw IOException("busy") else it.readText() })
+    }
+
+    @Test fun theHomeFolderAndDrivesAreOnlyPickedWithConsent() {
+        val home = DesktopLocalWorkspaceConfig.homeDir()
+        val start = DesktopLocalWorkspaceConfig()
+        for (broad in listOf(home, "~", File(home).toPath().root.toString(), File(home).parent)) {
+            assertTrue(broad, start.needsConsent(broad))
+            assertEquals(broad, start, start.withPickedRoot(broad))
+            assertEquals(broad, dir.path, start.proposal(listOf(broad, dir.path)))
+        }
+        assertNull(start.proposal(listOf(home)))
+        assertFalse(start.needsConsent(dir.path))
+
+        val agreed = start.withPickedRoot(home, agreed = true)
+        assertEquals(listOf(File(home).toPath().toRealPath().toString()), agreed.pickedRoots)
+        assertFalse("asked once", agreed.needsConsent(home))
+        assertEquals(home, agreed.proposal(listOf(home)))
+        // With a list in Settings a pick opens nothing, so there is nothing to ask, and it is not kept for later either.
+        val listed = start.copy(allowedRoots = listOf(dir.path))
+        assertFalse(listed.needsConsent(home))
+        assertEquals(listed, listed.withPickedRoot(home))
     }
 
     @Test fun serverIdsAreUsableAsToolPrefixesAndUnique() {
