@@ -186,7 +186,8 @@ final class MacWorkspaceContextTests: MacWorkspaceTestCase {
         try makeRepository()
         let configuration = try text(root + "/.git/config")
         for more in ["[include]\n\tpath = /net/host.invalid/x", "[core]\n\texcludesFile = /net/host.invalid/x", "[core]\n\tattributesFile = /Network/Servers/host.invalid/x",
-                     "[core]\n\tworktree = /net/host.invalid/x", "[core]\n\tworktree = ../..", "[extensions]\n\trefStorage = reftable:///net/host.invalid/x"] {
+                     "[core]\n\tworktree = /net/host.invalid/x", "[core]\n\tworktree = ../..", "[extensions]\n\trefStorage = reftable:///net/host.invalid/x",
+                     "[diff]\n\torderFile = /net/host.invalid/x", "[some \"thing\"]\n\tnew = /Network/Servers/host.invalid/x", "[commit]\n\ttemplate = :(optional)/net/host.invalid/x"] {
             try put(["up/proj/.git/config": configuration + more + "\n"])
             XCTAssertNil(try gather().git, more.replacingOccurrences(of: "\n", with: " "))
         }
@@ -204,6 +205,56 @@ final class MacWorkspaceContextTests: MacWorkspaceTestCase {
         try FileManager.default.removeItem(atPath: root + "/.git")
         try write("gitdir: /net/host.invalid/git", to: root + "/.git")
         XCTAssertNil(try gather().git, "gitdir")
+    }
+
+    func testASettingOfTheRepositorySendsGitNowhere() throws {
+        try makeRepository()
+        try put(["up/proj/a.txt": "changed"])
+        // git waits for ever when it opens a pipe that nobody writes to
+        XCTAssertEqual(mkfifo(home.path + "/pipe", 0o600), 0)
+        try git("config", "diff.orderFile", home.path + "/pipe", in: root)
+        try git("config", "remote.origin.url", "/net/host.invalid/x.git", in: root)
+        try git("config", "branch.trunk.remote", "/net/host.invalid/x.git", in: root)
+        try git("config", "url./net/host.invalid/.insteadOf", "/net/x/", in: root)
+        XCTAssertEqual(try within(3) { try gather().git?.status }, [" M a.txt"], "an address is only that")
+        try git("config", "lfs.storage", home.path + "/lfs", in: root)
+        let state = try XCTUnwrap(try gather().git)
+        XCTAssertEqual(state.branch, "trunk")
+        XCTAssertNil(state.status, "git-lfs would write there")
+    }
+
+    func testTheGitOfANestedFolderDoesNotLeadAway() throws {
+        try put(["other/b.txt": "b", "up/proj/a.txt": "a", "up/proj/.gitignore": "/ignored/\n"])
+        for folder in [home.path + "/other", root] { try git("init", "-q", "-b", "trunk", in: folder) }
+        try git("add", ".", in: home.path + "/other")
+        try git("commit", "-q", "-m", "other", in: home.path + "/other")
+        try git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", home.path + "/other", "deep/süb", in: root)
+        try git("add", ".", in: root)
+        try git("commit", "-q", "-m", "first", in: root)
+        try git("worktree", "add", "-q", "-b", "side", "trees/side", in: root)
+        try put(["up/proj/new/x.txt": ""])
+        /// With room for one folder only.
+        func short() -> WorkspaceGitState? {
+            MacGitState.read([root], roots: MacWorkspaceRoots(home: own, config: config(picked: [root])), path: path, until: MacProcessRunner.now() + 10, cancel: MacCancelToken(), maxFolders: 1)
+        }
+        XCTAssertEqual(try gather().git?.status, ["?? new/", "?? trees/"], "ordinary submodules and worktrees cost nothing")
+        XCTAssertEqual(short()?.status, [], "too many folders to know them")
+
+        let away = "gitdir: /net/host.invalid/git"
+        try put(["up/proj/ignored/x/.git": away])
+        XCTAssertEqual(try gather().git?.status, ["?? new/", "?? trees/"], "git does not go there")
+        try put(["up/proj/new/er/.git": away])
+        let state = try XCTUnwrap(try gather().git)
+        XCTAssertEqual([state.branch, state.commits.first.map { String($0.suffix(5)) }], ["trunk", "first"])
+        XCTAssertNil(state.status)
+        try FileManager.default.removeItem(atPath: root + "/new/er/.git")
+        try put(["up/proj/new/er/.git/HEAD": "ref: refs/heads/x", "up/proj/new/er/.git/commondir": "/net/host.invalid/git"])
+        XCTAssertNil(try XCTUnwrap(try gather().git).status, "the folder names another one")
+        try FileManager.default.removeItem(atPath: root + "/new")
+        XCTAssertEqual(try gather().git?.status, ["?? trees/"])
+        try put(["up/proj/deep/süb/.git": away])
+        XCTAssertNil(try XCTUnwrap(try gather().git).status, "a submodule")
+        XCTAssertNil(try XCTUnwrap(short()).status, "also with too many folders")
     }
 
     func testAGitThatHangsCostsSecondsNotTheAnswer() throws {
