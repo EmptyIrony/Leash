@@ -2,7 +2,23 @@
 
 use super::*;
 use crate::client::Client;
+use crate::ext::PermissionDecision;
 use crate::json::Map;
+
+/// The next `request` push the phone has not been given yet.
+fn wait_new_request(p: &Phone, seen: &mut usize) -> Value {
+    for _ in 0..3000 {
+        let ops = p.ops("request");
+        if ops.len() > *seen { *seen += 1; return ops[*seen - 1].clone(); }
+        rt::sleep_ms(10);
+    }
+    panic!("no new request");
+}
+
+fn eventually(mut cond: impl FnMut() -> bool, what: &str) {
+    for _ in 0..500 { if cond() { return; } rt::sleep_ms(10); }
+    panic!("timed out waiting for {}", what);
+}
 
 mod sent;
 
@@ -1474,3 +1490,219 @@ fn session_info_first_beats_first_list_and_truncated_but_later_rename_wins() {
 
     h.stop();
 }
+
+#[test]
+fn workspace_permission_mode_rules_match_the_harnesses() {
+    use super::inbound::{permission_mode_rule, PermissionModeRule::{Allow, Ask, Deny}};
+    // Antigravity auto, Claude auto / bypassPermissions, Codex auto / workspace-write / Auto review / full access
+    for m in ["auto", "Auto", "full-auto", "fullAuto", "bypassPermissions", "bypass", "yolo", "full-access", "fullAccess", "workspace-write", "agent", "agent-full-access", "agent-fullAccess", "auto-review"] {
+        assert_eq!(permission_mode_rule(Some(m), "edit"), Allow, "{}", m);
+        assert_eq!(permission_mode_rule(Some(m), "execute"), Allow, "{}", m);
+    }
+    // accept-edits (Antigravity accept-edits, Claude acceptEdits): edits pass, shell commands still ask
+    for m in ["acceptEdits", "accept-edits", "ACCEPT_EDITS", "auto-edit"] {
+        assert_eq!(permission_mode_rule(Some(m), "edit"), Allow, "{}", m);
+        assert_eq!(permission_mode_rule(Some(m), "execute"), Ask, "{}", m);
+    }
+    // default / read-only / unknown: always ask
+    for m in ["default", "read-only", "readOnly", "unknown-mode", ""] {
+        assert_eq!(permission_mode_rule(Some(m), "edit"), Ask, "{}", m);
+        assert_eq!(permission_mode_rule(Some(m), "execute"), Ask, "{}", m);
+    }
+    // plan runs nothing; dontAsk refuses instead of prompting
+    for m in ["plan", "Plan", "dontAsk", "don't ask", "dont-ask"] {
+        assert_eq!(permission_mode_rule(Some(m), "edit"), Deny, "{}", m);
+        assert_eq!(permission_mode_rule(Some(m), "execute"), Deny, "{}", m);
+    }
+    assert_eq!(permission_mode_rule(None, "edit"), Ask);
+    assert_eq!(permission_mode_rule(None, "execute"), Ask);
+}
+
+#[test]
+fn workspace_tool_permission_uses_the_native_card_with_mode_turbo_and_allow_always() {
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let r = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = r.get("sessionId").to_js_string();
+    assert_eq!(r.get("modes").get("currentModeId").as_str(), Some("default"));
+    let call = |kind: &str, title: &str| obj! {
+        "toolCallId" => "workspace-1",
+        "name" => if kind == "execute" { "Bash" } else { "Write" },
+        "title" => title, "kind" => kind, "status" => "pending",
+        "rawInput" => obj! { "path" => "notes.txt" },
+    };
+    let mut seen = p.ops("request").len();
+
+    // default mode: the phone sees the same native permission card and its options
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Write", call("edit", "Write notes.txt"), &Cancel::new()));
+    let req = wait_new_request(&p, &mut seen);
+    assert_eq!(req.get("method").as_str(), Some("session/request_permission"));
+    assert_eq!(req.get("sessionId").as_str(), Some(sid.as_str()));
+    assert_eq!(req.at(&["params", "sessionId"]).as_str(), Some(sid.as_str()));
+    assert_eq!(req.at(&["params", "toolCall", "title"]).as_str(), Some("Write notes.txt"));
+    assert_eq!(req.at(&["params", "toolCall", "kind"]).as_str(), Some("edit"));
+    assert_eq!(req.at(&["params", "toolCall", "rawInput", "path"]).as_str(), Some("notes.txt"));
+    assert!(req.at(&["params", "toolCall"]).at(&["_meta", "leash", "tool"]).is_object(), "the native tool notes are attached");
+    let kinds: Vec<String> = req.at(&["params", "options"]).items().iter().map(|o| o.get("kind").to_js_string()).collect();
+    assert_eq!(kinds, ["allow_once", "allow_always", "reject_once"]);
+    // allow_once: allowed once, and the next call asks again
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_once" } }, Value::Null).unwrap();
+    assert_eq!(ask.wait().unwrap(), PermissionDecision::Allow);
+    assert!(p.ops("resolved").iter().any(|m| m.get("key") == req.get("key") && m.get("reason").as_str() == Some("answered")));
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Write", call("edit", "Write notes.txt"), &Cancel::new()));
+    let req2 = wait_new_request(&p, &mut seen);
+    assert_ne!(req2.get("key"), req.get("key"));
+    // deny: a Deny decision, never an Allow
+    h.reply(Some(&p.client), req2.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "reject_once" } }, Value::Null).unwrap();
+    assert!(matches!(ask.wait().unwrap(), PermissionDecision::Deny(_)));
+    // allow_always: remembered for this conversation and this tool only
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Write", call("edit", "Write notes.txt"), &Cancel::new()));
+    let req3 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req3.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_always" } }, Value::Null).unwrap();
+    assert_eq!(ask.wait().unwrap(), PermissionDecision::AllowAlways);
+    assert_eq!(h.request_tool_permission(&sid, "workspace:Write", call("edit", "Write notes.txt"), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen, "an allow_always tool runs without another card");
+    // another tool still asks
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Bash", call("execute", "Run echo hi"), &Cancel::new()));
+    let req4 = wait_new_request(&p, &mut seen);
+    assert_eq!(req4.at(&["params", "toolCall", "kind"]).as_str(), Some("execute"));
+    h.reply(Some(&p.client), req4.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "reject_once" } }, Value::Null).unwrap();
+    assert!(matches!(ask.wait().unwrap(), PermissionDecision::Deny(_)));
+    // isolated from another conversation
+    let r2 = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid2 = r2.get("sessionId").to_js_string();
+    assert_ne!(sid, sid2);
+    let h2 = h.clone(); let s3 = sid2.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s3, "workspace:Write", call("edit", "Write notes.txt"), &Cancel::new()));
+    let req5 = wait_new_request(&p, &mut seen);
+    assert_eq!(req5.get("sessionId").as_str(), Some(sid2.as_str()));
+    h.reply(Some(&p.client), req5.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "reject_once" } }, Value::Null).unwrap();
+    assert!(matches!(ask.wait().unwrap(), PermissionDecision::Deny(_)));
+    // unknown conversation fails closed
+    assert!(h.request_tool_permission("no-such-session", "workspace:Write", call("edit", "Write x"), &Cancel::new()).is_err());
+
+    // accept-edits (agy): edits run quietly, shell commands still ask
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid2.as_str(), "modeId" => "accept-edits" }).unwrap();
+    assert_eq!(h.request_tool_permission(&sid2, "workspace:Edit", call("edit", "Edit notes.txt"), &Cancel::new()), Ok(PermissionDecision::Allow));
+    let h2 = h.clone(); let s3 = sid2.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s3, "workspace:Bash", call("execute", "Run echo hi"), &Cancel::new()));
+    let req6 = wait_new_request(&p, &mut seen);
+    assert_eq!(req6.at(&["params", "toolCall", "kind"]).as_str(), Some("execute"));
+    h.reply(Some(&p.client), req6.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "reject_once" } }, Value::Null).unwrap();
+    assert!(matches!(ask.wait().unwrap(), PermissionDecision::Deny(_)));
+
+    // auto mode: edits and commands run with no card
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid2.as_str(), "modeId" => "auto" }).unwrap();
+    assert_eq!(h.request_tool_permission(&sid2, "workspace:Bash", call("execute", "Run echo hi"), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(h.request_tool_permission(&sid2, "workspace:Write", call("edit", "Write x"), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen);
+
+    // plan mode: refused without asking
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid2.as_str(), "modeId" => "plan" }).unwrap();
+    assert!(matches!(h.request_tool_permission(&sid2, "workspace:Write", call("edit", "Write x"), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    assert_eq!(p.ops("request").len(), seen);
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid2.as_str(), "modeId" => "default" }).unwrap();
+
+    // Turbo (auto-approve) allows anything without a card
+    h.handle_call(None, "bridge/setAutoApprove", obj! { "sessionId" => sid2.as_str(), "enabled" => true }).unwrap();
+    assert_eq!(h.request_tool_permission(&sid2, "workspace:Bash", call("execute", "Run echo hi"), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen);
+    h.stop();
+}
+
+#[test]
+fn workspace_tool_permission_fails_closed_on_cancel_and_agent_exit() {
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let tc = || obj! { "toolCallId" => "workspace-1", "name" => "Bash", "title" => "Run echo hi", "kind" => "execute", "status" => "pending", "rawInput" => obj! { "command" => "echo hi" } };
+    let mut seen = p.ops("request").len();
+
+    // 1) the turn's Stop (session/cancel) withdraws the card and the waiting call fails closed
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h2 = h.clone(); let s2 = sid.clone();
+    rt::spawn("perm", move || { tx.send(h2.request_tool_permission(&s2, "workspace:Bash", tc(), &Cancel::new())).expect("receiver"); });
+    let req = wait_new_request(&p, &mut seen);
+    h.handle_call(None, "session/cancel", obj! { "sessionId" => sid.as_str() }).unwrap();
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("cancel wakes the waiting call");
+    assert!(outcome.is_err(), "a cancelled approval must fail closed: {:?}", outcome);
+    assert!(p.ops("resolved").iter().any(|m| m.get("key") == req.get("key") && m.get("reason").as_str() == Some("cancelled")));
+    eventually(|| h.pending_items().is_empty(), "the cancelled card to be withdrawn");
+
+    // 2) the tool call's own Cancel (agent stopped / relay went away) withdraws the card
+    let cancel = Cancel::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h2 = h.clone(); let s2 = sid.clone(); let c2 = cancel.clone();
+    rt::spawn("perm", move || { tx.send(h2.request_tool_permission(&s2, "workspace:Bash", tc(), &c2)).expect("receiver"); });
+    let req = wait_new_request(&p, &mut seen);
+    cancel.cancel();
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("Cancel wakes the waiting call");
+    assert!(outcome.is_err(), "{:?}", outcome);
+    eventually(|| h.pending_items().is_empty(), "the cancelled card to be withdrawn");
+    assert!(p.ops("resolved").iter().any(|m| m.get("key") == req.get("key") && m.get("reason").as_str() == Some("cancelled")));
+
+    // 3) the agent exiting resolves the waiting call as cancelled
+    let (tx, rx) = std::sync::mpsc::channel();
+    let h2 = h.clone(); let s2 = sid.clone();
+    rt::spawn("perm", move || { tx.send(h2.request_tool_permission(&s2, "workspace:Bash", tc(), &Cancel::new())).expect("receiver"); });
+    wait_new_request(&p, &mut seen);
+    h.stop();
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("agent exit wakes the waiting call");
+    assert!(outcome.is_err(), "an approval waiting when the agent exits must fail closed: {:?}", outcome);
+}
+
+#[test]
+fn plan_mode_denies_even_after_allow_always_and_turbo() {
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let call = |kind: &str, title: &str| obj! {
+        "toolCallId" => "workspace-plan", "name" => if kind == "execute" { "Bash" } else { "Write" },
+        "title" => title, "kind" => kind, "status" => "pending", "rawInput" => obj! {}
+    };
+    let mut seen = p.ops("request").len();
+    // Grant allow_always for Write and turn on Turbo in default mode.
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Write", call("edit", "Write a.txt"), &Cancel::new()));
+    let req = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow_always" } }, Value::Null).unwrap();
+    assert_eq!(ask.wait(), Ok(PermissionDecision::AllowAlways));
+    h.handle_call(None, "bridge/setAutoApprove", obj! { "sessionId" => sid.as_str(), "enabled" => true }).unwrap();
+
+    // Switching to Plan mode must still refuse both Write (despite allow_always) and Bash (despite Turbo).
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "plan" }).unwrap();
+    assert!(matches!(h.request_tool_permission(&sid, "workspace:Write", call("edit", "Write b.txt"), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    assert!(matches!(h.request_tool_permission(&sid, "workspace:Bash", call("execute", "Run ls"), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    assert_eq!(p.ops("request").len(), seen, "Plan mode refuses without raising a card");
+    h.stop();
+}
+
+#[test]
+fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
+    let base = obj! { "claudeCode" => obj! { "options" => obj! { "settings" => obj! { "env" => obj! { "KEEP" => "1" } } } } };
+    let ws_meta = crate::workspace::agentcfg::claude_session_meta_with_workspace(Some(&base));
+    let h = Hub::new(HubOptions {
+        id: "claude".into(), label: "Claude Code".into(),
+        session_meta: Some(base.clone()),
+        workspace_session_meta: Some(ws_meta),
+        ..Default::default()
+    });
+    // Without workspace attached (e.g. Docker adapter lacking mcpCapabilities.acp), disallowedTools must NOT be sent.
+    let without = h.with_session_meta_for(obj! { "cwd" => "/tmp" }, &obj! { "names" => arr!["team"] });
+    assert_eq!(without.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
+    assert!(without.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).is_null(), "disallowedTools must not leak when workspace did not attach: {}", without.to_json());
+
+    // With workspace attached, disallowedTools and permissions.allow ARE merged alongside existing env.
+    let with = h.with_session_meta_for(obj! { "cwd" => "/tmp" }, &obj! { "names" => arr!["workspace"] });
+    assert_eq!(with.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
+    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).items().iter().any(|v| v.as_str() == Some("Bash")));
+    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "permissions", "allow"]).items().iter().any(|v| v.as_str() == Some("mcp__workspace__*")));
+}
+

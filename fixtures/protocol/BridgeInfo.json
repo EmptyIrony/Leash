@@ -350,6 +350,17 @@
         "tint": "amber",
         "agent": "codex",
         "cwd": "/Users/me/game",
+        "workspace": {
+          "peerId": "win-14900k",
+          "peerName": "Windows Workstation",
+          "root": "D:\\Projects\\Notes",
+          "mcpServers": [
+            "postgres"
+          ],
+          "skills": [
+            "win-build"
+          ]
+        },
         "coordinator": {
           "since": 1797299500000,
           "running": false,
@@ -405,5 +416,40 @@
     "waiting": 2,
     "updatedAt": 1797299500000
   },
+  "workspaces": [
+    {
+      "peerId": "desktop-win-1",
+      "name": "DESKTOP-14900K",
+      "platform": "windows",
+      "home": "C:\\Users\\me",
+      "roots": [
+        "D:\\Projects"
+      ],
+      "mcpServers": [
+        {
+          "id": "postgres",
+          "name": "Postgres",
+          "transport": "stdio",
+          "toolCount": 2,
+          "tools": [
+            {
+              "name": "query",
+              "description": "Run a read-only SQL query",
+              "readOnly": true
+            }
+          ]
+        }
+      ],
+      "skills": [
+        {
+          "name": "rust-audit",
+          "description": "Audit Rust invariants and safety boundaries",
+          "path": "C:\\Users\\me\\.claude\\skills\\rust-audit\\SKILL.md",
+          "source": "claude"
+        }
+      ],
+      "online": true
+    }
+  ],
   "desk": true
 }

@@ -53,6 +53,7 @@ final class ProjectAlertPolicyTests: XCTestCase {
             tint: .indigo,
             agent: agent,
             cwd: "/repo",
+            workspace: nil,
             coordinator: ProjectCoordinator(
                 sessionId: coordinatorSession,
                 since: 100,

@@ -6,6 +6,7 @@ use super::util::{clean_title, normalize_update};
 use super::{Hub, HubEvent, Locked};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
+use crate::ext::PermissionDecision;
 use crate::json::Value;
 use crate::protocol::{self, RequestMethod, RequestSubagent, ResolveReason, ResolvedPush, SessionInfoPush};
 use crate::rt::{self, Cancel};
@@ -23,6 +24,53 @@ fn allow_option(params: &Value) -> Option<Value> {
 }
 
 fn selected(option_id: Value) -> Value { obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => option_id } } }
+
+/// What a conversation's permission mode says about a mutating bridge-run tool of an ACP kind (`edit` / `execute`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PermissionModeRule { Allow, Ask, Deny }
+
+fn normalized_mode(mode: &str) -> String {
+    mode.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// Mode ids are each harness's own:
+/// - Antigravity: `default`, `accept-edits`, `auto`, `plan`
+/// - Claude Code: `default`, `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `plan`
+/// - Codex: `read-only`, `auto`/`workspace-write`, `agent` (Auto review), `full-access`/`agent-full-access`
+///
+/// Auto and full-auto modes let edits and commands run without asking; accept-edits lets edits run but still asks for
+/// shell commands; plan and dontAsk never ask (plan runs no tools, dontAsk denies what is not pre-approved).
+pub(super) fn permission_mode_rule(mode: Option<&str>, kind: &str) -> PermissionModeRule {
+    let Some(m) = mode.map(normalized_mode) else { return PermissionModeRule::Ask };
+    match m.as_str() {
+        "auto" | "fullauto" | "bypasspermissions" | "bypass" | "bypassedits" | "yolo" | "fullaccess" | "agentfullaccess" | "unrestricted"
+        | "workspacewrite" | "agent" | "autoreview" => PermissionModeRule::Allow,
+        "acceptedits" | "autoedit" | "autoedits" => {
+            if kind == "edit" { PermissionModeRule::Allow } else { PermissionModeRule::Ask }
+        }
+        "plan" | "dontask" => PermissionModeRule::Deny,
+        _ => PermissionModeRule::Ask,
+    }
+}
+
+/// The session's current permission mode: the mode config option's current value, else `modes.currentModeId`, else the
+/// last mode chosen on this bridge.
+fn session_mode(s: &Session) -> Option<String> {
+    let opt = super::sessions::mode_option(&s.config_options);
+    let from_opt = opt.get("currentValue").as_str().filter(|m| !m.is_empty());
+    let from_modes = s.modes.get("currentModeId").as_str().filter(|m| !m.is_empty());
+    from_opt.or(from_modes).map(String::from).or_else(|| s.chosen_mode.clone())
+}
+
+fn permission_options() -> Value {
+    arr![
+        obj! { "optionId" => "allow_once", "name" => "Allow once", "kind" => "allow_once" },
+        obj! { "optionId" => "allow_always", "name" => "Always allow in this conversation", "kind" => "allow_always" },
+        obj! { "optionId" => "reject_once", "name" => "Deny", "kind" => "reject_once" },
+    ]
+}
+
+fn permission_cancelled() -> Value { obj! { "outcome" => obj! { "outcome" => "cancelled" } } }
 
 impl Hub {
     pub(crate) fn on_agent_notification(&self, method: &str, params: Value) {
@@ -247,7 +295,7 @@ impl Hub {
                 if s.running { s.speed_clock.on_permission_request(now, &key); }
             }
             let kind = if method == "elicitation/create" { RequestMethod::Elicitation } else { RequestMethod::Permission };
-            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None };
+            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None, bridge_waiter: None };
             let msg = self.pending_msg(&p);
             st.pending.insert(key, p);
             self.broadcast(msg.clone());
@@ -302,10 +350,107 @@ impl Hub {
             if s.running { s.speed_clock.on_permission_resolved(rt::now_ms(), key); }
         }
         let mut msg = protocol::push("resolved", &ResolvedPush { key: key.to_string(), session_id: p.session_id.clone(), reason });
-        if let Some(r) = result { msg.set("result", r); }
+        if let Some(r) = &result { msg.set("result", r.clone()); }
         self.broadcast(msg);
         st.outbox.push(HubEvent::Resolved { session_id: p.session_id.clone(), key: key.to_string(), answered: reason == ResolveReason::Answered });
+        // a bridge-originated permission wakes the tool call waiting on it: its only outcome is an allow, a deny or
+        // a refusal (cancelled, agent exited, closed) so the caller always fails closed
+        if let Some(tx) = &p.bridge_waiter {
+            let answer = result.unwrap_or_else(permission_cancelled);
+            if let Err(e) = tx.send(answer) {
+                self.log(format!("permission request {} has no waiting tool call: {}", p.key, e));
+            }
+        }
         Some(p)
+    }
+
+    /// Native approval for a mutating tool the bridge itself is about to run on the conversation's behalf (the remote
+    /// workspace's `Write`, `Edit` and `Bash`). It checks the session's Turbo flag, its earlier `allow_always` choices
+    /// and its permission mode first; when the mode asks, it raises the same `session/request_permission` pending card
+    /// the phone shows for a harness tool call and blocks until the user answers, the turn is cancelled or the agent
+    /// exits. Every outcome other than an allow fails closed (`Err` or `Deny`), so the tool must not run.
+    pub fn request_tool_permission(&self, sid: &str, tool_key: &str, tool_call: Value, cancel: &Cancel) -> Result<PermissionDecision, String> {
+        if cancel.is_cancelled() { return Err("the call was cancelled before approval was asked".into()); }
+        let mut st = self.lock();
+        let Some(s) = st.sessions.get(sid) else {
+            return Err(format!("no conversation {} to ask approval for", sid));
+        };
+        let mode = session_mode(s);
+        let kind = tool_call.get("kind").as_str().unwrap_or("");
+        // Plan mode is a hard read-only invariant: it must never be bypassed by Turbo or an earlier allow_always.
+        if mode.as_deref().is_some_and(|m| normalized_mode(m) == "plan") {
+            let m = mode.unwrap_or_else(|| "plan".into());
+            return Ok(PermissionDecision::Deny(format!("the conversation is in Plan mode ({}) and does not run tools", m)));
+        }
+        if s.auto_approve || s.allowed_tools.contains(tool_key) {
+            return Ok(PermissionDecision::Allow);
+        }
+        match permission_mode_rule(mode.as_deref(), kind) {
+            PermissionModeRule::Allow => return Ok(PermissionDecision::Allow),
+            PermissionModeRule::Deny => {
+                let m = mode.clone().unwrap_or_else(|| "?".into());
+                let why = if normalized_mode(&m) == "dontask" {
+                    format!("the conversation is in Don't Ask mode ({}) and {} is not pre-approved", m, tool_key)
+                } else {
+                    format!("the conversation is in Plan mode ({}) and does not run tools", m)
+                };
+                return Ok(PermissionDecision::Deny(why));
+            }
+            PermissionModeRule::Ask => {}
+        }
+        let key = self.next_key(&mut st, 'r');
+        let now = rt::now_ms();
+        let tc = super::toolnotes::annotate_tool_call(&tool_call);
+        let params = obj! { "sessionId" => sid, "toolCall" => tc, "options" => permission_options() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = Pending {
+            key: key.clone(), rpc_id: Value::Null, method: RequestMethod::Permission, params, session_id: sid.to_string(),
+            subagent: None, created_at: now, noticed_at: None, bridge_waiter: Some(tx),
+        };
+        let msg = self.pending_msg(&p);
+        if let Some(s) = st.sessions.get_mut(sid) { if s.running { s.speed_clock.on_permission_request(now, &key); } }
+        st.pending.insert(key.clone(), p);
+        self.broadcast(msg.clone());
+        st.outbox.push(HubEvent::Attention(msg));
+        drop(st);
+        loop {
+            if cancel.is_cancelled() {
+                let mut st = self.lock();
+                if st.pending.has(&key) {
+                    self.resolve_pending(&mut st, &key, ResolveReason::Cancelled, Some(permission_cancelled()));
+                }
+                return Err("the call was cancelled before the approval was answered".into());
+            }
+            match rx.recv_timeout(std::time::Duration::from_millis(25)) {
+                Ok(result) => return self.apply_permission_reply(sid, tool_key, &result),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("the approval request was closed before it was answered".into());
+                }
+            }
+        }
+    }
+
+    fn apply_permission_reply(&self, sid: &str, tool_key: &str, result: &Value) -> Result<PermissionDecision, String> {
+        let outcome = result.get("outcome");
+        match outcome.get("outcome").as_str() {
+            Some("selected") => match outcome.get("optionId").as_str() {
+                Some("allow_once") => Ok(PermissionDecision::Allow),
+                Some("allow_always") => {
+                    let mut st = self.lock();
+                    let Some(s) = st.sessions.get_mut(sid) else {
+                        return Err("the conversation ended before the answer could be kept".into());
+                    };
+                    s.allowed_tools.insert(tool_key.to_string());
+                    Ok(PermissionDecision::AllowAlways)
+                }
+                Some("reject_once") | Some("reject_always") => Ok(PermissionDecision::Deny("the user denied the request".into())),
+                Some(other) => Ok(PermissionDecision::Deny(format!("the user selected an unknown option ({})", other))),
+                None => Ok(PermissionDecision::Deny("the user's answer selected no option".into())),
+            },
+            Some("cancelled") => Err("the user cancelled the approval request".into()),
+            _ => Err("the approval request was closed without an answer".into()),
+        }
     }
 
     /// A phone answered a permission / elicitation request.
@@ -316,9 +461,16 @@ impl Hub {
 
     pub(crate) fn reply_locked(&self, st: &mut Locked<'_>, _client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
         let Some(p) = st.pending.get(key).cloned() else { return Err(RpcError::of(-32002, crate::protocol::CallFailure::AlreadyResolved, "request already resolved")) };
-        if let Some(a) = st.agent.clone() {
-            if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
-        }
+        let result = if p.rpc_id.is_null() {
+            // a permission the bridge itself raised for a mutating workspace tool: its waiting call gets the answer;
+            // there is no agent JSON-RPC request to answer
+            if error.truthy() { permission_cancelled() } else { result }
+        } else {
+            if let Some(a) = st.agent.clone() {
+                if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
+            }
+            result
+        };
         let sid = p.session_id.clone();
         self.resolve_pending(st, key, ResolveReason::Answered, Some(result));
         let should_steer = !st.pending.values().any(|x| x.session_id == sid)
@@ -335,8 +487,14 @@ impl Hub {
     pub(crate) fn cancel_pending_for(&self, st: &mut Locked<'_>, sid: &str) {
         let keys: Vec<(String, Value, RequestMethod)> = st.pending.values().filter(|p| p.session_id == sid).map(|p| (p.key.clone(), p.rpc_id.clone(), p.method)).collect();
         for (key, rpc_id, method) in keys {
-            let result = if method == RequestMethod::Permission { obj! { "outcome" => obj! { "outcome" => "cancelled" } } } else { obj! { "action" => "cancel" } };
-            if let Some(a) = &st.agent { let _ = a.respond(&rpc_id, result.clone()); }
+            let result = if method == RequestMethod::Permission { permission_cancelled() } else { obj! { "action" => "cancel" } };
+            if !rpc_id.is_null() {
+                if let Some(a) = &st.agent {
+                    if let Err(e) = a.respond(&rpc_id, result.clone()) {
+                        self.log(format!("could not send the cancel outcome of {} to the agent: {}", key, e.message));
+                    }
+                }
+            }
             self.resolve_pending(st, &key, ResolveReason::Cancelled, Some(result));
         }
     }

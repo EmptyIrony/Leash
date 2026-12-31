@@ -7,7 +7,8 @@ import SwiftUI
 
 struct IOSTeamSchedulesList: View {
     let board: TeamBoard
-    let search: String
+    @Binding var segment: IOSTeamSegment
+    @Binding var search: String
     var edit: (TeamScheduleEditor) -> Void
     var openThread: (String) -> Void
 
@@ -23,6 +24,8 @@ struct IOSTeamSchedulesList: View {
     var body: some View {
         let shown = board.schedules.filter(matches)
         List {
+            IOSTeamSegmentPicker(segment: $segment)
+                .iosTeamSegmentRow(horizontal: 0)
             if board.schedules.isEmpty {
                 ContentUnavailableView {
                     Label("No Schedules Yet", systemImage: "clock.badge.plus")
@@ -57,6 +60,7 @@ struct IOSTeamSchedulesList: View {
             }
         }
         .listStyle(.insetGrouped)
+        .iosTeamListChrome(search: $search)
         .overlay {
             if !search.isEmpty && shown.isEmpty && !board.schedules.isEmpty {
                 ContentUnavailableView.search(text: search)

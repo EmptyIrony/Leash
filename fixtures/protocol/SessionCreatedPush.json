@@ -1,5 +1,16 @@
 {
   "agentId": "claude",
   "sessionId": "s-claude-2",
-  "cwd": "/Users/me/game"
+  "cwd": "/Users/me/game",
+  "workspace": {
+    "peerId": "desktop-win-1",
+    "peerName": "DESKTOP-14900K",
+    "root": "D:\\Projects\\Leash",
+    "mcpServers": [
+      "postgres"
+    ],
+    "skills": [
+      "rust-audit"
+    ]
+  }
 }

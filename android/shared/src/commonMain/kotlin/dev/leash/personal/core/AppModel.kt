@@ -55,6 +55,20 @@ class AppModel(
     private var desk: Boolean? = null
     private var deskWhy: String? = null
         private set
+    /** Desktop shell hooks for handling local workspace requests/cancellations over the bridge WebSocket. */
+    var onWorkspaceRequest: ((dev.leash.personal.core.protocol.WorkspaceRequestPush) -> Unit)? = null
+    var onWorkspaceCancel: ((dev.leash.personal.core.protocol.WorkspaceCancelPush) -> Unit)? = null
+    var onBridgeReadyForWorkspace: (() -> Unit)? = null
+
+    fun sendWorkspaceAnnounce(frame: dev.leash.personal.core.protocol.WorkspaceAnnounceFrame) {
+        val obj = frame.toProtocolJson() as? JsonObject ?: return
+        runCatching { link.send(JsonObject(obj + ("op" to kotlinx.serialization.json.JsonPrimitive("workspace_announce")))) }
+    }
+
+    fun sendWorkspaceResponse(frame: dev.leash.personal.core.protocol.WorkspaceResponseFrame) {
+        val obj = frame.toProtocolJson() as? JsonObject ?: return
+        runCatching { link.send(JsonObject(obj + ("op" to kotlinx.serialization.json.JsonPrimitive("workspace_response")))) }
+    }
 
     val demoAvailable: Boolean get() = demoLink != null
 
@@ -383,7 +397,7 @@ class AppModel(
     suspend fun refreshUsage(period: UsagePeriod, agent: String? = null): UsageReport? = refreshUsageImpl(period, agent)
     fun previewQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) { set { copy(quotaBudgetDrafts = quotaBudgetDrafts + (key to adjustment)) } }
     suspend fun commitQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) = commitQuotaBudgetImpl(key, adjustment)
-    suspend fun browse(path: String?, agent: String = "agy"): BrowseResult = browseImpl(path, agent)
+    suspend fun browse(path: String?, agent: String = "agy", sessionId: String? = null): BrowseResult = browseImpl(path, agent, sessionId)
     suspend fun readFile(path: String, agent: String = "agy"): Triple<String?, Boolean, Boolean> = readFileImpl(path, agent)
     fun restartAgent(id: String = "agy") { scope.launch { runCatching { link.call("bridge/restartAgent", AgentParams(id).toProtocolJson()) } } }
 
@@ -525,7 +539,11 @@ class AppModel(
         scope.launch { runCatching { link.call("bridge/detach", DetachParams(st.sessionId, st.agent).toProtocolJson()) } }
     }
 
-    suspend fun newSession(cwd: String, agent: String = "agy"): String = newSessionImpl(cwd, agent)
+    suspend fun newSession(
+        cwd: String,
+        agent: String = "agy",
+        workspace: dev.leash.personal.core.protocol.SessionWorkspaceRef? = null,
+    ): String = newSessionImpl(cwd, agent, workspace)
 
     // MARK: messaging, modes & requests
 

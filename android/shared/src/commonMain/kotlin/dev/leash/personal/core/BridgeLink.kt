@@ -135,4 +135,7 @@ interface BridgeLink {
 
     /** Answer an agent -> client request (permission, elicitation), fire and forget; throws BridgeError when not connected. */
     fun reply(key: String, result: JsonElement)
+
+    /** Send an arbitrary control frame (such as workspace_announce or workspace_response), fire and forget. */
+    fun send(frame: JsonElement) {}
 }

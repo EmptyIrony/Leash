@@ -40,6 +40,7 @@ pub mod sessions;
 pub mod team;
 pub mod undo;
 pub mod usage;
+pub mod workspace;
 #[cfg(test)]
 mod fixtures;
 
@@ -56,6 +57,7 @@ pub use sessions::*;
 pub use team::*;
 pub use undo::*;
 pub use usage::*;
+pub use workspace::*;
 
 use crate::json::{self, Value};
 use serde::de::DeserializeOwned;

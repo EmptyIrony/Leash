@@ -1,0 +1,230 @@
+# Remote Workspace MCP (Phase 1 + Phase 2 + Phase 3)
+
+Leash's remote workspace lets the bridge running on a Mac mini (256 GB, M4) reach files and shell commands on the powerful Windows PC (96 GB RAM, 4 TB, CPU/GPU builds), without moving accounts or re-authenticating Claude Code / Antigravity / Codex. The agents keep running with their existing local accounts on the Mac mini; only the workspace tools execute on the Windows PC.
+
+## Architecture
+
+```
+Mac mini (256 GB, M4)                                  Windows PC (workspace machine)
+┌───────────────────────────────────────────┐          ┌────────────────────────────────────────────┐
+│ leash-bridge (serve)                      │          │ leash-bridge workspace --root D:\Projects   │
+│  + Claude Code / Antigravity / Codex      │          │   Streamable HTTP MCP: POST /mcp (Phase 1)  │
+│                                           │          │   OR outbound reverse tunnel (Phase 3):     │
+│  agent ── stdio relay / MCP over ACP ──▶  │          │   --connect ws://<mac-mini>:7346/workspace- │
+│  ExtensionHost                            │          │             tunnel --id windows             │
+│   └─ "workspace" extension                │          │   Bearer token auth (timing-safe compare)   │
+│       RemoteWorkspaceClient               │          │   Read Write Edit Glob Grep Bash            │
+│       FetchFn seam                        │          │                                             │
+│         ├─ HTTP (sidecar fetch) ──────────┼── HTTP ─▶│ POST /mcp  (Bearer <token>)                 │
+│         └─ tunnel FetchFn ────────────────┼── WS ───▶│ workspace_register / request / response     │
+│            + TunnelRegistry               │ outbound │ (no inbound port needed on Windows)         │
+│            + TunnelServer (opt-in)        │  dial    │                                             │
+└───────────────────────────────────────────┘          └────────────────────────────────────────────┘
+              Tailscale / LAN (Phase 1/2: direct HTTP; Phase 3: optional reverse WebSocket tunnel; protocol/ unchanged)
+```
+
+- **Phase 1:** `leash-bridge workspace --root <dir> [--bind 127.0.0.1:0] [--token <token>]` serves the six workspace tools over `/mcp` on the workspace machine.
+- **Phase 2:** the Mac mini bridge attaches the remote workspace as its own `ExtensionHost` extension named `workspace` (opt-in through config.json / env). The bridge holds the URL and token; the agent only ever sees tool definitions and results (over the existing stdio `mcp-relay` or MCP over ACP), never the token.
+- **Phase 3 (this PR):**
+  - Reverse WebSocket tunnel (`bridge-rs/src/workspace/tunnel.rs`): the Windows workspace server dials out to the Mac mini bridge; on the Mac side the tunnel sits behind the same `FetchFn` seam (`TunnelRegistry::fetch_fn`), so `RemoteWorkspaceClient`, the extension and their tests are unchanged.
+  - Per-agent launch/session wiring (`workspace/agentcfg.rs` + `cli/serve.rs`): Claude Code `disallowedTools` in session `_meta`, opt-in Antigravity `--agent workspace` definition file, Codex prompt appendix only. With the workspace off (or the agent not in `workspace.agents`) the plan is the exact identity: same args, same sessionMeta, nothing written.
+  - Review fixes: workspace env secrets are stripped from every agent subprocess env; `workspace.agents` is strict (never fails open); resumed sessions re-check extension policy (`Extension::allows`); atomic replace never deletes the target first; Bash timeout cleanup uses bounded waits and reports failures; concurrent `Edit`/`Write` serialize per path; `Read`/`Grep` stream files line-by-line instead of loading them whole; `Edit` matches LF `old_string` against CRLF files and preserves CRLF; regex compiler enforces its instruction cap in `emit()` and reuses one DFS stack.
+  - No `Cargo.toml` dependency added; `protocol/` untouched; `.github/workflows/*.yml` untouched; `main` untouched.
+  - The whole `workspace` module is compiled with `#[forbid(unsafe_code)]` (on `pub mod workspace;` in `main.rs`): zero `unsafe` in all workspace code. The 6 pre-existing legacy FFI files (`src/cli/mod.rs`, `src/cli/serve.rs`, `src/config.rs`, `src/localtime.rs`, `src/platform.rs`, `tests/cli.rs`) still contain OS `unsafe` and were deliberately left untouched.
+
+## Reuse of existing bridge patterns
+
+The module lives at `bridge-rs/src/workspace/` and adds no dependency to `Cargo.toml`:
+
+- `json::{Value, parse}` and `obj!` keep JSON handling consistent with the rest of the bridge.
+- `ws::{read_request, read_response, handshake, accept_key}` parse HTTP request/response heads and the WebSocket upgrade, the same way `ext/listener.rs` and `server.rs` do; frames are tungstenite's.
+- `rt::spawn` runs accept/connection/heartbeat loops; `rt::Cancel` is the tool's Stop; `rt::set_interval`/`set_timeout` drive heartbeats and registration deadlines.
+- `crypto::{random_b64url, random_bytes, base64, timing_safe_eq}` generates the default token and performs constant-time Bearer/accept validation.
+- `net::{FetchFn, HttpRequest, HttpResponse}` is the bridge's existing outbound HTTP seam (`RemoteWorkspaceClient` posts through it); the tunnel supplies a `FetchFn` of its own for `tunnel://` URLs.
+- `phone::swipt::mcp_answer` parses plain JSON and `text/event-stream` JSON-RPC answers.
+- `ext::{Extension, ExtensionHost}` is the same path used by the built-in `team` / `project` extensions.
+
+## Endpoint and tools (Phase 1 server)
+
+- `POST /mcp`, Streamable HTTP MCP, JSON responses (`application/json`), Bearer token in `Authorization: Bearer <token>` (constant-time comparison, `401` with `www-authenticate: Bearer` otherwise).
+- Supported protocol revisions: `2025-06-18`, `2025-03-26`, `2024-11-05` (unknown requested revisions fall back to `2025-06-18`).
+- JSON-RPC methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications get HTTP `202`.
+- Non-POST on `/mcp`: `405`. Other paths: `404`. Bodies over 16 MiB: `413`. Request bodies are read by `Content-Length` (no chunked transfer-encoding). An idle connection is dropped after 30 s without a complete request (per-read timeout).
+- If `--token` is omitted, a random 32-byte base64url token is generated and printed once at startup (`token: ...`). A token supplied with `--token` is **not** printed (it could end up in a log file via `LEASH_LOG_FILE`); the CLI prints `token: (from --token; not printed)`.
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `Read` | `path`, optional `offset` (1-based, default 1), `limit` (default 500, max 2000) | UTF-8 text only, regular files only, rejects NUL/binary files (first 8192 bytes); streams the file line-by-line (never loads the whole file), keeps at most 128 KiB per line and stops as soon as `offset + limit` or the 128 KiB output cap is reached; lines are `line<TAB>text` with CRLF shown as LF lines (no phantom line after a final newline). Truncation note: `[truncated: showed lines A-B; more lines follow]` or `[truncated: output byte cap reached before line N]`; files over 16 MiB are refused. |
+| `Write` | `path`, `content` | Creates parent directories and writes through an exclusively created temporary file (`create_new`, `sync_all`) that replaces the target atomically; serialized per path with `Edit`. On Windows (where rename cannot replace an existing file) the original is moved to a `.bak` beside it first, the new file moved into place, and the backup removed only after success; if the second rename fails the backup is moved back. If restoring or cleaning up fails, the error names the backup path and the backup is kept (the original is never deleted first). |
+| `Edit` | `path`, `old_string`, `new_string` | Replaces exactly one occurrence; fails if zero or multiple matches; regular files only; files over 16 MiB are refused; serialized per path with `Write` (a per-path lock table on `Workspace`). Exact match is tried first (so an `old_string` with `\r\n` is matched byte-for-byte). When the file has CRLF, `old_string` uses LF only, and the exact count is 0, the match is retried newline-flexibly (`\n` matches `\n` or `\r\n`); the replacement gets the file's `\r\n` line endings and only that byte range changes, so the rest of the file keeps its CRLF bytes. Normalized matches are still strict about uniqueness. |
+| `Glob` | `pattern`, optional `path` (default `.`), `limit` (default 500, max 2000) | Walks under `path` without following symlinks; skips `.git`, `target`, `node_modules` by default; sorted paths relative to the root. Supports `*`, `?`, `**`, `[...]`. |
+| `Grep` | `pattern`, optional `path`, `glob`, `case_insensitive`, `limit` (default 200, max 2000) | Searches UTF-8 text files under the root with a small built-in regex (literals, `.`, `^`, `$`, `*`, `+`, `?`, `{m,n}`, groups, `|`, character classes, `\d`/`\w`/`\s`); streams each file line-by-line with `BufReader` (binary files with a NUL in the first 8192 bytes are skipped; lines are kept up to 64 KiB with a `…[line truncated]` marker); returns `path:line:text`. Default skipped directories and files over 16 MiB are skipped (a `[skipped N file(s) larger than 16 MiB]` note is appended); output capped at 128 KiB. Patterns are capped at 64 nested groups and 100,000 compiled instructions (enforced on every emitted instruction, not only at compile entry), and say so instead of exhausting memory/stack. |
+| `Bash` | `command`, optional `cwd`, `timeout_ms` (100–300000, default 30000) | Runs `cmd /C <command>` on Windows and `sh -c <command>` on Unix in `cwd` (default root). Captures stdout/stderr up to 128 KiB each with truncation markers. On timeout (or a wait error) the process tree is killed (`taskkill /T /F` on Windows, `kill -KILL -<pgid>` on Unix) with a bounded wait on the kill tool itself, then the child is polled for exit with a 2 s deadline instead of an unbounded `wait()`; any failure to kill/reap is reported in `note:` lines and `timedOut: true` instead of hanging the call. Reports `exitCode`. Reader threads are waited on for at most 1 s after exit, so a background process left holding the pipe marks the output truncated instead of hanging. |
+
+## Security boundary
+
+- `Read`, `Write`, `Edit`, `Glob`, and `Grep` are confined to the canonical `--root`: absolute paths, Windows drive-relative paths (`C:foo`), UNC paths (`\\server\share`) and `..` escapes are rejected; NUL bytes in paths are rejected; existing ancestors are canonicalized before use so symlinks cannot escape. Dangling symlinks and symlink escapes are rejected.
+- `Glob` and `Grep` do not follow symlinks and skip `.git`, `target`, and `node_modules`.
+- `Bash` is intentionally unsandboxed and runs with the privileges of the bridge's OS user. Path confinement applies to the `cwd` argument and the file tools; shell commands themselves can do anything that user can do. Run the workspace server under a dedicated low-privilege account if stronger isolation is needed.
+- The HTTP server binds `127.0.0.1:0` by default. For remote use, bind to a Tailscale/LAN address, keep the token secret, and never expose the port to the public internet. Tailscale provides transport encryption on the tailnet; the server itself serves plain HTTP.
+- Tool arguments and HTTP/JSON/tunnel bodies are treated as untrusted: the workspace code has no `unsafe`, no panic path on request data, bounded bodies/patterns/outputs/per-line buffers, bounded pending/concurrent tunnel maps, and bounded file loads (16 MiB).
+- **Token isolation:** `LEASH_WORKSPACE_URL`, `LEASH_WORKSPACE_TOKEN` and every other `LEASH_WORKSPACE*` environment variable are removed from the environment of every agent subprocess (`run_env` in `cli/serve.rs`), even if an agent entry sets one; the token only ever lives inside the bridge. It is never put in an agent binding, an MCP response, a log line, or a `tunnel://` URL.
+
+## Running the Phase 1 server (Windows machine, direct HTTP)
+
+```powershell
+# On the Windows workspace machine
+leash-bridge workspace --root "D:\Projects" --bind 0.0.0.0:7345
+# prints:
+# workspace root: D:\Projects
+# listening on http://0.0.0.0:7345/mcp
+# token: <generated-token>
+```
+
+Use the machine's private Tailscale address in the client URL, for example `http://100.x.y.z:7345/mcp`, and send `Authorization: Bearer <token>`. Prefer binding the Tailscale interface address directly when available.
+
+CLI usage errors exit `2`; startup failures (bad root, bind failure) exit `1`.
+
+## Phase 3: reverse WebSocket tunnel (no inbound port on Windows)
+
+The Windows workspace server dials out to the Mac mini bridge instead of listening:
+
+```powershell
+# On the Windows workspace machine (no inbound listener is opened in tunnel mode)
+leash-bridge workspace --root "D:\Projects" --connect "ws://100.x.y.z:7346/workspace-tunnel" --id windows --token "<shared-secret>"
+# prints (a token supplied with --token is never echoed):
+# workspace root: D:\Projects
+# connecting to ws://100.x.y.z:7346/workspace-tunnel as "windows" (reverse tunnel; no inbound listener)
+# token: (from --token; not printed)
+```
+
+```json
+// ~/.leash/config.json on the Mac mini
+{
+  "workspace": {
+    "url": "tunnel://windows/mcp",
+    "token": "<same shared secret>",
+    "agents": ["claude", "codex", "agy"],
+    "tunnel": { "listen": "0.0.0.0:7346" }
+  }
+}
+```
+
+- **Opt-in:** the listener is started only when `workspace.tunnel.listen` is configured **and** `workspace.url` is a `tunnel://<peer-id>[/mcp]` URL; any other combination is `Invalid` (logged once as `remote workspace off: ...`). Without a `tunnel://` URL nothing listens — Phase 1/2 HTTP behavior is unchanged.
+- **CLI flags:** `--connect <ws://host[:port][/path]>` (default path `/workspace-tunnel`; `ws://` only — this bridge has no TLS, use Tailscale/LAN or a TLS-terminating tunnel), `--id <peer-id>` (default `workspace`; 1–64 of letters, digits, `.`, `_`, `-`), `--token <secret>` (generated and printed once when omitted). `--connect` cannot be combined with `--bind` (no inbound listener in tunnel mode); `--id` requires `--connect`.
+- **Auth:** the WebSocket upgrade must carry `Authorization: Bearer <token>`; `crypto::timing_safe_eq` compares it in constant time on the Mac mini. A missing/wrong token gets `401` (logged as `rejected upgrade from ... (bad or missing token)`) and never registers a peer. On the Mac side, every MCP request sent through the tunnel is also checked against the same token (`401` response at the `FetchFn` seam on mismatch). Tokens never appear in URLs, messages, logs or error text.
+- **Wire messages** (JSON text frames): Windows → Mac mini `{"type":"workspace_register","id":"windows","root":"D:\\Projects","version":"0.1.0"}` must arrive within 10 s of the upgrade (first message; duplicate/invalid registers are rejected/logged); Mac mini → Windows `{"type":"workspace_request","id":7,"body":"<raw MCP JSON-RPC string>"}`; Windows → Mac mini `{"type":"workspace_response","id":7,"status":200,"body":"...","contentType":"application/json"}` (the body is handled by the same `handle_body` code path as `POST /mcp` after auth; notifications answer `202` with an empty body). Heartbeat: the Mac mini sends `{"type":"ping","id":N}` every 20 s and expects `pong`; a peer silent for 60 s is dropped (socket shut down) and reconnects.
+- **Bounds:** at most 64 pending requests per peer on the Mac mini (the request fails with a clear message past that) and at most 32 requests running at once on the Windows peer (`429` response beyond that). Request bodies up to 16 MiB, WebSocket messages up to 24 MiB. A request timeout is the `FetchFn` timeout (`initialize`/`tools/list` 20 s; `tools/call` 360 s or the call's `timeout_ms` capped at 330 s + 30 s slack): on expiry the pending entry is removed and the caller gets `workspace tunnel request to peer "..." timed out after N ms`; a late answer is logged and ignored. A disconnect wakes every waiting caller with `workspace peer "..." disconnected before answering` and clears the pending map.
+- **Reconnect:** the Windows client reconnects with backoff 1 s → 30 s (reset after a session that lasted > 30 s); a refused token waits 30 s between attempts (logged as `the bridge tunnel refused the workspace token (HTTP 401)`, never echoing the token). Registering a peer id that is already connected replaces the older connection (logged).
+- **Clean shutdown:** dropping/closing `TunnelClient` (or the process exiting) shuts the socket and stops its thread; the Mac mini logs `peer "..." disconnected` and unregisters it. Dropping/closing `TunnelServer` shuts down all peer connections, fails pending requests and stops the accept loop. A peer that disappears is also dropped by the 60 s heartbeat.
+- **Errors without a peer:** a `tunnel://nowhere/...` request fails with `no workspace peer "nowhere" is connected to the bridge tunnel` (surfaced by `RemoteWorkspaceClient` as `the remote workspace could not be reached: ...`); the extension's cached tool list still applies per Phase 2.
+- **Platform note:** WebSocket framing is plain `ws://` (no TLS in the Rust bridge itself); terminate TLS elsewhere or keep the listener on the tailnet/LAN. The tunnel carries the same MCP JSON-RPC bodies as HTTP, so the Phase 1 tool/schema contract is unchanged.
+
+## Phase 2/3: attaching the remote workspace on the Mac mini
+
+### Configuration (opt-in, inert when absent)
+
+In `~/.leash/config.json` on the Mac mini:
+
+```json
+{
+  "workspace": {
+    "url": "http://100.x.y.z:7345/mcp",
+    "token": "<token printed by the Windows machine>",
+    "agents": ["claude", "codex", "agy"]
+  }
+}
+```
+
+or the tunnel form shown above. Fields:
+
+- `url` / `token` may also come from `LEASH_WORKSPACE_URL` / `LEASH_WORKSPACE_TOKEN` (config.json wins). Both are required; if only one is present, or the URL is not `http(s)://` or `tunnel://`, the bridge logs `remote workspace off: ...` once and runs exactly as before.
+- `agents` is optional: **absent** attaches to every agent that takes an MCP server from the bridge. When present it must be a non-empty array of non-empty strings naming agent ids — `"agents": []`, blank/non-string entries, or a non-array value are rejected as `Invalid` (workspace off), never treated as "all agents". Use `"enabled": false` to turn the workspace off.
+- `tunnel` is optional and only valid with a `tunnel://` URL (see Phase 3 above).
+- `antigravityAgent` is optional boolean (default `false`, see the Antigravity wiring below).
+- With nothing configured, the extension is not created at all: `ExtensionHost` is built with the same extension list as before (zero behavior change; covered by a unit test).
+- The startup log shows only the URL, e.g. `remote workspace: http://100.x.y.z:7345/mcp (token kept by the bridge)`; the token is never logged.
+
+### How a conversation reaches the workspace
+
+1. When a conversation is created (`session/new`) on an allowed agent, `WorkspaceExtension::attach` returns the binding `{"agent": "<id>"}`. `ExtensionHost` declares the MCP server named `workspace` with a per-conversation relay key/URL (stdio agents) or an ACP serverId (MCP over ACP) — exactly like `team` / `project` / user extensions.
+2. When a saved session is resumed (`declarations`), `ExtensionHost` re-serves a previously bound extension only if the extension still allows it for that hub/agent (`Extension::allows(hub_id, agent_id, binding)`; the default is `true` for existing extensions). `WorkspaceExtension::allows` checks the current `workspace.agents` allowlist, so narrowing the allowlist after a session was created never re-attaches `workspace` to a now-excluded agent.
+3. The extension's instruction paragraph is appended to the agent's system prompt (ACP `systemPrompt.append`, Antigravity `_meta.antigravity.systemPrompt.append`, or the MCP `instructions` where there is no system-prompt route).
+4. `tools/list` from the agent → `RemoteWorkspaceClient::list_tools()` → `initialize` + `notifications/initialized` once, then `tools/list` to the Windows `/mcp` (or through the tunnel) with `Authorization: Bearer <token>`. Answers are cached for 30 s; if the Windows machine is away the last successful list is served so the agent keeps its tools (the failing `tools/call` then reports why).
+5. `tools/call` → `RemoteWorkspaceClient::call_tool()` → `tools/call` with the Bearer token. The remote `{content, isError}` result is passed through; errors become an `isError` tool result for the model (`<tool> failed: ...`), never a broken MCP server.
+6. Stop (`Cancel`) before sending → `cancelled before it reached the remote workspace`; Stop during a call → a `notifications/cancelled` is sent in the background (Phase 1's server acknowledges it with 202 and does not abort a running shell).
+
+Timeouts: `initialize` / `tools/list` 20 s; `tools/call` 360 s by default, or the call's own `timeout_ms` (capped at 330 s) + 30 s slack. Errors: HTTP 401/403 → `the remote workspace refused the bridge's token (HTTP 401)`; transport failures and remote response excerpts are clipped to 200 chars and the token is redacted (`[redacted]`) if a server ever echoed it back.
+
+### Native approval gate (`Write` / `Edit` / `Bash`) and Auto Mode
+
+Mutating workspace tools are gated inside the bridge before anything is sent to the Windows workspace server. The gate raises the same `session/request_permission` pending request (`request` push → `reply` → `resolved` push, with its own key) the phone already shows for a harness tool call, so Leash's native approval card/UI is reused unchanged. `serve.rs` wires it into `ExtensionHost::set_permission` only when the workspace extension exists; with the workspace off nothing is registered and behavior is unchanged.
+
+- **Read-only tools never prompt:** `Read`, `Glob` and `Grep` run directly.
+- **Mutating tools:** `Write`/`Edit` (`kind: "edit"`, title `Write <path>` / `Edit <path>`, `locations: [{path}]`) and `Bash` (`kind: "execute"`, title `Run <command preview>`) raise one pending permission request with options `allow_once` ("Allow once"), `allow_always` ("Always allow in this conversation") and `reject_once` ("Deny"). The card's `rawInput` is the tool's arguments with the workspace Bearer token replaced by `[redacted]` in every string (keys included) and strings over 2000 characters clipped with a `… [truncated; N characters total]` marker; the command/path preview in `title` is clipped to 120 characters. The real arguments — not the redacted copy — reach the workspace server only after approval.
+- **Decision:** `allow_once` runs this call only (the next call asks again); `allow_always` runs it and remembers `workspace:<Tool>` for that conversation only (`Session.allowed_tools`; another conversation still asks, and `Write` / `Edit` / `Bash` are remembered separately); `reject_once` returns an `isError` tool result (`<tool> was not run: the user denied the request`) and never forwards the call.
+- **Fail closed:** a cancelled prompt (`session/cancel`, the tool call's Cancel/Stop, relay disconnect), the agent exiting, a malformed reply, a missing approval gate, or any gate error returns an `isError` tool result naming the reason; the remote `WorkspaceServer` is never called and no file or shell change happens.
+- **Session permission mode and Turbo are honored first** (no extra card when the conversation already lets those operations run):
+
+  | Conversation state / mode | `Write`, `Edit` (`kind: edit`) | `Bash` (`kind: execute`) |
+  | --- | --- | --- |
+  | `auto_approve` (Turbo / `bridge/setAutoApprove`) | allow, no card | allow, no card |
+  | `allow_always` already chosen for this tool in this conversation | allow, no card | allow, no card |
+  | `auto` (Antigravity Auto; Claude `auto`; Codex `auto` / `workspace-write`) | allow, no card | allow, no card |
+  | `accept-edits` / `acceptEdits` / `auto-edit` | allow, no card | **asks** (native card) |
+  | Codex `agent` (Auto review) / `auto-review`, `full-access` / `agent-full-access`; Claude `bypassPermissions`; wildcard `full-auto`, `yolo` | allow, no card | allow, no card |
+  | `plan` | refused, no card | refused, no card |
+  | `dontAsk` | refused, no card | refused, no card |
+  | `default`, Codex `read-only`, unknown mode, no mode | asks (native card) | asks (native card) |
+
+  Mode ids are normalized (case-insensitive, separators ignored), so `acceptEdits`, `accept-edits` and `ACCEPT_EDITS` are the same mode. `plan` runs no tools; `dontAsk` ("Don't prompt for permissions, deny if not pre-approved") refuses instead of showing a card. The mode is read from the session's mode config option (`configOptions[id=mode].currentValue`), else `modes.currentModeId`, else the last mode chosen on this bridge.
+
+**Per harness:**
+
+- **Claude Code:** when the workspace is enabled for a Claude hub, `claude_session_meta_with_workspace` also adds `"permissions": {"allow": ["mcp__workspace__*"]}` to Claude Code's settings (existing `permissions` keys and `allow` entries are preserved; the rule is never duplicated). Claude Code then does not raise its own MCP prompt for the six `workspace` tools, so there is exactly one card — Leash's native bridge gate above — and Claude's `acceptEdits` / `auto` / `bypassPermissions` / `dontAsk` / `plan` modes line up with the table. An explicit Claude `ask` rule or connector rule still wins in Claude Code (deny > ask > allow) and can add Claude's own prompt; the bridge gate still applies independently.
+- **Antigravity (`agy`):** modes are `default`, `accept-edits`, `auto`, `plan` (Leash switches new `agy` sessions to its `auto` default). In `auto`, `Write`/`Edit`/`Bash` proceed without an extra bridge card (agy's own Auto review decides its own tools, and the bridge cannot run agy's classifier on bridge-run tools); in `accept-edits`, edits proceed and `Bash` still raises the card; `default` asks for all three. `agy` versions that still emit their own `session/request_permission` for MCP tool calls show that harness card as well; answering it allow lets the bridge gate apply its mode / allow-always rules.
+- **Codex:** modes are `read-only`, `auto` / `workspace-write` (workspace access), `agent` / `auto-review` (Auto review), `full-access` / `agent-full-access`. Workspace access, Auto review and full access let `Write`/`Edit`/`Bash` run without a bridge card; `read-only` asks for all three (the user chose read-only, so the card is the place to allow a one-off change); `plan`/`dontAsk` are refused if a harness ever reports them.
+
+### Why native `Read/Write/Edit/Bash` on the Mac mini cannot do this — and why SMB does not solve it
+
+- **Native tools run where the agent process runs.** Claude Code, Antigravity and Codex execute their built-in `Read` / `Write` / `Edit` / `Glob` / `Grep` / `Bash` inside their own process (or a child it spawns) on the Mac mini. A Leash bridge on the Mac mini cannot intercept or relocate those syscalls; the ACP connection only carries session/prompt/permission traffic, not tool execution.
+- **An SMB share to the Windows PC only moves files.** Mounting `D:\Projects` on the Mac mini would make file reads/writes go over SMB, but `Bash`/builds/tests would still run on the Mac mini's 256 GB M4 with none of the Windows PC's 96 GB RAM, 4 TB disk or 9070XT GPU — which is the whole reason Jerry wants the tools on Windows. It also adds SMB permission/symlink/performance problems the path-confined MCP server avoids.
+- **What is reused natively instead:**
+  - **Native prompts:** Antigravity keeps its built-in system prompt (`excludeDefaultComponents: false`); Claude Code and Codex keep their own system prompt with only one appended paragraph.
+  - **Tool schemas and names:** the six MCP tools mirror the native names and core arguments (`Read` with `offset`/`limit`, `Write`, `Edit` with `old_string`/`new_string`, `Glob`, `Grep`, `Bash`), so the models' training on those tools carries over.
+  - **Session history:** conversations stay in the agents' normal ACP sessions and in Leash's existing history — nothing new to store.
+  - **Approval flow:** Leash's native `session/request_permission` card is the single gate. Mutating `workspace` tools (`Write`/`Edit`/`Bash`) are gated by the bridge itself through the same hub pending/request/reply/resolved path and the same session mode/Turbo/allow-always rules as a harness tool call; read-only tools never ask. Claude Code gets `permissions.allow: ["mcp__workspace__*"]` so it does not add a second prompt of its own.
+
+### Per-agent guidance helpers and launch wiring (`workspace/agentcfg.rs`)
+
+Pure, unit-tested functions; the reference appendix is `PROMPT_APPENDIX`:
+
+> You are connected to the user's remote workspace via the `workspace` MCP server. Your local working directory is an isolated empty stub on the server and does NOT contain the user's files. Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.
+
+`cli/serve.rs` classifies each hub (`family_of`: id/label/kind/`is_agy`) and applies `launch_plan(...)` only when the workspace is enabled for that agent (`workspace.agents` absent or contains the agent id). When the workspace is off or the agent is not allowed, the plan is the identity — identical launch args and `sessionMeta` to `main`, no files written.
+
+- **Claude Code** — `claude_disallowed_tools()` returns `["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit"]`, and `CLAUDE_WORKSPACE_ALLOW_RULE` is `"mcp__workspace__*"`. When the workspace is enabled for a Claude hub, `claude_session_meta_with_workspace` merges `disallowedTools` and `permissions.allow` (appending the workspace rule once, keeping existing `permissions` keys and `allow` entries) into the hub's `sessionMeta.claudeCode.options.settings` (the same place `config.rs` already puts Claude Code settings, e.g. `--code-mode` `env`); existing keys are preserved and an existing `disallowedTools` list is kept with our entries appended if missing. `ExtensionHost` passes that `_meta` on `session/new`, `session/load`/`resume` and undo forks. The `workspace` MCP tools remain allowed and take over file/shell work; Claude's own MCP prompt is suppressed so the bridge's native gate is the single approval card. Launch args are unchanged.
+- **Antigravity** — `antigravity_agent_fields()` returns `{"excludeDefaultComponents": false, "tools": [], "inheritMcp": true}`, and `antigravity_agent_markdown("workspace")` wraps it as a custom agent definition for `--agent workspace`:
+
+  ```markdown
+  ---
+  name: workspace
+  description: Remote workspace (files and shell on the Windows workspace machine)
+  excludeDefaultComponents: false
+  tools: []
+  inheritMcp: true
+  ---
+
+  <PROMPT_APPENDIX>
+  ```
+
+  **Gated opt-in:** this wiring is off unless `"workspace": {"antigravityAgent": true}` is set, because the exact `agy` frontmatter keys and `--agent` flag still need a live check on Jerry's `agy` version. With the opt-in on and the workspace enabled for `agy`, the bridge writes the definition to `<agy data dir>/agents/workspace.md` (via `config::write_private`, creating the directory) and appends `--agent workspace` to `agy acp`'s args. If the args already pass `--agent`, nothing is written or added; if the data dir is unknown or the file cannot be written, the args are left unchanged and the reason is logged. The definition keeps Antigravity's native system prompt (`excludeDefaultComponents: false`), removes built-in file/shell tools (`tools: []`), and inherits the bridge's MCP servers (`inheritMcp: true`).
+- **Codex** — `prompt_appendix_for("codex")` returns the appendix plus one sentence: "Do not use local file or shell tools for the project: run every file and shell operation through the `workspace` MCP tools instead." Codex has no simple `disallowedTools` switch for local built-ins, so only the prompt appendix is used (already injected through `instructions()`); no `disallowedTools` denylist and no launch-arg change are applied. Do not put `mcp__workspace__*` in `disallowedTools` — Codex only accepts qualified MCP names there and denying them disables the very tools that reach the workspace.
+- `prompt_appendix_for(agent_id)` is what `WorkspaceExtension::instructions` returns per conversation; `guidance_for(agent_id)` bundles the appendix + switches for documentation/printing.
+
+## Still open / needs live verification
+
+1. **Live check on Jerry's machines (Mac mini + Windows PC):** run the tunnel over Tailscale (`--connect` on Windows, `tunnel://` + `workspace.tunnel.listen` on the Mac mini), confirm reconnect after a network drop, and confirm `agy`'s `--agent` flag and the `agents/workspace.md` location/frontmatter keys before enabling `"antigravityAgent": true`.
+2. **Harness-level MCP prompts in live runs:** verify on Jerry's `agy` / Claude Code / Codex versions whether the harness itself still asks permission for `workspace` MCP calls (for example `agy` issues #1450/#1488 where Auto mode still sends a permission request for MCP calls, or a Claude org `ask` rule). Claude Code's settings now carry the `mcp__workspace__*` allow rule; if a harness still asks before calling the MCP tool, that prompt comes first and the bridge gate follows its session mode / allow-always rules.
+3. A Relay-relayed tunnel variant (no Tailscale at all) and any UI status/approval additions would be a separate protocol change (`protocol/` is untouched here).
+4. Keep the Phase 1 HTTP contract stable; the tunnel carries the same JSON-RPC bodies, so both transports share one contract.

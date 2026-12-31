@@ -82,8 +82,13 @@ impl Hub {
         };
         self.save_sent();
         self.broadcast(protocol::push("shell", &ShellPush { agent_id: self.id.clone(), session_id: sid.clone(), running: true }));
-        let r = self.run_helper(&["exec".into(), cwd, cmd.clone()], 140000, Some(&self.helper_or_local()), None)
-            .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e.message, "exitCode" => 1 });
+        let r = if let Some((peers, ws)) = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(&sid).map(|w| (p, w))) {
+            peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::Shell, Some(&ws.root), obj! { "command" => cmd.as_str() }, 140000, None)
+                .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e, "exitCode" => 1 })
+        } else {
+            self.run_helper(&["exec".into(), cwd, cmd.clone()], 140000, Some(&self.helper_or_local()), None)
+                .unwrap_or_else(|e| obj! { "stdout" => "", "stderr" => e.message, "exitCode" => 1 })
+        };
         let (input, output) = shell_transcript(&cmd, &r);
         let turn = {
             let mut st = self.lock();
@@ -273,6 +278,18 @@ impl Hub {
 
     pub fn browse(&self, params: &Value) -> RpcResult {
         let p: BrowseParams = params_of(params)?;
+        if let Some((peers, ws)) = p.session_id.as_deref()
+            .and_then(|sid| self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid).map(|w| (wp, w))))
+        {
+            let payload = match p.path.as_deref().filter(|s| !s.is_empty()) {
+                Some(path) => obj! { "path" => path },
+                None => obj! { "path" => ws.root.as_str() },
+            };
+            let raw = peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::Browse, Some(&ws.root), payload, 30000, None)
+                .map_err(RpcError::internal)?;
+            let r: BrowseResult = helper_answer(&raw, "workspace browse")?;
+            return Ok(protocol::to_value(&r));
+        }
         let p = p.path.unwrap_or_default();
         if self.helper.is_some() {
             let mut args = vec!["browse".to_string()];
@@ -308,6 +325,18 @@ impl Hub {
     /// whole file as `data` (downloads, inline images, QuickLook) or fails with -32007 past the 32 MB cap.
     pub fn read_file(&self, params: &Value) -> RpcResult {
         let p: ReadFileParams = params_of(params)?;
+        if let Some((peers, ws)) = p.session_id.as_deref()
+            .and_then(|sid| self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid).map(|w| (wp, w))))
+        {
+            let raw = peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::ReadFile, Some(&ws.root), protocol::to_value(&p), 120000, None)
+                .map_err(RpcError::internal)?;
+            if p.mode == Some(ReadFileMode::Base64) {
+                let r: FileData = helper_answer(&raw, "workspace readFile")?;
+                return Ok(protocol::to_value(&r));
+            }
+            let r: FileText = helper_answer(&raw, "workspace readFile")?;
+            return Ok(protocol::to_value(&r));
+        }
         let cwd = self.cwd_for(p.session_id.as_deref());
         if p.mode == Some(ReadFileMode::Base64) {
             if self.helper.is_some() {
@@ -354,6 +383,14 @@ impl Hub {
         const MAX_CHUNK: u64 = 4 * 1024 * 1024;
         let p: ReadFileChunkParams = params_of(params)?;
         if p.path.is_empty() { return Err(RpcError::new(-32602, "path required")); }
+        if let Some((peers, ws)) = p.session_id.as_deref()
+            .and_then(|sid| self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid).map(|w| (wp, w))))
+        {
+            let raw = peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::ReadFileChunk, Some(&ws.root), protocol::to_value(&p), 120000, None)
+                .map_err(RpcError::internal)?;
+            let r: FileChunk = helper_answer(&raw, "workspace readFileChunk")?;
+            return Ok(protocol::to_value(&r));
+        }
         let offset = p.offset.unwrap_or(0);
         let length = match p.length {
             None => DEFAULT_CHUNK,

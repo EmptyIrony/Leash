@@ -731,6 +731,19 @@ data class BridgeHost (
     val boot: String
 )
 
+/// Binding of a conversation to a desktop peer's local project directory (and optional MCP/Skill subset).
+/// Passed in `session/new` as `workspace` and carried back on [`SessionEntry`] and [`SessionCreatedPush`].
+@Serializable
+data class SessionWorkspaceRef (
+    val peerId: String,
+    val peerName: String? = null,
+    val root: String,
+    /// Optional subset of peer MCP server IDs enabled for this conversation; absent uses all advertised servers.
+    val mcpServers: List<String>? = null,
+    /// Optional subset of peer Skill names enabled for this conversation; absent uses all advertised skills.
+    val skills: List<String>? = null
+)
+
 /// A conversation a task or a coordinator moved on from.
 @Serializable
 data class ProjectPastSession (
@@ -1008,8 +1021,10 @@ data class Project (
     val tint: ProjectTint,
     /// The coordinator's agent, and its tasks' unless the user names another.
     val agent: String,
-    /// Its folder on that agent's computer.
+    /// Its folder on that agent's computer (or on `workspace`'s desktop peer when bound to a local workspace).
     val cwd: String,
+    /// Desktop local workspace binding when this project runs on a desktop client's local folder.
+    val workspace: SessionWorkspaceRef? = null,
     val coordinator: ProjectCoordinator,
     /// In the order they were started.
     val tasks: List<ProjectTask>,
@@ -1036,6 +1051,66 @@ data class ProjectsBoard (
     val updatedAt: Long
 )
 
+/// Operating system of a desktop workspace peer.
+@Serializable
+enum class WorkspacePeerPlatform(val string: String) {
+    @SerialName("macos")
+    Macos("macos"),
+    @SerialName("windows")
+    Windows("windows"),
+    @SerialName("linux")
+    Linux("linux"),
+}
+
+/// Summary of one tool exposed by a desktop peer's local MCP server.
+@Serializable
+data class WorkspaceMcpToolSummary (
+    val name: String,
+    val description: String? = null,
+    /// True when the MCP tool carries `annotations.readOnlyHint == true`.
+    val readOnly: Boolean? = null
+)
+
+/// One local MCP server advertised by a desktop workspace peer.
+@Serializable
+data class WorkspaceMcpServerInfo (
+    /// Stable identifier for the server (used as namespace prefix on tool names).
+    val id: String,
+    val name: String,
+    /// `"stdio"` or `"http"`.
+    val transport: String,
+    val toolCount: Long,
+    val tools: List<WorkspaceMcpToolSummary>? = null,
+    /// Last startup or discovery error, if the server failed to load.
+    val error: String? = null
+)
+
+/// One local Skill (`SKILL.md`) advertised by a desktop workspace peer.
+@Serializable
+data class WorkspaceSkillInfo (
+    val name: String,
+    val description: String,
+    /// Path to the skill's `SKILL.md` on the peer computer.
+    val path: String,
+    /// Where the skill was discovered (`"claude"`, `"agents"`, `"codex"`, `"project"`, `"custom"`).
+    val source: String
+)
+
+/// A desktop client acting as a local workspace host, as all clients see it in `BridgeInfo.workspaces` and `workspaces`.
+@Serializable
+data class WorkspacePeerSummary (
+    val peerId: String,
+    val name: String,
+    val platform: WorkspacePeerPlatform,
+    /// Home folder on the peer computer (for `~` shortening).
+    val home: String,
+    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    val roots: List<String>,
+    val mcpServers: List<WorkspaceMcpServerInfo>,
+    val skills: List<WorkspaceSkillInfo>,
+    val online: Boolean
+)
+
 /// The `ready` push (sent on connect, plus `pending`: the `request` pushes still waiting) and the `bridge/info` result.
 @Serializable
 data class BridgeInfo (
@@ -1047,6 +1122,8 @@ data class BridgeInfo (
     val team: BoardSnapshot? = null,
     /// The projects (`projects/*`); absent on a bridge without them.
     val projects: ProjectsBoard? = null,
+    /// Connected desktop local workspace peers; absent when none are registered.
+    val workspaces: List<WorkspacePeerSummary>? = null,
     /// A Mac with someone at it is connected: it alerts, the phones hold back.
     val desk: Boolean
 )
@@ -1122,6 +1199,7 @@ data class BridgeNotice (
 @Serializable
 data class BrowseParams (
     val path: String? = null,
+    val sessionId: String? = null,
     val agent: String? = null
 )
 
@@ -1734,6 +1812,8 @@ data class ProjectCreateParams (
     val agent: String,
     /// The agent's home when absent.
     val cwd: String? = null,
+    /// Bind this project (its coordinator and all tasks) to a desktop peer's local workspace.
+    val workspace: SessionWorkspaceRef? = null,
     val tint: ProjectTint? = null,
     /// The shared notes to start with (Markdown).
     val context: String? = null,
@@ -1938,6 +2018,8 @@ data class ProjectUpdateParams (
     val name: String? = null,
     val tint: ProjectTint? = null,
     val cwd: String? = null,
+    /// Updated desktop workspace binding (root, MCP servers, Skills) for tasks started from now on.
+    val workspace: SessionWorkspaceRef? = null,
     /// Task news reaches the coordinator on its own.
     val wakes: Boolean? = null
 )
@@ -2180,7 +2262,8 @@ data class ResolvedPush (
 data class SessionCreatedPush (
     val agentId: String,
     val sessionId: String,
-    val cwd: String? = null
+    val cwd: String? = null,
+    val workspace: SessionWorkspaceRef? = null
 )
 
 /// The Team thread a conversation belongs to.
@@ -2235,7 +2318,9 @@ data class SessionEntry (
     val markedUnread: Boolean,
     val thread: SessionThreadRef? = null,
     /// The project whose coordinator or task it is.
-    val project: SessionProjectRef? = null
+    val project: SessionProjectRef? = null,
+    /// Desktop peer workspace binding when this conversation works on a desktop client's local folder.
+    val workspace: SessionWorkspaceRef? = null
 )
 
 /// The `session_flags` push: Turbo (`bridge/setAutoApprove`) changed for a conversation.
@@ -2823,4 +2908,85 @@ data class UsageReport (
     val byModel: List<UsageModelRow>,
     val quotaWindows: List<QuotaWindowTelemetry>,
     val pricing: UsagePricingStatus
+)
+
+/// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
+/// WebSocket connection.
+@Serializable
+data class WorkspaceAnnounceFrame (
+    val enabled: Boolean,
+    val peerId: String,
+    val name: String,
+    val platform: WorkspacePeerPlatform,
+    val home: String,
+    val roots: List<String>,
+    val mcpServers: List<WorkspaceMcpServerInfo>,
+    val skills: List<WorkspaceSkillInfo>
+)
+
+/// The `workspace_cancel` push, to one desktop peer: abort an in-flight [`WorkspaceRequestPush`] (such as a running shell command).
+@Serializable
+data class WorkspaceCancelPush (
+    val id: String
+)
+
+/// What a [`WorkspaceRequestPush`] asks a desktop peer to execute.
+@Serializable
+enum class WorkspaceRequestKind(val string: String) {
+    /// Core confined workspace tool (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`).
+    @SerialName("workspaceTool")
+    WorkspaceTool("workspaceTool"),
+    /// Return full MCP `tools/list` definitions for the requested local MCP server(s).
+    @SerialName("mcpListTools")
+    McpListTools("mcpListTools"),
+    /// Invoke a tool on one local MCP server (`serverId`, `tool`, `arguments`).
+    @SerialName("mcpCallTool")
+    McpCallTool("mcpCallTool"),
+    /// Read a local Skill's `SKILL.md` (or a file inside that skill's directory).
+    @SerialName("readSkill")
+    ReadSkill("readSkill"),
+    /// Browse a folder on the peer (returns `BrowseResult`).
+    @SerialName("browse")
+    Browse("browse"),
+    /// Read a file on the peer for the Inspector (returns `FileText` or `FileData`).
+    @SerialName("readFile")
+    ReadFile("readFile"),
+    /// Stream a file chunk on the peer (returns `FileChunk`).
+    @SerialName("readFileChunk")
+    ReadFileChunk("readFileChunk"),
+    /// Execute a `!` shell command in the session's root on the peer.
+    @SerialName("shell")
+    Shell("shell"),
+    /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
+    @SerialName("worktree")
+    Worktree("worktree"),
+}
+
+/// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a
+/// [`WorkspaceResponseFrame`] of the same `id` within `timeoutMs`.
+@Serializable
+data class WorkspaceRequestPush (
+    val id: String,
+    val kind: WorkspaceRequestKind,
+    val root: String? = null,
+    /// JSON-encoded parameters for `kind`.
+    val payload: String,
+    val timeoutMs: Long
+)
+
+/// The `workspace_response` frame from a desktop peer answering a [`WorkspaceRequestPush`].
+@Serializable
+data class WorkspaceResponseFrame (
+    val id: String,
+    val ok: Boolean,
+    /// JSON-encoded result when `ok` is true.
+    val payload: String? = null,
+    /// Error detail when `ok` is false.
+    val error: String? = null
+)
+
+/// The `workspaces` push: current online desktop workspace peers connected to this bridge.
+@Serializable
+data class WorkspacesPush (
+    val peers: List<WorkspacePeerSummary>
 )

@@ -11,6 +11,8 @@ struct MacSidebarOutline {
         /// Where a new conversation in it starts.
         let agent: String
         let path: String
+        /// Non-nil when this folder belongs to a connected desktop peer's local workspace.
+        let workspace: SessionWorkspaceRef?
         fileprivate(set) var items: [SessionSummary]
         fileprivate(set) var isOpen = false
         /// The rows listed while it is open; `hidden` more wait behind "Show all".
@@ -73,7 +75,7 @@ struct MacSidebarOutline {
                     folders[i].items.append(s)
                 } else {
                     index[name.id] = folders.count
-                    folders.append(Folder(id: name.id, title: name.title, isGeneral: name.isGeneral, agent: s.agent, path: s.cwd, items: [s]))
+                    folders.append(Folder(id: name.id, title: name.title, isGeneral: name.isGeneral, agent: s.agent, path: s.cwd, workspace: s.workspace, items: [s]))
                 }
             }
         }

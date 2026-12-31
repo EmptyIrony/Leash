@@ -28,6 +28,9 @@ import dev.leash.personal.core.protocol.SessionRewoundPush
 import dev.leash.personal.core.protocol.SessionUnlockedPush
 import dev.leash.personal.core.protocol.TurnPush
 import dev.leash.personal.core.protocol.UpdatePush
+import dev.leash.personal.core.protocol.WorkspaceCancelPush
+import dev.leash.personal.core.protocol.WorkspaceRequestPush
+import dev.leash.personal.core.protocol.WorkspacesPush
 import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.delay
@@ -66,6 +69,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                     teamBoard = info.team,
                     teamBoardError = null,
                     projectsBoard = info.projects,
+                    workspacePeers = info.workspaces ?: emptyList(),
                     deskAttended = info.desk,
                     agents = agents,
                     quotas = quotas,
@@ -83,6 +87,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             turnStarts.keys.retainAll(running)
             hooks.requestsReconciled(pend.keys.toSet())
             refreshPendingCounts()
+            onBridgeReadyForWorkspace?.invoke()
             scope.launch { refreshSessions() }
             scope.launch { refreshQuota() }
             visitOutbox()
@@ -223,6 +228,9 @@ internal fun AppModel.handleMessage(m: JsonElement) {
             scope.launch { attach(st) }
         }
         "session_created" -> if (decodeOrReport<SessionCreatedPush>(m, "session_created push") != null) scope.launch { refreshSessions() }
+        "workspaces" -> decodeOrReport<WorkspacesPush>(m, "workspaces push")?.let { push -> set { copy(workspacePeers = push.peers) } }
+        "workspace_request" -> decodeOrReport<WorkspaceRequestPush>(m, "workspace_request push")?.let { req -> onWorkspaceRequest?.invoke(req) }
+        "workspace_cancel" -> decodeOrReport<WorkspaceCancelPush>(m, "workspace_cancel push")?.let { c -> onWorkspaceCancel?.invoke(c) }
         "read" -> decodeOrReport<SessionRead>(m, "read push")?.let(::applyRead)
         "sessions" -> {
             val list = decodeOrReport<SessionList>(m, "sessions push") ?: return

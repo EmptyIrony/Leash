@@ -184,6 +184,12 @@ pub struct HubOptions {
     pub update_agent: Option<UpdateAgentFn>,
     /// the helper run on this computer: [bun, flags…, .../remote/helper.mjs]
     pub local_helper: Vec<String>,
+    /// Optional replacement `session_meta` applied only to sessions where the `workspace` MCP extension actually
+    /// attached (so an agent that cannot accept bridge MCP servers — e.g. a remote/Docker adapter without MCP over
+    /// ACP — never gets its local tools disabled via `disallowedTools` without having the workspace tools).
+    pub workspace_session_meta: Option<Value>,
+    /// Shared desktop workspace peer registry (for per-session desktop workspace routing).
+    pub workspace_peers: Option<Arc<crate::workspace::WorkspacePeers>>,
 }
 
 impl Default for HubOptions {
@@ -197,6 +203,8 @@ impl Default for HubOptions {
             recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None, usage: None,
             prompt_cache: Default::default(), update_agent: None,
             local_helper: vec!["bun".into(), "helper.mjs".into()],
+            workspace_session_meta: None,
+            workspace_peers: None,
         }
     }
 }
@@ -258,6 +266,8 @@ pub struct Core {
     pub agent_cwd: String,
     pub max_events: usize,
     pub session_meta: Option<Value>,
+    pub workspace_session_meta: Option<Value>,
+    pub workspace_peers: Option<Arc<crate::workspace::WorkspacePeers>>,
     pub helper: Option<Vec<String>>,
     pub local_helper: Vec<String>,
     pub max_listed: usize,
@@ -498,6 +508,8 @@ impl Hub {
             };
             Core {
                 id: o.id, label: o.label, home: o.home, agent_cwd: o.agent_cwd, max_events: o.max_events, session_meta: o.session_meta,
+                workspace_session_meta: o.workspace_session_meta,
+                workspace_peers: o.workspace_peers,
                 helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
                 locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode, on_orchestrator_change: o.on_orchestrator_change,
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork,
@@ -614,7 +626,8 @@ impl Hub {
 
     /// Standalone use (tests / one agent, no Router): just this agent, no Team.
     pub fn info(&self) -> BridgeInfo {
-        BridgeInfo { bridge: self.bridge_host(), agents: vec![self.agent_summary()], running: self.running_ids(), team: None, projects: None, desk: false }
+        let workspaces = self.workspace_peers.as_ref().map(|p| p.peers()).filter(|v| !v.is_empty());
+        BridgeInfo { bridge: self.bridge_host(), agents: vec![self.agent_summary()], running: self.running_ids(), team: None, projects: None, workspaces, desk: false }
     }
 
     /// The apps' form of a waiting permission / elicitation request (`ready`'s and `bridge/attach`'s `pending`): a

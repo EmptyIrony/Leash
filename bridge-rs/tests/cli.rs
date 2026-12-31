@@ -91,8 +91,9 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     // SIGTERM: a clean shutdown
     #[cfg(unix)]
     {
-        unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-        unsafe { kill(child.0.id() as i32, 15); }
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+        kill(Pid::from_raw(child.0.id() as i32), Signal::SIGTERM).unwrap();
         let rest: Vec<String> = std::iter::from_fn(|| lines.recv_timeout(Duration::from_secs(20)).ok()).collect();
         assert!(rest.iter().any(|l| l.contains("shutting down")), "{:?}", rest);
         assert!(child.0.wait().unwrap().success());

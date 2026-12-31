@@ -33,6 +33,9 @@ class DesktopShell(
     /** Dictation into the composers (ios MacVoiceInput.shared). */
     val voice = DesktopVoiceInput(scope)
 
+    /** Local workspace host: shares this computer's folders, MCP servers and Skills with bridge-hosted agents. */
+    val localWorkspace = dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceController(model, scope, autoBind = coldIgnition)
+
     /** Brings the window back from the tray (the Mac's openWindow(id: "main")). */
     var showWindow: () -> Unit = {}
     /** Opens the Settings window (Ctrl+,). */

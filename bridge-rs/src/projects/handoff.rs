@@ -15,7 +15,7 @@ use crate::protocol::*;
 use crate::rt;
 
 /// A hand-over under way.
-struct Move { pid: String, tid: String, from: Hub, to: Hub, sid: String, old_cwd: String, cwd: String, isolation: ProjectIsolation, question: String, at: u64 }
+struct Move { pid: String, tid: String, from: Hub, to: Hub, sid: String, old_cwd: String, cwd: String, workspace: Option<SessionWorkspaceRef>, isolation: ProjectIsolation, question: String, at: u64 }
 
 impl Projects {
     /// Where an agent works when `from` works in `dir`; `given`: what the user or the coordinator said. The bool: that is
@@ -33,27 +33,32 @@ impl Projects {
     pub(super) fn hand_off(&self, p: ProjectTaskHandoffParams) -> RpcResult {
         let (pid, tid) = (p.project_id.as_str(), p.task_id.as_str());
         let mut st = self.lock();
-        let home = { let p = self.open(&mut st, pid)?; (p.agent.clone(), p.cwd.clone()) };
+        let (home, proj_ws) = { let p = self.open(&mut st, pid)?; ((p.agent.clone(), p.cwd.clone()), p.workspace.clone()) };
         let t = self.open_task(&mut st, pid, tid)?;
         if t.moving() { return Err(moving()); }
         let from = t.task.agent.clone();
         if from == p.to { return Err(RpcError::of(-32046, CallProblem::new(CallFailure::AlreadyHolds).agent(&p.to), format!("{} has it already", self.label(&p.to)))); }
         let to = self.hub(&p.to)?;
-        // its worktree goes along on the same computer (or back to it)
-        let tree = t.tree.clone().filter(|w| t.tree_is_active() && (w.agent == p.to || same_computer(&self.hubs, &w.agent, &p.to)));
+        // its worktree goes along on the same computer (or on the same desktop workspace peer)
+        let tree = t.tree.clone().filter(|w| t.tree_is_active() && (w.peer_id.is_some() || w.agent == p.to || same_computer(&self.hubs, &w.agent, &p.to)));
         let (cwd, isolation, learned) = match tree {
             Some(w) => (w.cwd, ProjectIsolation::Worktree, false),
+            None if proj_ws.is_some() => {
+                let dir = p.cwd.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(String::from).unwrap_or_else(|| home.1.clone());
+                (dir, ProjectIsolation::Shared, false)
+            }
             None => {
                 let at = if t.homeless() || t.task.isolation == ProjectIsolation::Worktree { (home.0.as_str(), home.1.as_str()) } else { (from.as_str(), t.cwd.as_str()) };
                 let (dir, learned) = self.folder_for((&home.0, &home.1), at, &to, p.cwd.as_deref())?;
                 (dir, ProjectIsolation::Shared, learned)
             }
         };
+        let target_ws = proj_ws.map(|ws| SessionWorkspaceRef { root: cwd.clone(), ..ws });
         let question = clip_str(p.question.as_deref().unwrap_or(""), 2000);
         let writer = self.hubs.get(&from).filter(|h| h.agent_state() == "ready" && t.briefed && !t.homeless()).cloned();
         match (writer, t.task.session_id.clone()) {
             (Some(h), Some(sid)) => {
-                let m = Move { pid: pid.into(), tid: tid.into(), from: h, to, sid, old_cwd: t.cwd.clone(), cwd, isolation, question, at: rt::now_ms() };
+                let m = Move { pid: pid.into(), tid: tid.into(), from: h, to, sid, old_cwd: t.cwd.clone(), cwd, workspace: target_ws, isolation, question, at: rt::now_ms() };
                 t.task.handoff = Some(ProjectHandoff { to: p.to.clone(), at: m.at });
                 t.marked = false;
                 if !t.waits_for_answer() { t.stand(ProjectTaskStatus::Working, None); }
@@ -83,7 +88,7 @@ impl Projects {
 
     fn run_hand_off(&self, m: Move) {
         let key = self.lock().key.clone();
-        let near = m.isolation == ProjectIsolation::Worktree || same_computer(&self.hubs, &m.from.id, &m.to.id);
+        let near = m.workspace.is_some() || m.isolation == ProjectIsolation::Worktree || same_computer(&self.hubs, &m.from.id, &m.to.id);
         let ask = note_request(&m.to.label, &m.question, near, false);
         let text = wrap(&key, &ProjectNote { kind: ProjectNoteKind::Handoff, events: None }, &ask, if m.question.is_empty() { &m.to.label } else { &m.question });
         let note = self.asker.ask(&m.from, &m.sid, &text, self.timing.note_ms, Some(&m.old_cwd));
@@ -101,7 +106,9 @@ impl Projects {
             }
         }
         let note = clip_str(&note.unwrap_or_default(), MAX_TEXT);
-        let made = self.hub(&m.to.id).and_then(|h| h.new_session(Some(&self.client), obj! { "cwd" => m.cwd.as_str() })).map(|r| r.get("sessionId").to_js_string());
+        let mut req = obj! { "cwd" => m.cwd.as_str() };
+        if let Some(ws) = &m.workspace { req.set("workspace", to_value(ws)); }
+        let made = self.hub(&m.to.id).and_then(|h| h.new_session(Some(&self.client), req)).map(|r| r.get("sessionId").to_js_string());
         let mut st = self.lock();
         let Some(p) = st.project(&m.pid) else { return };
         let archived = p.archived();

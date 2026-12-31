@@ -204,12 +204,20 @@ struct SessionSummary: Identifiable, Hashable {
     var thread: String? = nil
     /// The project whose coordinator or task it is.
     var project: SessionProjectRef? = nil
+    /// Desktop local workspace binding when this conversation works on a desktop client's local folder.
+    var workspace: SessionWorkspaceRef? = nil
+
+    var isLocalWorkspace: Bool { workspace != nil }
 
     var displayTitle: String {
         if let t = title, !t.isEmpty { return t }
         return String(localized: "Conversation \(String(id.prefix(8)))")
     }
-    var folderName: String { (cwd as NSString).lastPathComponent }
+    var folderName: String {
+        let trimmed = cwd.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+        guard !trimmed.isEmpty else { return "" }
+        return trimmed.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? trimmed
+    }
 
     /// True when `path` is Leash's task worktree root (`~/.leash/worktrees`) or inside it.
     static func isTaskWorktreePath(_ path: String) -> Bool {
@@ -249,11 +257,11 @@ extension SessionSummary {
 
     /// A listed conversation (the `sessions` push, session/list) as the screens keep it.
     init(_ e: SessionEntry) {
-        self.init(id: e.sessionId, agent: e.agent, cwd: e.cwd ?? "", title: e.title,
+        self.init(id: e.sessionId, agent: e.agent, cwd: e.workspace?.root ?? e.cwd ?? "", title: e.title,
                   updatedAt: e.updatedAt.flatMap { Self.iso.date(from: $0) ?? Self.isoNoFrac.date(from: $0) },
                   running: e.running || e.subagents > 0, pendingCount: e.pending, lockedBy: e.lockedBy, lastStopReason: e.stopReason,
                   turnEndedAt: Self.date(e.turnEndedAt), seenAt: Self.date(e.seenAt), markedUnread: e.markedUnread,
-                  threadId: e.thread?.id, thread: e.thread?.title, project: e.project)
+                  threadId: e.thread?.id, thread: e.thread?.title, project: e.project, workspace: e.workspace)
     }
 }
 

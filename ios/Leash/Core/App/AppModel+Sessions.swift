@@ -350,14 +350,17 @@ extension AppModel {
     }
 
     /// `phoneUse`: the agent of this conversation can operate this iPhone (PhoneUse.swift); decided here, for good.
-    func newSession(cwd: String, agent: String = "agy", phoneUse: Bool = false) async throws -> String {
+    /// `workspace`: bind this conversation to a connected desktop peer's local project directory instead of the bridge host.
+    func newSession(cwd: String, agent: String = "agy", phoneUse: Bool = false, workspace: SessionWorkspaceRef? = nil) async throws -> String {
         var params: [String: JSON] = ["cwd": .string(cwd), "agent": .string(agent)]
         if phoneUse { params["phoneUse"] = .bool(true) }
+        if let workspace { params["workspace"] = try JSON(encoding: workspace) }
         let r = try await link.call("session/new", .object(params), timeout: 120)
         guard let id = r["sessionId"]?.string else { throw BridgeError(code: -3, message: "agent returned no session id") }
         if r["phoneUse"]?.bool == true { notePhoneUse(id, true) }
+        let effectiveCwd = workspace?.root ?? cwd
         let s = store(for: id)
-        s.cwd = cwd
+        s.cwd = effectiveCwd
         s.agent = agent
         s.epoch = r["epoch"]?.string
         s.lastSeq = r["lastSeq"]?.int ?? 0
@@ -368,7 +371,7 @@ extension AppModel {
         // a list that arrived meanwhile may have it already
         if !sessions.contains(where: { $0.id == id }) {
             withAnimation(Motion.layout) {
-                sessions.insert(SessionSummary(id: id, agent: agent, cwd: cwd, title: nil, updatedAt: Date(), running: false, pendingCount: 0), at: 0)
+                sessions.insert(SessionSummary(id: id, agent: agent, cwd: effectiveCwd, title: nil, updatedAt: Date(), running: false, pendingCount: 0, workspace: workspace), at: 0)
             }
         }
         return id

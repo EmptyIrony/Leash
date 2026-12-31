@@ -91,10 +91,11 @@ pub struct ProjectsOptions {
     pub broadcast: BroadcastFn,
     pub places: Places,
     pub timing: Timing,
+    pub workspace_peers: Option<Arc<crate::workspace::WorkspacePeers>>,
 }
 
 impl ProjectsOptions {
-    pub fn new(hubs: Vec<Hub>) -> Self { ProjectsOptions { hubs, dir: None, log: Arc::new(|_| {}), broadcast: Arc::new(|_| {}), places: Places::default(), timing: Timing::default() } }
+    pub fn new(hubs: Vec<Hub>) -> Self { ProjectsOptions { hubs, dir: None, log: Arc::new(|_| {}), broadcast: Arc::new(|_| {}), places: Places::default(), timing: Timing::default(), workspace_peers: None } }
 }
 
 pub struct St {
@@ -129,6 +130,7 @@ pub struct ProjectsCore {
     broadcast: BroadcastFn,
     places: Places,
     timing: Timing,
+    workspace_peers: Option<Arc<crate::workspace::WorkspacePeers>>,
     /// the stand-in client the bridge's own prompts go out as
     client: ClientRef,
     asker: Asker,
@@ -163,9 +165,10 @@ fn moving() -> RpcError { busy("the task is being started, handed on or merged; 
 impl Projects {
     pub fn new(o: ProjectsOptions) -> Projects {
         let client = Client::internal(PROJECT_CLIENT);
+        let workspace_peers = o.workspace_peers.or_else(|| o.hubs.iter().find_map(|h| h.workspace_peers.clone()));
         let p = Projects(Arc::new(ProjectsCore {
             hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
-            dir: o.dir, log_fn: o.log, broadcast: o.broadcast, places: o.places, timing: o.timing, asker: Asker::new(client.clone()), client,
+            dir: o.dir, log_fn: o.log, broadcast: o.broadcast, places: o.places, timing: o.timing, workspace_peers, asker: Asker::new(client.clone()), client,
             notices: Mutex::new(None),
             st: Mutex::new(St { projects: vec![], unread: vec![], key: crate::crypto::random_hex(6), by_session: HashMap::new(), reports: HashMap::new(), sent: None, push_timer: None, save_timer: None, step_timer: None }),
             saving: Mutex::new(()), git: Mutex::new(()),

@@ -251,7 +251,7 @@ extension SampleProjects {
         let total = ProjectStats(turns: sum(\.turns), tools: sum(\.tools), activeMs: tasks.reduce(0) { $0 + $1.stats.activeMs }, files: sum(\.files), adds: sum(\.adds),
                                  dels: sum(\.dels), commits: sum(\.commits), checksPassed: sum(\.checksPassed), checksFailed: sum(\.checksFailed))
         let notesInfo = context ?? ProjectContextInfo(revision: 4, chars: notes.count, preview: "目标：这周五前提审，不带已知的卡死问题。", updatedAt: updated, by: .coordinator)
-        return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd,
+        return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd, workspace: nil,
                        coordinator: ProjectCoordinator(sessionId: nil, since: created, running: running, pending: 0, step: step, contextUsed: 68_000, contextSize: 200_000,
                                                        crowded: false, earlier: [], error: nil),
                        tasks: tasks, counts: ProjectCounts(working: count(.working), waiting: count(.waitingOnYou), review: count(.readyForReview), done: count(.done)),

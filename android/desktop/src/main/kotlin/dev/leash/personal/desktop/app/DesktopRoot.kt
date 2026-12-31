@@ -50,6 +50,7 @@ import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.shell_back_help
 import dev.leash.personal.desktop.res.shell_forward_help
 import dev.leash.personal.desktop.res.shell_toggle_sidebar_help
+import dev.leash.personal.desktop.projects.DesktopProjectsView
 import dev.leash.personal.desktop.sidebar.DesktopSidebar
 import dev.leash.personal.desktop.team.DesktopTeamView
 import dev.leash.personal.desktop.ui.Desk
@@ -196,6 +197,7 @@ private fun Detail(shell: DesktopShell) {
     val sel = nav.selection
     when {
         DesktopNavigation.isTeamArea(sel) -> DesktopTeamView()
+        DesktopNavigation.isProjectsArea(sel) -> DesktopProjectsView()
         DesktopNavigation.isUsage(sel) -> DesktopUsageWorkspace()
         // one chat host across the selection: a switch hands it the next conversation
         sel != null -> DesktopChatHost(sessionId = sel, openSession = { nav.select(it) })

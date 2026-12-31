@@ -18,6 +18,11 @@ pub fn session_entry(item: &Value) -> Option<SessionEntry> {
         id: id.to_string(), name: p.get("name").as_str().unwrap_or("").to_string(), task_id: text(p.get("taskId")),
         earlier: p.get("earlier").truthy(), archived: p.get("archived").truthy(),
     });
+    let workspace = if l.get("workspace").is_object() {
+        crate::protocol::from_value(l.get("workspace")).ok()
+    } else {
+        None
+    };
     Some(SessionEntry {
         session_id: sid.to_string(),
         agent: l.get("agent").as_str().unwrap_or("").to_string(),
@@ -35,6 +40,7 @@ pub fn session_entry(item: &Value) -> Option<SessionEntry> {
         marked_unread: l.get("markedUnread").truthy(),
         thread,
         project,
+        workspace,
     })
 }
 

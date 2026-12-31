@@ -15,7 +15,7 @@ use super::calls::params_of;
 use crate::rt::{self, Deferred};
 use std::collections::HashSet;
 
-fn mode_option(config_options: &Value) -> Value {
+pub(super) fn mode_option(config_options: &Value) -> Value {
     config_options.items().iter().find(|o| o.get("category").as_str() == Some("mode") || o.get("id").as_str() == Some("mode")).cloned().unwrap_or(Value::Null)
 }
 
@@ -83,15 +83,39 @@ impl Hub {
         let phone_use = params.get("phoneUse").truthy();
         let team_thread = params.get("teamThread").truthy();
         let project = params.get("projectCoordinator").as_str().map(String::from);
+        let workspace: Option<crate::protocol::SessionWorkspaceRef> = if params.get("workspace").is_object() {
+            let mut ws: crate::protocol::SessionWorkspaceRef = protocol::from_value(params.get("workspace"))
+                .map_err(|e| RpcError::new(-32602, format!("invalid workspace: {}", e)))?;
+            if ws.peer_id.trim().is_empty() || ws.root.trim().is_empty() {
+                return Err(RpcError::new(-32602, "workspace requires non-empty peerId and root"));
+            }
+            if ws.peer_name.is_none() {
+                ws.peer_name = self.workspace_peers.as_ref().and_then(|p| p.peer(&ws.peer_id)).map(|p| p.name);
+            }
+            Some(ws)
+        } else {
+            None
+        };
         let mut rest = params.clone();
         rest.remove("phoneUse");
         rest.remove("teamThread");
         rest.remove("projectCoordinator");
-        let cwd = if rest.get("cwd").truthy() { rest.get("cwd").to_js_string() } else { self.home.clone() };
+        rest.remove("workspace");
+        // For a desktop peer workspace, the project root lives on the desktop PC (e.g. D:\Projects\App), not on the
+        // agent host (e.g. Linux Docker). Start the agent in its own home directory so ACP session/new always succeeds,
+        // while the workspace binding carries the true desktop root.
+        let agent_cwd = if workspace.is_some() {
+            self.home.clone()
+        } else if rest.get("cwd").truthy() {
+            rest.get("cwd").to_js_string()
+        } else {
+            self.home.clone()
+        };
+        let display_cwd = workspace.as_ref().map(|w| w.root.clone()).unwrap_or_else(|| agent_cwd.clone());
         if phone_use && !phone_use_ok { return Err(RpcError::of(-32601, CallProblem::unsupported(&self.id, AgentFeature::PhoneUse), format!("{} cannot use an MCP server that Leash serves (it has no MCP over ACP)", self.label))); }
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
         let client_id = client.map(|c| c.wire_id());
-        let ext = self.extensions_for(&cwd, None, team_thread, project.as_deref(), client_id.as_deref())?;
+        let ext = self.extensions_for(&agent_cwd, None, team_thread, project.as_deref(), client_id.as_deref(), workspace.as_ref())?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
             if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
             if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }
@@ -100,15 +124,18 @@ impl Hub {
         if let Some(p) = &phone { mcp.push(p.clone()); }
         mcp.extend(ext.get("mcpServers").items().iter().cloned());
         rest.set("mcpServers", mcp);
-        rest.set("cwd", cwd.as_str());
-        let call = { let st = self.lock(); self.with_session_meta(self.with_prompts(&st, rest, ext.get("prompts"))) };
+        rest.set("cwd", agent_cwd.as_str());
+        let call = { let st = self.lock(); self.with_session_meta_for(self.with_prompts(&st, rest, ext.get("prompts")), &ext) };
         let r = match agent.call("session/new", call, 0) { Ok(r) => r, Err(e) => { drop_all(&phone, &ext); return Err(e); } };
         let sid = r.get("sessionId").to_js_string();
         if let Some(p) = &phone { self.phone.bind(p.get("serverId").str_or_empty(), &sid); }
         if let Some(e) = &self.extensions { if !ext.is_null() { e.bind(ext.get("ids"), &sid); } }
+        if let (Some(peers), Some(ws)) = (&self.workspace_peers, &workspace) {
+            peers.bind_session(&sid, ws.clone());
+        }
         {
             let mut st = self.lock();
-            let s = self.session_mut(&mut st, &sid, Some(&cwd));
+            let s = self.session_mut(&mut st, &sid, Some(&agent_cwd));
             s.config_options = r.get("configOptions").clone();
             s.modes = r.get("modes").clone();
             // Fresh session created by this bridge starts at $0.0 cumulative wire cost.
@@ -139,7 +166,12 @@ impl Hub {
                 }
             });
         }
-        self.broadcast(protocol::push("session_created", &SessionCreatedPush { agent_id: self.id.clone(), session_id: sid.clone(), cwd: Some(cwd.clone()) }));
+        self.broadcast(protocol::push("session_created", &SessionCreatedPush {
+            agent_id: self.id.clone(),
+            session_id: sid.clone(),
+            cwd: Some(display_cwd),
+            workspace: workspace.clone(),
+        }));
         let _ = view;
         let st = self.lock();
         let s = st.sessions.get(&sid).unwrap();
@@ -150,6 +182,7 @@ impl Hub {
         out.set("lastSeq", s.seq);
         out.set("phoneUse", phone.is_some());
         out.set("extensions", if ext.is_null() { Value::Array(vec![]) } else { ext.get("names").clone() });
+        if let Some(ws) = workspace { out.set("workspace", protocol::to_value(&ws)); }
         Ok(out)
     }
 
@@ -434,13 +467,14 @@ impl Hub {
     /// session/load (or resume). A conversation created with Phone Use keeps its "phone" server across reloads (its tools
     /// would be gone without) and one created with extensions keeps theirs, with the same bindings.
     fn load(&self, agent: &AcpProcess, sid: &str, cwd: &str, caps: &Value) -> RpcResult<()> {
-        let ext = self.extensions_for(cwd, Some(sid), false, None, None)?;
+        let ext = self.extensions_for(cwd, Some(sid), false, None, None, None)?;
         let phone_use = { let st = self.lock(); Core::phone_use(&st) };
         let mut mcp: Vec<Value> = if phone_use { self.phone.declarations(sid) } else { vec![] };
         mcp.extend(ext.get("mcpServers").items().iter().cloned());
         let method = if caps.get("loadSession").truthy() { "session/load" } else if caps.at(&["sessionCapabilities", "resume"]).truthy() { "session/resume" } else { "" };
         if method.is_empty() { return Err(RpcError::of(-32003, CallProblem::new(CallFailure::CannotResume).agent(&self.id), "agent cannot load or resume sessions")); }
-        let params = self.with_session_meta(obj! { "sessionId" => sid, "cwd" => cwd, "mcpServers" => mcp });
+        let agent_cwd = if self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid)).is_some() { self.home.as_str() } else { cwd };
+        let params = self.with_session_meta_for(obj! { "sessionId" => sid, "cwd" => agent_cwd, "mcpServers" => mcp }, &ext);
         let drop_ext = || if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } };
         let with = { let st = self.lock(); self.with_prompts(&st, params.clone(), ext.get("prompts")) };
         let r = match agent.call(method, with, 0) {

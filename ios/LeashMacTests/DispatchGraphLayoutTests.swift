@@ -362,7 +362,7 @@ final class DispatchGraphLayoutTests: XCTestCase {
         func proj(_ id: String, _ tasks: [ProjectTask], name: String = "Leash 1.4 发布", tint: ProjectTint = .indigo,
                   agent: String = "claude", cwd: String = "/Users/me/Leash", step: String = "正在推进 1.4 发布清单") -> Project {
             let c = { (s: ProjectTaskStatus) in tasks.filter { $0.status == s }.count }
-            return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd,
+            return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd, workspace: nil,
                            coordinator: ProjectCoordinator(sessionId: "c1", since: liveAt(120), running: true, pending: 0,
                                                            step: step, contextUsed: 42_000, contextSize: 200_000, crowded: false, earlier: [], error: nil),
                            tasks: tasks, counts: ProjectCounts(working: c(.working), waiting: c(.waitingOnYou), review: c(.readyForReview), done: c(.done)),

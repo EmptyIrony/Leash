@@ -95,6 +95,17 @@ private struct MacProjectTitleButton: View {
                 .font(Theme.MacFont.meta.monospacedDigit())
                 .foregroundStyle(Theme.textSecondary)
                 .lineLimit(1)
+            if let ws = project.workspace {
+                let online = AppModel.shared.workspacePeers.contains { $0.peerId == ws.peerId && $0.online }
+                HStack(spacing: 3) {
+                    Circle().fill(online ? Theme.success : Theme.attention).frame(width: 6, height: 6)
+                    Image(systemName: "desktopcomputer").font(.system(size: 10)).foregroundStyle(Theme.textSecondary)
+                    Text(verbatim: ws.peerName ?? ws.peerId).font(Theme.MacFont.meta).foregroundStyle(Theme.textSecondary).lineLimit(1)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Theme.bgSunken, in: Capsule())
+            }
         }
         .padding(.leading, 2)
     }

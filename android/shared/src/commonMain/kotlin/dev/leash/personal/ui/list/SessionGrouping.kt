@@ -1,11 +1,19 @@
 package dev.leash.personal.ui.list
 
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.protocol.SessionWorkspaceRef
 
-/** A folder's conversations in the list: one section per agent and working directory. */
-data class FolderGroup(val id: String, val agent: String, val folder: String, val items: List<SessionSummary>) {
+/** A folder's conversations in the list: one section per agent and working directory (and desktop peer, when local). */
+data class FolderGroup(
+    val id: String,
+    val agent: String,
+    val folder: String,
+    val items: List<SessionSummary>,
+    val workspace: SessionWorkspaceRef? = null,
+) {
     companion object {
-        fun id(agent: String, folder: String) = "$agent|$folder"
+        fun id(agent: String, folder: String, peerId: String? = null) =
+            if (peerId != null) "$agent|peer:$peerId|$folder" else "$agent|$folder"
     }
 }
 
@@ -52,14 +60,14 @@ object SessionGrouping {
         val map = LinkedHashMap<String, MutableList<SessionSummary>>()
         for (s in filtered) {
             if (s.pendingCount > 0 || s.running || s.id in runningIds) continue
-            val k = FolderGroup.id(s.agent, s.cwd)
+            val k = FolderGroup.id(s.agent, s.cwd, s.workspace?.peerId)
             if (k !in map) order += k
             map.getOrPut(k) { mutableListOf() } += s
         }
         return order.mapNotNull { k ->
             val items = map[k] ?: return@mapNotNull null
             val first = items.firstOrNull() ?: return@mapNotNull null
-            FolderGroup(k, first.agent, first.cwd, items)
+            FolderGroup(k, first.agent, first.cwd, items, first.workspace)
         }
     }
 
@@ -75,7 +83,8 @@ object SessionGrouping {
     /** Section title for a working folder; the agent's home directory is "General". Returns (title, isGeneral). */
     fun folderTitle(folder: String, home: String?): Pair<String, Boolean> {
         val general = folder.isEmpty() || folder == home
-        return (if (general) "General" else folder.trimEnd('/').substringAfterLast('/')) to general
+        val name = folder.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+        return (if (general) "General" else name.ifEmpty { folder }) to general
     }
 
     /** First launch: only the folder with the newest conversation starts open. */

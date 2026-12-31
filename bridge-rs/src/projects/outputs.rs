@@ -135,9 +135,11 @@ impl PlaceScope {
         hubs: &HashMap<String, Hub>, places: &Places, all_projects: &[ProjRec], p: &ProjRec, t: &TaskRec, agent: &str,
     ) -> PlaceScope {
         let hub = hubs.get(agent);
-        let local = hub.is_some_and(|h| !h.remote);
-        let home = hub.map(|h| h.home.clone()).filter(|h| !h.is_empty());
-        let same_host = |other: &str| other == agent || same_computer(hubs, other, agent);
+        let peer_ws = p.workspace.is_some();
+        let my_peer = p.workspace.as_ref().map(|w| w.peer_id.as_str());
+        let local = !peer_ws && hub.is_some_and(|h| !h.remote);
+        let home = if peer_ws { None } else { hub.map(|h| h.home.clone()).filter(|h| !h.is_empty()) };
+        let same_host = |other: &str| peer_ws || other == agent || same_computer(hubs, other, agent);
 
         let mut raw_allowed = Vec::new();
         let mut raw_base: Option<String> = None;
@@ -199,6 +201,7 @@ impl PlaceScope {
 
         let mut excluded = Vec::new();
         for proj in all_projects {
+            if proj.workspace.as_ref().map(|w| w.peer_id.as_str()) != my_peer { continue; }
             for other in &proj.tasks {
                 if proj.id == p.id && other.id() == t.id() { continue; }
                 let other_agent = other.tree.as_ref().map(|tr| tr.agent.as_str()).unwrap_or(other.task.agent.as_str());

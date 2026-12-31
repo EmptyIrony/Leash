@@ -257,17 +257,29 @@ private fun AppModel.pageMissed(e: Exception, askedAt: Long) {
     if (code == BridgeError.CLOSED || code == BridgeError.TIMEOUT) pageSize.missed(Clock.now() - askedAt, timedOut = code == BridgeError.TIMEOUT)
 }
 
-internal suspend fun AppModel.newSessionImpl(cwd: String, agent: String): String {
-    val r = link.call("session/new", jsonObj("cwd" to cwd, "agent" to agent), 120_000)
+internal suspend fun AppModel.newSessionImpl(
+    cwd: String,
+    agent: String,
+    workspace: dev.leash.personal.core.protocol.SessionWorkspaceRef? = null,
+): String {
+    val fields = linkedMapOf<String, kotlinx.serialization.json.JsonElement>(
+        "cwd" to JsonPrimitive(cwd),
+        "agent" to JsonPrimitive(agent),
+    )
+    if (workspace != null) {
+        fields["workspace"] = workspace.toProtocolJson()
+    }
+    val r = link.call("session/new", JsonObject(fields), 120_000)
     val id = r["sessionId"].string ?: throw BridgeError(-3, "agent returned no session id", issue = Issue.NoSessionId)
+    val effectiveCwd = workspace?.root ?: cwd
     val st = store(id)
-    st.cwd = cwd
+    st.cwd = effectiveCwd
     st.agent = agent
     st.epoch = r["epoch"].string
     st.lastSeq = r["lastSeq"].int ?: 0
     st.setConfigOptions(r["configOptions"])
     st.setModes(r["modes"])
     st.attached = true
-    set { if (sessions.any { it.id == id }) this else copy(sessions = listOf(SessionSummary(id, agent, cwd, null, Clock.now(), false, 0)) + sessions) }
+    set { if (sessions.any { it.id == id }) this else copy(sessions = listOf(SessionSummary(id, agent, effectiveCwd, null, Clock.now(), false, 0, workspace = workspace)) + sessions) }
     return id
 }

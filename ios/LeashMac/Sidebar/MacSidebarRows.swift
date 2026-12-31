@@ -97,6 +97,7 @@ struct MacConversationRow: View {
 /// A folder: the parent of its conversations. Semibold and in the primary colour, one step left of them.
 struct MacSidebarFolderRow: View {
     let folder: MacSidebarOutline.Folder
+    var peerOnline = true
     let unread: Bool
     let creating: Bool
     let canCreate: Bool
@@ -108,12 +109,37 @@ struct MacSidebarFolderRow: View {
 
     private var offersNew: Bool { hovered && canCreate && !creating }
 
+    private var iconName: String {
+        if folder.workspace != nil { return "desktopcomputer" }
+        return folder.isGeneral ? "tray.fill" : "folder.fill"
+    }
+
+    private var iconTint: Color {
+        if folder.workspace != nil {
+            return peerOnline ? Theme.accent.opacity(0.92) : Theme.textTertiary
+        }
+        return folder.isGeneral ? Theme.textSecondary : Theme.accent.opacity(0.88)
+    }
+
     var body: some View {
         MacSidebarRow(title: Text(verbatim: folder.title), weight: .semibold, selected: false, selectionNS: selectionNS, action: onToggle) {
-            MacSidebarSymbol(name: folder.isGeneral ? "tray.fill" : "folder.fill",
-                             tint: folder.isGeneral ? Theme.textSecondary : Theme.accent.opacity(0.88))
+            MacSidebarSymbol(name: iconName, tint: iconTint)
         } trailing: {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                if let ws = folder.workspace {
+                    if !peerOnline {
+                        Circle().fill(Theme.attention.opacity(0.85)).frame(width: 6, height: 6)
+                            .help(Text("\(ws.peerName ?? ws.peerId) is offline"))
+                    }
+                    if let peerName = ws.peerName, !peerName.isEmpty, !offersNew {
+                        Text(verbatim: peerName)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 68, alignment: .trailing)
+                    }
+                }
                 if unread, !folder.isOpen {
                     Circle().fill(Theme.accent).frame(width: 6, height: 6)
                         .accessibilityLabel(Text("Unread"))

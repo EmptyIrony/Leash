@@ -18922,6 +18922,486 @@
           }
         }
       }
+    },
+    "%lld MCP": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个 MCP"
+          }
+        }
+      }
+    },
+    "%lld Skills": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个 Skills"
+          }
+        }
+      }
+    },
+    "Add Folder…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加目录…"
+          }
+        }
+      }
+    },
+    "Add MCP Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加 MCP 服务器"
+          }
+        }
+      }
+    },
+    "Add Server…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加服务器…"
+          }
+        }
+      }
+    },
+    "Add Skills Folder": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加技能目录"
+          }
+        }
+      }
+    },
+    "Allow Folder": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许目录"
+          }
+        }
+      }
+    },
+    "Allowed Folders": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许访问的目录"
+          }
+        }
+      }
+    },
+    "Announcing…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在注册…"
+          }
+        }
+      }
+    },
+    "Any folder you pick when starting a conversation is allowed.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留空时允许访问新建对话中选择的任意本机目录。"
+          }
+        }
+      }
+    },
+    "Arguments (space-separated)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数（空格分隔）"
+          }
+        }
+      }
+    },
+    "Cloud": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云端"
+          }
+        }
+      }
+    },
+    "Cloud projects on your bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "云端（Bridge）上的原有项目完全不受影响。新建对话时可自由切换本机项目或云端项目。"
+          }
+        }
+      }
+    },
+    "Command": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "命令"
+          }
+        }
+      }
+    },
+    "Computer Name": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备名称"
+          }
+        }
+      }
+    },
+    "Configure…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置…"
+          }
+        }
+      }
+    },
+    "Edit MCP Server": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑 MCP 服务器"
+          }
+        }
+      }
+    },
+    "Enable Local Workspace": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用本机工作区"
+          }
+        }
+      }
+    },
+    "Enabled Skills are indexed for local workspace sessions and read on demand via ReadSkill.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已启用的本机技能会在本机工作区会话中建立索引，触发时通过 ReadSkill 按需读取。"
+          }
+        }
+      }
+    },
+    "Endpoint URL": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务地址 URL"
+          }
+        }
+      }
+    },
+    "Environment (KEY=VALUE, one per line)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "环境变量（每行 KEY=VALUE）"
+          }
+        }
+      }
+    },
+    "Expose local project folders, MCP servers, and Skills to agents running on your bridge over the existing connection.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过现有连接将本机项目目录、本地 MCP 服务器与 Skills 暴露给运行在 Bridge 上的 Agent。"
+          }
+        }
+      }
+    },
+    "Headers (Key: Value, one per line)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求头（每行 Key: Value）"
+          }
+        }
+      }
+    },
+    "Import from Claude": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 Claude 导入"
+          }
+        }
+      }
+    },
+    "Import servers from Claude Code or add stdio / HTTP MCP endpoints to expose them to bridge-hosted agents.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可从 Claude Code 一键导入，或手动添加 stdio / HTTP MCP 供云端 Agent 调用。"
+          }
+        }
+      }
+    },
+    "Imported %lld MCP server(s)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导入 %lld 个 MCP 服务器"
+          }
+        }
+      }
+    },
+    "Local": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机"
+          }
+        }
+      }
+    },
+    "Local MCP Servers": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机 MCP 服务器"
+          }
+        }
+      }
+    },
+    "Local Skills": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机 Skills"
+          }
+        }
+      }
+    },
+    "Local Workspace": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机工作区"
+          }
+        }
+      }
+    },
+    "Mutating local MCP tools ask for your approval through Leash's native permission cards.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "具有写入或副作用的本机 MCP 工具会通过 Leash 原生权限卡片请求你的审批。"
+          }
+        }
+      }
+    },
+    "Mutating local MCP tools ask for your approval through Leash’s native permission cards.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "具有写入或副作用的本机 MCP 工具会通过 Leash 原生权限卡片请求你的审批。"
+          }
+        }
+      }
+    },
+    "No SKILL.md files found in the configured folders.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在已配置的目录中未找到 SKILL.md 文件。"
+          }
+        }
+      }
+    },
+    "No local MCP servers configured": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未配置本机 MCP 服务器"
+          }
+        }
+      }
+    },
+    "No new MCP servers found in ~/.claude.json": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 ~/.claude.json 中未发现新的 MCP 服务器"
+          }
+        }
+      }
+    },
+    "Online · Connected to bridge": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在线 · 已连接到 Bridge"
+          }
+        }
+      }
+    },
+    "Rescan": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新扫描"
+          }
+        }
+      }
+    },
+    "Restricts local workspace sessions to folders inside this list.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅允许本机工作区会话访问以下目录中的项目。"
+          }
+        }
+      }
+    },
+    "Shell": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端 Shell"
+          }
+        }
+      }
+    },
+    "Skill Directories": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "技能扫描目录"
+          }
+        }
+      }
+    },
+    "Streamable HTTP": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Streamable HTTP"
+          }
+        }
+      }
+    },
+    "This Computer": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机"
+          }
+        }
+      }
+    },
+    "Transport": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "传输协议"
+          }
+        }
+      }
+    },
+    "Type a folder path above or choose a folder on %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在上方输入路径，或选择 %@ 上的本机目录。"
+          }
+        }
+      }
+    },
+    "Waiting for bridge connection": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待连接到 Bridge"
+          }
+        }
+      }
+    },
+    "Expose a local stdio or Streamable HTTP MCP server to bridge-hosted agents": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将本机 stdio 或 Streamable HTTP MCP 服务暴露给桥接端代理"
+          }
+        }
+      }
+    },
+    "%lld MCP · %lld Skills": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 个 MCP · %lld 个 Skills"
+          }
+        }
+      }
+    },
+    "Tasks and git worktrees run locally on %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "子任务和 git worktree 将在 %@ 本机运行。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

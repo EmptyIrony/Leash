@@ -761,7 +761,7 @@ impl Hub {
 
         let call = {
             let st = self.lock();
-            self.with_session_meta(self.with_prompts(&st, fork_params, ext.get("prompts")))
+            self.with_session_meta_for(self.with_prompts(&st, fork_params, ext.get("prompts")), &ext)
         };
         let forked = match agent.call("session/fork", call, 30000) {
             Ok(r) => r,
@@ -884,8 +884,18 @@ impl Hub {
             (parent_cfg, parent_modes, snap)
         };
 
+        let inherited_ws = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(sid));
+        if let (Some(peers), Some(ws)) = (&self.workspace_peers, &inherited_ws) {
+            peers.bind_session(&new_sid, ws.clone());
+        }
+        let display_cwd = inherited_ws.as_ref().map(|w| w.root.clone()).unwrap_or_else(|| cwd.to_string());
         self.sync_session_options(agent, &new_sid, &parent_config_options, &parent_modes);
-        self.broadcast(protocol::push("session_created", &SessionCreatedPush { agent_id: self.id.clone(), session_id: new_sid.clone(), cwd: Some(cwd.to_string()) }));
+        self.broadcast(protocol::push("session_created", &SessionCreatedPush {
+            agent_id: self.id.clone(),
+            session_id: new_sid.clone(),
+            cwd: Some(display_cwd),
+            workspace: inherited_ws,
+        }));
 
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));

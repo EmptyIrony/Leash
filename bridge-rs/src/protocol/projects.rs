@@ -4,7 +4,7 @@
 //! asked for one at a time (`projects/context`, `projects/task`, `projects/report`). The coordinator's own chat is an
 //! ordinary conversation (`bridge/attach`, `session/prompt` with its `sessionId`).
 
-use super::{BoardProblem, BoardWork, Count, Millis, TeamAttachment, TeamImage};
+use super::{BoardProblem, BoardWork, Count, Millis, SessionWorkspaceRef, TeamAttachment, TeamImage};
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
@@ -332,8 +332,11 @@ pub struct Project {
     pub tint: ProjectTint,
     /// The coordinator's agent, and its tasks' unless the user names another.
     pub agent: String,
-    /// Its folder on that agent's computer.
+    /// Its folder on that agent's computer (or on `workspace`'s desktop peer when bound to a local workspace).
     pub cwd: String,
+    /// Desktop local workspace binding when this project runs on a desktop client's local folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
     pub coordinator: ProjectCoordinator,
     /// In the order they were started.
     pub tasks: Vec<ProjectTask>,
@@ -591,6 +594,9 @@ pub struct ProjectCreateParams {
     /// The agent's home when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Bind this project (its coordinator and all tasks) to a desktop peer's local workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint: Option<ProjectTint>,
     /// The shared notes to start with (Markdown).
@@ -612,6 +618,9 @@ pub struct ProjectUpdateParams {
     pub tint: Option<ProjectTint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Updated desktop workspace binding (root, MCP servers, Skills) for tasks started from now on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
     /// Task news reaches the coordinator on its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wakes: Option<bool>,

@@ -127,7 +127,7 @@ private fun FolderBrowser(sessionId: String) {
         val p = path ?: return@LaunchedEffect
         error = null
         try {
-            result = model.browse(p, store.agent)
+            result = model.browse(p, store.agent, sessionId = store.sessionId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
