@@ -38,8 +38,8 @@ impl Projects {
                 .ok_or_else(|| RpcError::internal("workspace peers not configured on this bridge"))?;
             let op = args.first().and_then(|s| s.strip_prefix("worktree-")).unwrap_or("");
             let rest: Vec<Value> = args.iter().skip(1).map(|a| Value::from(*a)).collect();
-            return peers.call_peer(pid, WorkspaceRequestKind::Worktree, root, obj! { "op" => op, "args" => rest }, GIT_TIMEOUT_MS, None)
-                .map_err(RpcError::internal);
+            return peers.call_peer_typed(pid, WorkspaceRequestKind::Worktree, root, obj! { "op" => op, "args" => rest }, GIT_TIMEOUT_MS, None)
+                .map_err(crate::workspace::PeerCallError::into_rpc_error);
         }
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         h.run_helper(&args, GIT_TIMEOUT_MS, Some(&h.helper_or_local()), None)

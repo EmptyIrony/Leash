@@ -33,7 +33,7 @@ mod tests;
 
 pub use client::RemoteWorkspaceClient;
 pub use ext::WorkspaceExtension;
-pub use peer::{LocalMcpExtension, WorkspacePeers, LOCAL_MCP_SERVER};
+pub use peer::{LocalMcpExtension, PeerCallError, WorkspacePeers, LOCAL_MCP_SERVER};
 pub use server::WorkspaceServer;
 pub use settings::{agent_enabled, workspace_setting, TunnelConfig, WorkspaceConfig, WorkspaceSetting};
 

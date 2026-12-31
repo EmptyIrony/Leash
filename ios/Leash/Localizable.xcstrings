@@ -13679,6 +13679,16 @@
         }
       }
     },
+    "The desktop workspace computer is offline. Open Leash there with Local Workspace enabled.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面工作区电脑离线，请在该电脑上打开 Leash 并开启本地工作区。"
+          }
+        }
+      }
+    },
     "The bridge is shutting down.": {
       "localizations": {
         "zh-Hans": {
@@ -13775,6 +13785,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 不能使用 Phone Use。"
+          }
+        }
+      }
+    },
+    "%@ cannot use a remote workspace.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不能使用远程工作区。"
           }
         }
       }

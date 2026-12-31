@@ -231,7 +231,7 @@ impl Extension for WorkspaceExtension {
         if Self::is_peer_binding(binding) {
             let peer_id = binding.get("peerId").str_or_empty();
             let root = binding.get("root").str_or_empty();
-            let peer = self.peers.as_ref().and_then(|p| p.peer(peer_id));
+            let peer = self.peers.as_ref().and_then(|p| p.peer_or_cached(peer_id));
             let peer_name = peer.as_ref().map(|p| p.name.as_str())
                 .or_else(|| binding.get("peerName").as_str())
                 .unwrap_or(peer_id);
@@ -249,7 +249,7 @@ impl Extension for WorkspaceExtension {
             let mut tools = super::default_tool_definitions();
             let peer_id = binding.get("peerId").str_or_empty();
             let has_skills = self.peers.as_ref()
-                .and_then(|p| p.peer(peer_id))
+                .and_then(|p| p.peer_or_cached(peer_id))
                 .map(|p| !filter_skills(&p.skills, Self::allowed_skills(binding).as_deref()).is_empty())
                 .unwrap_or(false);
             if has_skills {

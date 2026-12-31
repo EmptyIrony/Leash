@@ -285,8 +285,8 @@ impl Hub {
                 Some(path) => obj! { "path" => path },
                 None => obj! { "path" => ws.root.as_str() },
             };
-            let raw = peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::Browse, Some(&ws.root), payload, 30000, None)
-                .map_err(RpcError::internal)?;
+            let raw = peers.call_peer_typed(&ws.peer_id, protocol::WorkspaceRequestKind::Browse, Some(&ws.root), payload, 30000, None)
+                .map_err(crate::workspace::PeerCallError::into_rpc_error)?;
             let r: BrowseResult = helper_answer(&raw, "workspace browse")?;
             return Ok(protocol::to_value(&r));
         }
@@ -328,8 +328,8 @@ impl Hub {
         if let Some((peers, ws)) = p.session_id.as_deref()
             .and_then(|sid| self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid).map(|w| (wp, w))))
         {
-            let raw = peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::ReadFile, Some(&ws.root), protocol::to_value(&p), 120000, None)
-                .map_err(RpcError::internal)?;
+            let raw = peers.call_peer_typed(&ws.peer_id, protocol::WorkspaceRequestKind::ReadFile, Some(&ws.root), protocol::to_value(&p), 120000, None)
+                .map_err(crate::workspace::PeerCallError::into_rpc_error)?;
             if p.mode == Some(ReadFileMode::Base64) {
                 let r: FileData = helper_answer(&raw, "workspace readFile")?;
                 return Ok(protocol::to_value(&r));
@@ -386,8 +386,8 @@ impl Hub {
         if let Some((peers, ws)) = p.session_id.as_deref()
             .and_then(|sid| self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid).map(|w| (wp, w))))
         {
-            let raw = peers.call_peer(&ws.peer_id, protocol::WorkspaceRequestKind::ReadFileChunk, Some(&ws.root), protocol::to_value(&p), 120000, None)
-                .map_err(RpcError::internal)?;
+            let raw = peers.call_peer_typed(&ws.peer_id, protocol::WorkspaceRequestKind::ReadFileChunk, Some(&ws.root), protocol::to_value(&p), 120000, None)
+                .map_err(crate::workspace::PeerCallError::into_rpc_error)?;
             let r: FileChunk = helper_answer(&raw, "workspace readFileChunk")?;
             return Ok(protocol::to_value(&r));
         }

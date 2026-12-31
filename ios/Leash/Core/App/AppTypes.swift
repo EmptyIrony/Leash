@@ -110,6 +110,7 @@ extension CallProblem {
             case .sideQuestions: return String(localized: "\(agent) cannot answer side questions.")
             case .nativeUpdate: return String(localized: "\(agent) cannot update itself.")
             case .phoneUse, nil: return String(localized: "\(agent) cannot use Phone Use.")
+            case .workspace: return String(localized: "\(agent) cannot use a remote workspace.")
             }
         case .cannotResume: return String(localized: "\(agent) cannot open earlier conversations.")
         case .unknownAgent: return String(localized: "The bridge has no agent called \(agent).")
@@ -147,6 +148,7 @@ extension CallProblem {
         case .taskBusy: return String(localized: "The task is starting or changing hands. Try again in a moment.")
         case .worktreeUnmerged: return String(localized: "The worktree has work that is not merged yet.")
         case .mergeConflict: return String(localized: "The branch does not merge cleanly. Nothing was changed.")
+        case .workspaceOffline: return String(localized: "The desktop workspace computer is offline. Open Leash there with Local Workspace enabled.")
         }
     }
 }

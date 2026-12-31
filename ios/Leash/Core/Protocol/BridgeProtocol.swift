@@ -1733,6 +1733,8 @@ enum CallFailure: String, Codable, Hashable, Sendable {
     /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
     /// changed.
     case mergeConflict
+    /// Desktop workspace peer is offline or disconnected.
+    case workspaceOffline
 }
 
 /// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
@@ -1765,6 +1767,8 @@ enum AgentFeature: String, Codable, Hashable, Sendable {
     case nativeUpdate
     /// Use an MCP server Leash serves (Phone Use).
     case phoneUse
+    /// Attach a remote or desktop workspace via MCP.
+    case workspace
 }
 
 /// Why the agent would not rewind (`rewindRefused`).

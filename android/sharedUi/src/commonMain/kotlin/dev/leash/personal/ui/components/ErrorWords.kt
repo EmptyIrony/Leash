@@ -79,6 +79,8 @@ import dev.leash.personal.ui.res.call_unsupported_fork_midway
 import dev.leash.personal.ui.res.call_unsupported_native_update
 import dev.leash.personal.ui.res.call_unsupported_orchestrator
 import dev.leash.personal.ui.res.call_unsupported_phone_use
+import dev.leash.personal.ui.res.call_unsupported_workspace
+import dev.leash.personal.ui.res.call_workspace_offline
 import dev.leash.personal.ui.res.call_unsupported_side_questions
 import dev.leash.personal.ui.res.call_unsupported_steering
 import dev.leash.personal.ui.res.call_unsupported_turbo
@@ -231,6 +233,7 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
                     AgentFeature.SideQuestions -> Res.string.call_unsupported_side_questions
                     AgentFeature.NativeUpdate -> Res.string.call_unsupported_native_update
                     AgentFeature.PhoneUse, null -> Res.string.call_unsupported_phone_use
+                    AgentFeature.Workspace -> Res.string.call_unsupported_workspace
                 },
                 agent,
             )
@@ -265,6 +268,7 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             // Projects are on the Apple apps only so far
             CallFailure.NoProject, CallFailure.NoTask, CallFailure.NoReport, CallFailure.ProjectArchived, CallFailure.ContextChanged,
             CallFailure.TaskBusy, CallFailure.WorktreeUnmerged, CallFailure.MergeConflict -> s(Res.string.call_projects_elsewhere)
+            CallFailure.WorkspaceOffline -> s(Res.string.call_workspace_offline)
         }
     }
 
@@ -355,6 +359,8 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             Res.string.call_unsupported_side_questions,
             Res.string.call_unsupported_native_update,
             Res.string.call_unsupported_phone_use,
+            Res.string.call_unsupported_workspace,
+            Res.string.call_workspace_offline,
             Res.string.call_rewind_busy,
             Res.string.call_rewind_background,
             Res.string.call_rewind_provider,

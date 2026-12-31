@@ -62,6 +62,7 @@
     <string name="call_agent_restarted">Agent 重启了，请再试一次。</string>
     <string name="call_agent_exited">Agent 已停止，等它运行后再试。</string>
     <string name="call_timed_out">电脑太久没有回应。</string>
+    <string name="call_workspace_offline">桌面工作区电脑离线，请在该电脑上打开 Leash 并开启本地工作区。</string>
     <string name="call_bridge_stopping">Bridge 正在关闭。</string>
     <string name="call_cannot_resume">%1$s 无法打开之前的对话。</string>
     <string name="call_unknown_agent">Bridge 上没有叫 %1$s 的 agent。</string>
@@ -74,6 +75,7 @@
     <string name="call_unsupported_side_questions">%1$s 不支持旁路提问。</string>
     <string name="call_unsupported_native_update">%1$s 不支持自行更新。</string>
     <string name="call_unsupported_phone_use">%1$s 不能使用 Phone Use。</string>
+    <string name="call_unsupported_workspace">%1$s 不能使用远程工作区。</string>
     <string name="call_rewind_busy">Agent 正忙，请等这一轮结束。</string>
     <string name="call_rewind_background">后台任务或子 agent 还在运行。</string>
     <string name="call_rewind_provider">Agent 拒绝回退这个对话。</string>

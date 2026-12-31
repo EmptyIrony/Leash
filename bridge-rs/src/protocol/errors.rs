@@ -107,6 +107,8 @@ pub enum CallFailure {
     /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
     /// changed.
     MergeConflict,
+    /// Desktop workspace peer is offline or disconnected.
+    WorkspaceOffline,
 }
 
 /// What an agent cannot do (`unsupported`).
@@ -130,6 +132,8 @@ pub enum AgentFeature {
     NativeUpdate,
     /// Use an MCP server Leash serves (Phone Use).
     PhoneUse,
+    /// Attach a remote or desktop workspace via MCP.
+    Workspace,
 }
 
 /// Why the agent would not rewind (`rewindRefused`).
