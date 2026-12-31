@@ -1122,6 +1122,82 @@ class AppModelTest {
         assertTrue(r.link.callsOf("bridge/noticed").isEmpty())
     }
 
+    @Test fun attendedDesktopAlertsOffScreenEvenWhenBridgeBroadcastsDeskAttendedAndNotInFront() = runTest {
+        val r = Rig(this)
+        r.hooks.alertRequests = true
+        r.hooks.alertTurnEnds = true
+        r.model.deskChanged(true, null)
+        connect(r)
+        // The bridge broadcasts {op: "desk", attended: true} to every client, including this desktop.
+        r.link.emit(jsonObj("op" to "desk", "attended" to true)); runCurrent()
+        assertTrue(r.state.deskAttended)
+        assertEquals(true, r.state.localDeskAttended)
+        assertTrue(r.state.alertsHere)
+
+        // Backgrounded while user is at this PC: one alert per event.
+        r.model.activityChanged(appActive = false, inView = false); runCurrent()
+        r.link.emit(permission("claude:1", "a")); runCurrent()
+        assertEquals(listOf("claude:1" to true), r.hooks.requests)
+        r.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
+        assertEquals(listOf("a"), r.hooks.turnAlerts)
+        assertEquals(2, r.link.callsOf("bridge/noticed").size)
+
+        // In front at this PC: silent.
+        r.model.activityChanged(appActive = true, inView = true); runCurrent()
+        r.link.emit(permission("claude:2", "a")); runCurrent()
+        r.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        r.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
+        assertEquals(listOf("claude:1" to true, "claude:2" to false), r.hooks.requests)
+        assertEquals(listOf("a"), r.hooks.turnAlerts)
+        assertEquals(2, r.link.callsOf("bridge/noticed").size)
+    }
+
+    @Test fun lockedOrAsleepDesktopStaysQuietWhilePhoneFollowsBridgeDeskAttended() = runTest {
+        // Desktop locked / display asleep: never alerts locally even when bridge says desk=false.
+        val desk = Rig(this)
+        desk.hooks.alertRequests = true
+        desk.hooks.alertTurnEnds = true
+        connect(desk)
+        for (why in listOf("locked", "display asleep")) {
+            desk.model.deskChanged(false, why)
+            desk.model.activityChanged(appActive = true, inView = false); runCurrent()
+            assertFalse("$why: desktop must not alert", desk.state.alertsHere)
+            desk.link.emit(permission("claude:$why", "a")); runCurrent()
+            desk.link.emit(turnFrame("sessionId" to "a", "running" to true))
+            desk.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
+        }
+        assertTrue(desk.hooks.requests.all { !it.second })
+        assertTrue(desk.hooks.turnAlerts.isEmpty())
+        assertTrue(desk.link.callsOf("bridge/noticed").isEmpty())
+
+        // Phone (never calls deskChanged): alerts when no desk is attended, stays quiet when one is.
+        val phone = Rig(this)
+        phone.hooks.alertRequests = true
+        phone.hooks.alertTurnEnds = true
+        connect(phone)
+        assertNull(phone.state.localDeskAttended)
+        assertTrue(phone.state.alertsHere)
+
+        phone.link.emit(jsonObj("op" to "desk", "attended" to true)); runCurrent()
+        assertFalse(phone.state.alertsHere)
+        phone.link.emit(permission("claude:quiet", "a")); runCurrent()
+        phone.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        phone.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
+        assertEquals(listOf("claude:quiet" to false), phone.hooks.requests)
+        assertTrue(phone.hooks.turnAlerts.isEmpty())
+        assertTrue(phone.link.callsOf("bridge/noticed").isEmpty())
+
+        phone.link.emit(jsonObj("op" to "desk", "attended" to false)); runCurrent()
+        assertTrue(phone.state.alertsHere)
+        phone.link.emit(permission("claude:alert", "a")); runCurrent()
+        phone.link.emit(turnFrame("sessionId" to "a", "running" to true))
+        phone.link.emit(turnFrame("sessionId" to "a", "running" to false, "stopReason" to "end_turn", "agentId" to "claude")); runCurrent()
+        assertEquals(listOf("claude:quiet" to false, "claude:alert" to true), phone.hooks.requests)
+        assertEquals(listOf("a"), phone.hooks.turnAlerts)
+        assertEquals(2, phone.link.callsOf("bridge/noticed").size)
+    }
+
     @Test fun readyTellsTheHooksWhichRequestsStillWait() = runTest {
         val r = Rig(this)
         connect(r, readyFrame(pending = listOf(permission("claude:1", "a"))))

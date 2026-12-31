@@ -226,4 +226,38 @@ class ProjectAlertPolicyTest {
         assertEquals(1, r.hooks.turnAlerts.size)
         assertEquals("s-task-1", r.hooks.turnAlerts.single().first)
     }
+
+    @Test fun attendedDesktopSignalsOnceFromCoordinatorAndStaysQuietWhenLockedOrInFront() = runTest {
+        val r = Rig(this)
+        r.model.deskChanged(true, null)
+        connect(r, board(project(tasks = listOf(task("t1", ProjectTaskStatus.Working))))); runCurrent()
+        r.link.emit(jsonObj("op" to "desk", "attended" to true)); runCurrent()
+
+        // Sub-task turn end stays silent; coordinator turn end alerts once.
+        emitTurn(r, "s-task-1", true); runCurrent()
+        emitTurn(r, "s-task-1", false, stopReason = "end_turn"); runCurrent()
+        assertTrue(r.hooks.turnAlerts.isEmpty())
+
+        emitTurn(r, "s-coord", true); runCurrent()
+        emitTurn(r, "s-coord", false, stopReason = "end_turn"); runCurrent()
+        assertEquals(1, r.hooks.turnAlerts.size)
+        assertEquals("s-coord", r.hooks.turnAlerts.single().first)
+
+        // In front: coordinator turn end and request stay silent.
+        r.model.activityChanged(appActive = true, inView = true); runCurrent()
+        emitTurn(r, "s-coord", true); runCurrent()
+        emitTurn(r, "s-coord", false, stopReason = "end_turn"); runCurrent()
+        assertEquals(1, r.hooks.turnAlerts.size)
+
+        // Locked PC: fallback project alert and coordinator turn end both stay silent.
+        r.model.activityChanged(appActive = false, inView = false)
+        r.model.deskChanged(false, "locked"); runCurrent()
+        emitProjects(r, board(project(
+            tasks = listOf(task("t1", ProjectTaskStatus.WaitingOnYou, statusAt = 2000, wait = ProjectTaskWait(ProjectWaitReason.Failed, 2000, null, "err"))),
+            wakesEnabled = false,
+        ))); runCurrent()
+        emitTurn(r, "s-coord", true); runCurrent()
+        emitTurn(r, "s-coord", false, stopReason = "end_turn"); runCurrent()
+        assertEquals(1, r.hooks.turnAlerts.size)
+    }
 }

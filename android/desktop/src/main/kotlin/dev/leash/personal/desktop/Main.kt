@@ -52,6 +52,12 @@ fun main(args: Array<String>) {
     System.err.println("Leash desktop pid=" + ProcessHandle.current().pid())
     val app = DesktopApp(demo = "--demo" in args)
     val shell = app.shell
+    // Seed desktop presence before connecting so alertsHere knows this is a desktop from the first frame.
+    val initialAway = DeskPresence.reasonAway()
+    app.model.deskChanged(
+        initialAway == null && isTraySupported,
+        initialAway?.log ?: if (isTraySupported) null else NOTIFICATIONS_OFF,
+    )
     app.start()
     application {
         val windowState = rememberWindowState(size = savedSize(app.prefs), position = savedPosition(app.prefs))

@@ -193,8 +193,13 @@ data class AppState(
     val bridgeHome: String? = null,
     val bridgeHostname: String? = null,
     val bridgePlatform: String? = null,
-    /** True when an attended desktop client (Mac) is currently watching the bridge, so phone alerts stay quiet. */
+    /** True when an attended desktop client (Mac or Windows) is currently watching the bridge, so phone alerts stay quiet. */
     val deskAttended: Boolean = false,
+    /**
+     * On a desktop client, whether someone is currently at THIS computer (set via [AppModel.deskChanged]);
+     * null on a phone, which follows the bridge's [deskAttended] instead.
+     */
+    val localDeskAttended: Boolean? = null,
     val imageInput: Boolean = false,
     val sessions: List<SessionSummary> = emptyList(),
     val sessionsLoading: Boolean = false,
@@ -249,7 +254,12 @@ data class AppState(
 ) {
     val isConfigured: Boolean get() = useDemo || (host.isNotEmpty() && token.isNotEmpty())
     val isConnected: Boolean get() = connection == LinkState.Connected
-    val alertsHere: Boolean get() = !deskAttended
+    /**
+     * Whether this device posts local notifications while off screen (ios AppModel.alertsHere):
+     * a desktop alerts while someone is at THIS computer (locked/asleep stays quiet so the phone alerts);
+     * a phone alerts unless an attended desktop is watching the bridge.
+     */
+    val alertsHere: Boolean get() = localDeskAttended ?: !deskAttended
     /** something still goes on at the bridge (a turn, with its subagents, or a request): what leaving the app stays connected for */
     val hasWork: Boolean get() = running.isNotEmpty() || pending.isNotEmpty()
     /** at least one agent can take work */
