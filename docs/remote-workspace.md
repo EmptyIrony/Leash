@@ -94,19 +94,20 @@ A command in the foreground and `BashOutput` with `wait` take up to 10 minutes, 
 - **Claude Code through claude-agent-acp** (MCP over ACP: Claude on another computer). The adapter serves the bridge's servers to Claude Code as HTTP on 127.0.0.1 and sends the headers of an answer only with the first notification or the result. Claude Code gives up on a request without headers after **60 s** (`The operation timed out.`), and on a tool call without progress after **5 minutes** (`sent no response or progress for 300s; aborting`). So the bridge sends `notifications/progress` every 15 s while it works on a call (`hub/working.rs`), for all servers that it serves this way: this one, `local_mcp`, the project's, the team's and the phone's. Stop still ends the call at once.
 - **Any agent through the stdio relay** (agents on the bridge's own computer). The relay passes no progress on. Claude Code gives up on a silent stdio server after 30 minutes, and does not tell the server. The bridge ends a call 10 s before that.
 - **Codex** gives up after **300 s**, with a cancel. Progress does not extend it.
-- **Antigravity** gives up after **180 s** by its documentation. What it does with progress, and whether it sends a cancel, is not known.
+- **Antigravity** gives up after **180 s**, with a cancel (`notifications/cancelled`, `context deadline exceeded`). Progress does not extend it.
 
 For Codex and Antigravity (`ext/patience.rs`) the bridge cancels a call of its own servers 10 s earlier (after 290 s and 170 s), which withdraws an open approval card and stops the command. The workspace's tools stay another 10 s below that (280 s and 160 s): the descriptions of `Bash.timeout` and `BashOutput.wait` name that number, a longer value is shortened to what is left after the approval, and `BashOutput` answers "still running" in time instead of failing. When the user has not answered in time, or so late that less than 10 s are left for a command in the foreground, nothing runs and the agent is told to ask again when they can answer.
 
 **Nothing runs for a call whose caller is gone.** A cancel withdraws the card; an answer that crosses it is looked at once more before anything goes to the computer.
 
-Measured on 2026-12-31 with claude-agent-acp 0.119.0, Claude Code 2.1.353 and codex 0.172.0, against a scripted model and an MCP server whose tool answers late:
+Measured on 2026-12-31 with claude-agent-acp 0.119.0, Claude Code 2.1.353, codex 0.172.0 and agy 1.6.7, against a scripted model / MCP server whose tool answers late:
 
 - Claude over ACP, no message: fails at 60.0 s, `$/cancel_request` reaches the bridge at the same moment. One progress after 1 s or after 50 s: a call of 90 s gets through, one after 1 s even carried a call of 330 s (the 5 minutes seem to be looked at only every 30 s). Progress every 20 s: 610 s get through. `session/cancel` with progress going on: cancelled at once.
 - `MCP_TOOL_TIMEOUT` or `MCP_TIMEOUT` of 700 s in the adapter's environment, no message: 90 s get through; with the first, 330 s fail at 300 s. When that second limit strikes (shortened to 20 s with `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`), **no cancel is sent**: a card answered later would have run the command for nobody. That is why the bridge sends progress and sets no variable. A timeout in the `acp` server declaration is ignored by the adapter.
 - Claude over stdio: 90 s without a message get through; the same silent limit, shortened to 20 s, sends no `notifications/cancelled` either.
 - Codex over stdio, with and without progress every 20 s: fails at 300.0 s, with `notifications/cancelled`.
-- Read, not measured: the 30 minutes for stdio (Claude Code's documentation) and everything about Antigravity (https://antigravity.google/docs/mcp).
+- Antigravity (`agy` 1.6.7) over stdio, with and without progress every 15 s (using its `_meta.progressToken`): fails at 180.0 s (`timed out after 3m0s: context deadline exceeded`), with `notifications/cancelled`.
+- Read, not measured: the 30 minutes for Claude Code over stdio (Claude Code's documentation).
 
 ### The project's context
 

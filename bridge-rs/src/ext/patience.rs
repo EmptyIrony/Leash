@@ -16,7 +16,8 @@ const SILENT_STDIO_MS: u64 = 1_800_000;
 /// When the agent gives up. The time the user takes to approve the call counts.
 /// - Codex: `DEFAULT_TOOL_TIMEOUT` in codex-rs/codex-mcp/src/rmcp_client.rs (0.172.0); measured, progress does not extend it; it sends a
 ///   cancel.
-/// - Antigravity: `timeoutSeconds` in https://antigravity.google/docs/mcp (read, not measured, nor whether it sends a cancel).
+/// - Antigravity: `timeoutSeconds` in https://antigravity.google/docs/mcp (agy 1.6.7); measured at 180.0 s, progress every
+///   15 s does not extend it, and it sends `notifications/cancelled` (`context deadline exceeded`).
 fn gives_up_after_ms(agent_id: &str) -> Option<u64> {
     let is_agy = agent_id.to_ascii_lowercase().contains("agy");
     match family_of(agent_id, "", "", is_agy) {
