@@ -75,7 +75,7 @@ internal object TranslationScreens {
         }
     }
 
-    private val finished = thought("**$HEADING**\n\n$FIRST\n\n- $ITEM")
+    private val finished = thought("**$HEADING**\n\n$FIRST\n\n- $ITEM\n- $TERMS")
     private val streaming = thought("$FIRST\n\nNow I'm looking at how the list decides which rows")
     private val waiting = thought("The commit looks good overall, though the naming is inconsistent.")
 
@@ -98,10 +98,12 @@ internal object TranslationScreens {
 private const val HEADING = "Refining the Scrolling Behavior"
 private const val FIRST =
     "I'm now focusing on why the sidebar flickers when a new conversation arrives; the list seems to be rebuilt from scratch on every update."
+private const val TERMS = "The race condition is gone, but the callback still fires twice."
 private const val ITEM = "Let me check whether `SidebarRow` handles nested folders before I change the layout."
 
 private val TRANSLATED = mapOf(
     HEADING to "完善滚动行为",
     FIRST to "我现在正关注当新对话到来时，侧边栏为何会闪烁；每次更新时，列表似乎都会从零开始重新构建。",
     "Let me check whether LEASHCODE0TOKEN handles nested folders before I change the layout." to "让我在更改布局之前，先检查 LEASHCODE0TOKEN 是否处理嵌套文件夹。",
+    TERMS to "race condition 已经消失，但 callback 仍然会发射两次。",
 )

@@ -15,9 +15,12 @@ internal class TextTranslator(
 ) {
     fun translate(text: String, checkpoint: () -> Unit): String {
         val joiner = if (language in UNSPACED) "" else " "
-        val out = sentences(text).flatMap { chunks(source.encode(it)) }.map { tokens ->
+        fun plain(sentence: String) = chunks(source.encode(sentence)).map { tokens ->
             target.decode(engine.translate(tokens + source.end, target.end, target.unknown, checkpoint))
         }.filter { it.isNotEmpty() }.joinToString(joiner)
+        // terms only for Chinese: how the other models treat the stand-ins was not tried
+        val out = sentences(text).map { if (language == "zh") TermKeeper.translate(it, ::plain) else plain(it) }
+            .filter { it.isNotEmpty() }.joinToString(joiner)
         return if (language == "zh") ChinesePunctuation.widen(out) else out
     }
 

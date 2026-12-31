@@ -97,6 +97,16 @@ class MozillaTranslationBackendTest {
         val kept = backend.translate("Since LEASHCODE0TOKEN returns early, I'll read src/theme/colors.ts first. It defines the colors.", "zh")
         assertTrue(kept, "LEASHCODE0TOKEN" in kept && "src/theme/colors.ts" in kept && "颜色" in kept)
         assertFalse("ASCII comma beside Chinese: $kept", Regex("""\p{IsHan}[,;:]""").containsMatchIn(kept))
+        for ((english, chinese) in listOf(
+            "The race condition is gone, but the callback still fires twice." to "race condition 已经消失，但 callback 仍然会发射两次。",
+            "I suspect the socket pool is exhausted because connections are never returned." to "我怀疑 socket pool 已经筋疲力尽，因为连接永远不会恢复。",
+            "The payload sent to the endpoint is missing the token, which is why the middleware rejects it." to
+                "发送给 endpoint 的 payload 缺少 token，这就是为什么中间件会拒绝它。",
+            "Holding the mutex while waiting for the network could cause a deadlock." to "在等待网络时握持 mutex 可能会导致 deadlock。",
+            "I'll commit to this approach for now." to "我现在会承诺采用这种方法。",
+        )) assertEquals(chinese, backend.translate(english, "zh"))
+        val both = backend.translate("LEASHCODE0TOKEN holds the hook.", "zh")
+        assertTrue(both, "LEASHCODE0TOKEN" in both && " hook" in both)
         val paragraph = "Now I'm examining the request handler. It validates the payload, writes a row to the database, and then publishes " +
             "an event to the message queue. If the publish step fails, the row stays behind and the retry creates a duplicate. I think " +
             "the cleanest solution is to wrap both steps in a transaction and publish from an outbox table afterwards."
