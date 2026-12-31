@@ -5,6 +5,8 @@ import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatEntry
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.MessageItem
+import dev.leash.personal.core.protocol.SessionWorkspaceRef
+import dev.leash.personal.core.workspaceOf
 
 enum class ReviewFocus { FullReview, BugsAndEdges, DesignAndSimplicity }
 
@@ -72,6 +74,16 @@ object SecondOpinion {
         )
     }
 
+    /** Where the review runs: a conversation in a desktop's folder is reviewed right there, on that desktop. */
+    data class Place(val cwd: String, val workspace: SessionWorkspaceRef?)
+
+    fun placeFor(store: ChatStore, targetAgent: String, state: AppState): Place {
+        val workspace = state.workspaceOf(store.sessionId)
+        if (workspace != null) return Place(workspace.root, workspace)
+        return Place(resolveWorkspace(store.cwd, store.agent, targetAgent, state), null)
+    }
+
+    /** For a folder on the bridge's computer: the same one as [targetAgent] sees it. */
     fun resolveWorkspace(sourceCwd: String?, sourceAgent: String, targetAgent: String, state: AppState): String {
         val targetHome = state.home(targetAgent) ?: state.bridgeHome ?: "/"
         if (sourceCwd.isNullOrEmpty()) return targetHome

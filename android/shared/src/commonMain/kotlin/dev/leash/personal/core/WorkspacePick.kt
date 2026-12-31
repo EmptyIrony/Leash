@@ -1,0 +1,73 @@
+package dev.leash.personal.core
+
+import dev.leash.personal.core.protocol.SessionWorkspaceRef
+import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
+import dev.leash.personal.core.protocol.WorkspacePeerSummary
+
+/**
+ * Where a form starts its conversation or project: on the bridge's computer ([id] null) or in the local workspace of a
+ * desktop. A desktop that goes offline while the form is open stays the choice and [blocked] says so: starting on the
+ * bridge's computer instead is up to the user.
+ */
+data class WorkspacePick(val id: String?, val peer: WorkspacePeerSummary?, val online: Boolean) {
+    val blocked: Boolean get() = id != null && !online
+
+    /** The servers a conversation can use: those that loaded. */
+    val mcpServers: List<WorkspaceMcpServerInfo> get() = peer?.mcpServers.orEmpty().filter { it.error == null }
+
+    /** The binding for `session/new` and `projects/create`, without what the user switched off; null for the bridge's computer. */
+    fun ref(root: String, mcpOff: Set<String>, skillsOff: Set<String>): SessionWorkspaceRef? = peer?.let { p ->
+        SessionWorkspaceRef(
+            peerId = p.peerId,
+            peerName = p.name,
+            root = root,
+            mcpServers = mcpServers.map { it.id }.filter { it !in mcpOff }.sorted(),
+            skills = p.skills.map { it.name }.filter { it !in skillsOff }.sorted(),
+        )
+    }
+
+    /** The computers to offer: the ones online and, while it is away, the chosen one. */
+    fun choices(peers: List<WorkspacePeerSummary>): List<WorkspacePeerSummary> =
+        peers.filter { it.online || it.peerId == id } + listOfNotNull(peer?.takeIf { p -> peers.none { it.peerId == p.peerId } })
+
+    companion object {
+        /** [last] is what was known of the chosen computer before: one that left is no longer among [peers]. */
+        fun of(id: String?, peers: List<WorkspacePeerSummary>, last: WorkspacePeerSummary?): WorkspacePick {
+            if (id == null) return WorkspacePick(null, null, online = true)
+            val peer = peers.firstOrNull { it.peerId == id } ?: last?.takeIf { it.peerId == id }?.copy(online = false)
+            return WorkspacePick(id, peer, online = peer?.online == true)
+        }
+    }
+}
+
+/** The desktop folder a conversation works in; null when it runs on the bridge's computer. */
+fun AppState.workspaceOf(sessionId: String?): SessionWorkspaceRef? {
+    if (sessionId == null) return null
+    val session = sessions.firstOrNull { it.id == sessionId }
+    if (session != null) return session.workspace
+    return projectsBoard?.projects?.firstOrNull { it.coordinator.sessionId == sessionId }?.workspace
+}
+
+/**
+ * The conversation to read [path] through: [sessionId] when the file lies in its desktop folder, so that the bridge asks
+ * that desktop. Null reads on the bridge's computer, where agents keep the files of their own (a widget's page, say).
+ */
+fun AppState.fileSession(path: String, sessionId: String?): String? =
+    sessionId?.takeIf { id -> workspaceOf(id)?.let { isInsideFolder(path, it.root) } == true }
+
+/** Whether [path] is [folder] or in it, going by the text alone. Windows paths take either slash and any case. */
+fun isInsideFolder(path: String, folder: String): Boolean {
+    val windows = isWindowsPath(folder)
+    fun parts(raw: String): List<String> {
+        val text = if (windows) raw.replace('\\', '/').lowercase() else raw
+        return text.split('/').filter { it.isNotEmpty() && it != "." }
+    }
+    if (windows != isWindowsPath(path) || !windows && !path.startsWith("/")) return false
+    val inside = parts(path)
+    val outer = parts(folder)
+    return ".." !in inside && inside.size >= outer.size && inside.subList(0, outer.size) == outer
+}
+
+/** `C:\…`, also as a file URL has it (`/C:/…`), or a network path. */
+private fun isWindowsPath(path: String): Boolean = WINDOWS_PATH.containsMatchIn(path)
+private val WINDOWS_PATH = Regex("^(/?[A-Za-z]:([/\\\\]|$)|\\\\\\\\)")

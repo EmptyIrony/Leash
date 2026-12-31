@@ -36,10 +36,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.WorkspacePick
 import dev.leash.personal.core.createProject
 import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.protocol.ProjectTint
-import dev.leash.personal.core.protocol.SessionWorkspaceRef
+import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import dev.leash.personal.core.updateProject
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
@@ -62,6 +63,7 @@ import dev.leash.personal.desktop.res.proj_new
 import dev.leash.personal.desktop.res.proj_settings
 import dev.leash.personal.desktop.res.ws_choose_folder
 import dev.leash.personal.desktop.res.ws_location_label
+import dev.leash.personal.desktop.res.ws_peer_offline
 import dev.leash.personal.desktop.settings.FormField
 import dev.leash.personal.desktop.settings.pickLocalDirectory
 import dev.leash.personal.desktop.ui.DeskType
@@ -69,6 +71,7 @@ import dev.leash.personal.desktop.ui.DesktopSheet
 import dev.leash.personal.desktop.ui.SheetBanner
 import dev.leash.personal.desktop.ui.SheetFooter
 import dev.leash.personal.desktop.ui.SheetHeader
+import dev.leash.personal.desktop.ui.desktopErrorText
 import dev.leash.personal.desktop.welcome.DesktopNewSessionWorkspacePicker
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.components.ButtonSize
@@ -124,15 +127,20 @@ internal fun DesktopNewProjectSheet(
     var tint by remember { mutableStateOf(ProjectTint.Indigo) }
     var agent by remember { mutableStateOf("") }
     var selectedPeerId by remember { mutableStateOf<String?>(null) }
-    var selectedMcpIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var selectedSkillNames by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // What the user switched off, per computer: a fresh announcement of the same one must not switch it on again.
+    var mcpOff by remember(selectedPeerId, visible) { mutableStateOf(emptySet<String>()) }
+    var skillsOff by remember(selectedPeerId, visible) { mutableStateOf(emptySet<String>()) }
+    var lastPeer by remember { mutableStateOf<WorkspacePeerSummary?>(null) }
     var folder by remember { mutableStateOf("") }
     var goal by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val activePeer = remember(selectedPeerId, onlinePeers) { onlinePeers.firstOrNull { it.peerId == selectedPeerId } }
+    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer) { WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer) }
+    LaunchedEffect(pick) { if (pick.online) lastPeer = pick.peer }
+    val activePeer = pick.peer
+    val peerChoices = pick.choices(state.workspacePeers)
     val isThisPc = activePeer?.peerId == wsState.config.peerId
 
     LaunchedEffect(visible) {
@@ -152,19 +160,17 @@ internal fun DesktopNewProjectSheet(
 
     LaunchedEffect(selectedPeerId, visible) {
         if (!visible) return@LaunchedEffect
-        val peer = activePeer
-        if (peer != null) {
-            selectedMcpIds = peer.mcpServers.filter { it.error == null }.map { it.id }.toSet()
-            selectedSkillNames = peer.skills.map { it.name }.toSet()
-            folder = state.recentLocalFolders(peer.peerId).firstOrNull() ?: peer.roots.firstOrNull() ?: peer.home
-        } else {
-            selectedMcpIds = emptySet()
-            selectedSkillNames = emptySet()
-            folder = state.recentFolders(agent).firstOrNull() ?: state.home(agent).orEmpty()
-        }
+        val peer = activePeer ?: return@LaunchedEffect
+        folder = state.recentLocalFolders(peer.peerId).firstOrNull() ?: peer.roots.firstOrNull() ?: peer.home
     }
 
-    val canCreate = name.trim().isNotEmpty() && state.isReady(agent) && (activePeer == null || folder.trim().isNotEmpty()) && !busy
+    // On the bridge's computer each agent has a home and folders of its own.
+    LaunchedEffect(selectedPeerId, visible, agent) {
+        if (!visible || selectedPeerId != null) return@LaunchedEffect
+        folder = state.recentFolders(agent).firstOrNull() ?: state.home(agent).orEmpty()
+    }
+
+    val canCreate = name.trim().isNotEmpty() && state.isReady(agent) && (selectedPeerId == null || folder.trim().isNotEmpty()) && !busy && !pick.blocked
 
     DesktopSheet(visible = visible, onDismiss = { if (!busy) onDismiss() }, maxWidth = 540.dp) {
         SheetHeader(stringResource(Res.string.proj_new), close = { if (!busy) onDismiss() })
@@ -218,19 +224,20 @@ internal fun DesktopNewProjectSheet(
                 }
             }
 
-            if (onlinePeers.isNotEmpty()) {
+            if (peerChoices.isNotEmpty()) {
                 DesktopNewSessionWorkspacePicker(
-                    peers = onlinePeers,
+                    peers = peerChoices,
                     localPeerId = wsState.config.peerId,
                     bridgeHostname = state.bridgeHostname,
                     selectedPeerId = selectedPeerId,
                     onSelectPeer = { selectedPeerId = it },
-                    selectedMcpIds = selectedMcpIds,
-                    onToggleMcp = { id -> selectedMcpIds = if (id in selectedMcpIds) selectedMcpIds - id else selectedMcpIds + id },
-                    selectedSkillNames = selectedSkillNames,
-                    onToggleSkill = { sk -> selectedSkillNames = if (sk in selectedSkillNames) selectedSkillNames - sk else selectedSkillNames + sk },
+                    selectedMcpIds = pick.mcpServers.mapTo(HashSet()) { it.id } - mcpOff,
+                    onToggleMcp = { id -> mcpOff = if (id in mcpOff) mcpOff - id else mcpOff + id },
+                    selectedSkillNames = activePeer?.skills.orEmpty().mapTo(HashSet()) { it.name } - skillsOff,
+                    onToggleSkill = { sk -> skillsOff = if (sk in skillsOff) skillsOff - sk else skillsOff + sk },
                     onOpenSettings = { shell.openSettings() },
                 )
+                if (pick.blocked) SheetBanner(stringResource(Res.string.ws_peer_offline, activePeer?.name.orEmpty()), Icons.Outlined.ErrorOutline, c.attention)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -268,15 +275,8 @@ internal fun DesktopNewProjectSheet(
                 stringResource(Res.string.proj_form_create),
                 {
                     val trimmedFolder = folder.trim()
-                    val ws = activePeer?.let { p ->
-                        SessionWorkspaceRef(
-                            peerId = p.peerId,
-                            peerName = p.name,
-                            root = trimmedFolder,
-                            mcpServers = selectedMcpIds.sorted(),
-                            skills = selectedSkillNames.sorted(),
-                        )
-                    }
+                    val ws = pick.ref(trimmedFolder, mcpOff, skillsOff)
+                    if (isThisPc) shell.localWorkspace.rememberPickedRoot(trimmedFolder)
                     busy = true
                     error = null
                     scope.launch {
@@ -295,7 +295,7 @@ internal fun DesktopNewProjectSheet(
                             onCreated(made.id)
                         }.onFailure { e ->
                             busy = false
-                            error = e.message ?: "Failed to create project"
+                            error = desktopErrorText(e)
                         }
                     }
                 },
@@ -382,6 +382,7 @@ internal fun DesktopProjectSettingsSheet(
                 {
                     busy = true
                     error = null
+                    if (folder.trim() != p.cwd && p.workspace?.peerId == wsState.config.peerId) shell.localWorkspace.rememberPickedRoot(folder.trim())
                     scope.launch {
                         runCatching {
                             shell.model.updateProject(
@@ -396,7 +397,7 @@ internal fun DesktopProjectSettingsSheet(
                             onDismiss()
                         }.onFailure { e ->
                             busy = false
-                            error = e.message ?: "Failed to update project"
+                            error = desktopErrorText(e)
                         }
                     }
                 },

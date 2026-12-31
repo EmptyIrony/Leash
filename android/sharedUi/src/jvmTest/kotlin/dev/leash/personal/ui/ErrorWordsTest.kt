@@ -36,6 +36,7 @@ class ErrorWordsTest {
         assertEquals("This conversation is busy in Claude Code in a terminal. Wait until it finishes.",
             en.problemText(Problem("locked", call = CallProblem(CallFailure.LockedElsewhere, holder = LockHolder(entrypoint = "cli")))))
         assertEquals("Codex is not running.", en.problemText(Problem("x", call = CallProblem(CallFailure.AgentNotReady, agent = "codex"), agentName = "Codex")))
+        assertEquals("The worktree has work that is not merged yet.", en.problemText(Problem("x", call = CallProblem(CallFailure.WorktreeUnmerged))))
         assertEquals("plain words", en.problemText(Problem("plain words")))
         assertEquals(texts("values-zh-rCN").getValue("issue_closed_by_bridge"), words("values-zh-rCN").linkText("closed", Issue.ClosedByBridge, null))
         assertEquals("a system reason", en.linkText("a system reason", null, null))

@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonArray
@@ -14,29 +15,56 @@ import kotlinx.serialization.json.put
  * Runs Leash's project task git worktree operations (`create`, `status`, `merge`, `remove`) locally on this desktop
  * computer, matching the exact JSON contract and safety invariants of `bridge/remote/helper.mjs`.
  */
-object DesktopLocalWorktree {
-    private const val GIT_TIMEOUT_MS = 120_000L
-    private val ID_RE = Regex("^[\\w-]+$")
-    private val BRANCH_RE = Regex("^[\\w][\\w./-]*$")
-    private val IS_WIN = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()) {
+    companion object {
+        private const val GIT_TIMEOUT_MS = 120_000L
+        private val ID_RE = Regex("^[\\w-]+$")
+        private val BRANCH_RE = Regex("^[\\w][\\w./-]*$")
+        private val IS_WIN = System.getProperty("os.name").orEmpty().lowercase().contains("win")
 
-    fun worktreesBaseDir(): File = File(System.getProperty("user.home"), ".leash/worktrees")
-
-    /** True when `dir` is a valid Leash-managed worktree directory (`~/.leash/worktrees/<project>/<task>`). */
-    fun isManagedWorktreeDir(dir: Path): Boolean {
-        val base = runCatching { worktreesBaseDir().toPath().toRealPath() }.getOrElse { worktreesBaseDir().toPath().toAbsolutePath().normalize() }
-        val resolved = runCatching { dir.toRealPath() }.getOrElse { dir.toAbsolutePath().normalize() }
-        if (!resolved.startsWith(base)) return false
-        val rel = base.relativize(resolved)
-        if (rel.nameCount < 2) return false
-        return ID_RE.matches(rel.getName(0).toString()) && ID_RE.matches(rel.getName(1).toString())
+        fun defaultBaseDir(): File = File(System.getProperty("user.home"), ".leash/worktrees")
     }
 
-    fun execute(
-        payload: JsonObject,
-        allowedRoots: List<String>,
-        validateRoot: (String?, List<String>) -> Path,
-    ): String {
+    /**
+     * True when `dir` is, or lies in, one of Leash's worktrees (`<base>/<project>/<task>`) whose repository is in one of
+     * `roots` or is the one a root belongs to.
+     */
+    fun belongs(dir: Path, roots: List<Path>): Boolean {
+        val base = realPath(baseDir)
+        if (roots.isEmpty() || !dir.startsWith(base)) return false
+        val rel = base.relativize(dir)
+        if (rel.nameCount < 2 || !ID_RE.matches(rel.getName(0).toString()) || !ID_RE.matches(rel.getName(1).toString())) return false
+        val shared = linkedGitFolder(base.resolve(rel.subpath(0, 2))) ?: return false
+        return roots.any { shared.startsWith(it) || sharedGitFolder(it) == shared }
+    }
+
+    /** The `.git` folder that all worktrees of the repository around `dir` share; null outside of one. Read from disk, git is not run. */
+    fun sharedGitFolder(dir: Path): Path? {
+        val top = generateSequence(dir) { it.parent }.firstOrNull { Files.exists(it.resolve(".git")) } ?: return null
+        return linkedGitFolder(top) ?: ownGitFolder(top)
+    }
+
+    /** For a worktree that `git worktree add` made: the `.git` folder of its repository. */
+    private fun linkedGitFolder(top: Path): Path? = runCatching {
+        val own = ownGitFolder(top) ?: return@runCatching null
+        val common = own.resolve("commondir")
+        if (!Files.isRegularFile(common)) return@runCatching null
+        // The repository knows its worktrees: a `.git` file somebody wrote by hand does not make a folder one of them.
+        val back = own.resolve(Files.readString(own.resolve("gitdir")).trim()).toRealPath()
+        if (back != top.resolve(".git").toRealPath()) return@runCatching null
+        own.resolve(Files.readString(common).trim()).toRealPath()
+    }.getOrNull()
+
+    /** What `.git` in `top` is or, being a file, points to. */
+    private fun ownGitFolder(top: Path): Path? = runCatching {
+        val dotGit = top.resolve(".git")
+        if (Files.isDirectory(dotGit)) return@runCatching dotGit.toRealPath()
+        val line = Files.readString(dotGit).lineSequence().first()
+        if (!line.startsWith("gitdir:")) return@runCatching null
+        top.resolve(line.removePrefix("gitdir:").trim()).toRealPath()
+    }.getOrNull()
+
+    fun execute(payload: JsonObject, roots: DesktopLocalRoots): String {
         val op = (payload["op"] as? JsonPrimitive)?.content?.trim().orEmpty()
         val args = (payload["args"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: emptyList()
         val out: JsonObject = when (op) {
@@ -45,20 +73,22 @@ object DesktopLocalWorktree {
                 val project = args.getOrNull(1) ?: error("missing project id")
                 val task = args.getOrNull(2) ?: error("missing task id")
                 val branch = args.getOrNull(3) ?: error("missing branch")
-                val validCwd = validateRoot(cwd, allowedRoots)
+                val validCwd = roots.validated(cwd)
                 create(validCwd.toFile(), project, task, branch)
             }
             "status" -> {
                 val path = args.getOrNull(0) ?: error("missing path")
                 val base = args.getOrNull(1)
                 val baseHead = args.getOrNull(2)
-                status(File(DesktopLocalWorkspaceConfig.expandHome(path)), base, baseHead)
+                val dir = File(DesktopLocalWorkspaceConfig.expandHome(path))
+                // One that is gone is reported as gone; one that is there has to be the user's.
+                status(if (dir.isDirectory) roots.validated(path).toFile() else dir, base, baseHead)
             }
             "merge" -> {
                 val root = args.getOrNull(0) ?: error("missing root")
                 val wtPath = args.getOrNull(1) ?: error("missing worktree path")
                 val branch = args.getOrNull(2) ?: error("missing branch")
-                val validRoot = validateRoot(root, allowedRoots)
+                val validRoot = roots.validatedRepository(root)
                 merge(validRoot.toFile(), File(DesktopLocalWorkspaceConfig.expandHome(wtPath)), branch)
             }
             "remove" -> {
@@ -68,7 +98,7 @@ object DesktopLocalWorktree {
                 val base = args.getOrNull(3).orEmpty()
                 val baseHead = args.getOrNull(4).orEmpty()
                 val force = args.getOrNull(5) == "force"
-                val validRoot = validateRoot(root, allowedRoots)
+                val validRoot = roots.validatedRepository(root)
                 remove(validRoot.toFile(), File(DesktopLocalWorkspaceConfig.expandHome(wtPath)), branch, base, baseHead, force)
             }
             else -> error("unknown worktree op: $op")
@@ -85,7 +115,7 @@ object DesktopLocalWorktree {
         val baseHead = gitOut(root, listOf("rev-parse", "--verify", "HEAD"))
             ?: return buildJsonObject { put("supported", false); put("reason", "no_commits") }
         val base = gitOut(root, listOf("symbolic-ref", "--short", "-q", "HEAD"))?.takeIf { it.isNotEmpty() } ?: baseHead
-        val dest = File(File(worktreesBaseDir(), project), task)
+        val dest = File(File(baseDir, project), task)
         if (dest.exists()) {
             return buildJsonObject {
                 put("supported", false)
@@ -244,7 +274,7 @@ object DesktopLocalWorktree {
     }
 
     private fun verifyOwnWorktree(root: File, wtDir: File): File {
-        val base = realPath(worktreesBaseDir())
+        val base = realPath(baseDir)
         val dir = realPath(wtDir)
         if (!dir.startsWith(base)) error("not a worktree of a project: $dir")
         val rel = base.relativize(dir)

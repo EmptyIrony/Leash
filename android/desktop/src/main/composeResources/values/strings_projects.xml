@@ -54,4 +54,12 @@
     <string name="proj_form_folder_footer">Applies to tasks started from now on.</string>
     <string name="proj_local_footer">Tasks and git worktrees run locally on %1$s.</string>
     <string name="proj_close">Close</string>
+    <string name="proj_archive_ask">Archive “%1$s”?</string>
+    <string name="proj_archive_detail">Running tasks are stopped. Nothing is deleted.</string>
+    <string name="proj_fresh_ask">Start a fresh coordinator session?</string>
+    <string name="proj_fresh_detail">The current conversation ends here. The new one starts from the notes and a summary of your tasks.</string>
+    <string name="proj_fresh_confirm">Start Fresh</string>
+    <string name="proj_notes_conflict">The coordinator changed these notes while you were editing.</string>
+    <string name="proj_notes_take_theirs">Use New Version</string>
+    <string name="proj_notes_keep_mine">Keep My Edit</string>
 </resources>

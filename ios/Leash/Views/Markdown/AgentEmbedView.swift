@@ -87,12 +87,14 @@ enum EmbedContent: Equatable { case html(String) }
 
 // MARK: - Full-screen host
 
-/// One widget opened full screen. `id` is the card key (agent + "|" + src), which is also the zoom source ID.
+/// One widget opened full screen. `id` is the card key, which is also the zoom source ID.
 struct EmbedFullscreenRequest: Identifiable {
     let id: String
     let title: String
     let src: String
     let agent: String
+    /// The conversation whose desktop folder has the file; nil reads it on the bridge's computer.
+    let sessionId: String?
     let content: EmbedContent
 }
 
@@ -157,6 +159,7 @@ struct AgentEmbedView: View {
     let src: String
     @Environment(AppModel.self) private var model
     @Environment(\.embedAgent) private var agent
+    @Environment(\.transcriptSession) private var transcript
     @Environment(\.embedPresenter) private var presenter
     @State private var content: EmbedContent?
     @State private var error: String?
@@ -164,7 +167,9 @@ struct AgentEmbedView: View {
     @State private var fullscreen = false
 
     static let inlineMax: CGFloat = 800
-    private var key: String { agent + "|" + src }
+    private var fileSession: String? { AgentEmbed.localPath(src).flatMap { model.fileSession(for: $0, in: transcript) } }
+    /// Two desktops can have different files at the same path, so the conversation is part of the key there.
+    private var key: String { [agent, fileSession, src].compactMap { $0 }.joined(separator: "|") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -208,7 +213,7 @@ struct AgentEmbedView: View {
     }
 
     private var request: EmbedFullscreenRequest? {
-        content.map { EmbedFullscreenRequest(id: key, title: AgentEmbed.title(src), src: src, agent: agent, content: $0) }
+        content.map { EmbedFullscreenRequest(id: key, title: AgentEmbed.title(src), src: src, agent: agent, sessionId: fileSession, content: $0) }
     }
 
     private func openFullscreen() {
@@ -237,7 +242,7 @@ struct AgentEmbedView: View {
         if !force, content == nil, let cached = EmbedCache.shared.html[key] { content = .html(cached) }
         error = nil
         do {
-            let r = try await model.readFile(path, agent: agent)
+            let r = try await model.readFile(path, agent: agent, sessionId: fileSession)
             if r.binary || r.text == nil { error = String(localized: "This embed isn't an HTML file"); content = nil; return }
             if r.truncated { error = String(localized: "This embed is larger than 512 KB"); content = nil; return }
             let text = r.text!
@@ -311,7 +316,7 @@ struct EmbedFullscreen: View {
     private func reload() async {
         guard let path = AgentEmbed.localPath(request.src) else { return }
         do {
-            let r = try await model.readFile(path, agent: request.agent)
+            let r = try await model.readFile(path, agent: request.agent, sessionId: request.sessionId)
             if r.binary || r.text == nil { error = String(localized: "This embed isn't an HTML file"); return }
             if r.truncated { error = String(localized: "This embed is larger than 512 KB"); return }
             let text = r.text!

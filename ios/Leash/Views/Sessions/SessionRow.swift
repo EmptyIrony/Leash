@@ -39,7 +39,7 @@ extension AppModel {
     /// Section title for a working folder; the agent's home directory is "General".
     func folderTitle(_ folder: String, agent: String) -> (title: String, isGeneral: Bool) {
         let isGeneral = folder.isEmpty || folder == home(for: agent)
-        return (isGeneral ? String(localized: "General") : (folder as NSString).lastPathComponent, isGeneral)
+        return (isGeneral ? String(localized: "General") : WorkspacePath.name(folder), isGeneral)
     }
 }
 

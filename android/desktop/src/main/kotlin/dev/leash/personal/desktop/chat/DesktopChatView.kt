@@ -34,6 +34,7 @@ import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.j
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.UndoKind
+import dev.leash.personal.core.workspaceOf
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.chatd_btw_command_hint
 import dev.leash.personal.desktop.res.chatd_btw_full
@@ -284,7 +285,8 @@ internal fun DesktopChatView(
         startingNew = true
         scope.launch {
             try {
-                val id = model.newSession(folder, agent)
+                val workspace = model.state.value.workspaceOf(sessionId)
+                val id = model.newSession(workspace?.root ?: folder, agent, workspace = workspace)
                 openSession(id)
             } catch (e: CancellationException) {
                 throw e

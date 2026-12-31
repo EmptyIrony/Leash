@@ -303,7 +303,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         let tasks = [running] + doneTasks
         let counts = ProjectCounts(working: 1, waiting: 0, review: 0, done: doneTasks.count)
         let project = Project(
-            id: p0.id, name: p0.name, tint: p0.tint, agent: p0.agent, cwd: p0.cwd, coordinator: p0.coordinator,
+            id: p0.id, name: p0.name, tint: p0.tint, agent: p0.agent, cwd: p0.cwd, workspace: p0.workspace, coordinator: p0.coordinator,
             tasks: tasks, counts: counts, stats: p0.stats, context: p0.context, reports: p0.reports,
             wakes: p0.wakes, createdAt: p0.createdAt, updatedAt: p0.updatedAt
         )

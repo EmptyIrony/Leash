@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Segmented location switcher + local MCP/Skills summary strip for `MacNewSessionSheet`.
-/// Appears cleanly when this Mac has Local Workspace enabled or any desktop peer is online on the bridge.
+/// Appears cleanly when this Mac has Local Workspace enabled or any desktop peer is online on the bridge. A chosen
+/// computer that goes offline stays in the row, marked, until the user picks another place.
 struct MacNewSessionWorkspacePicker: View {
     let peers: [WorkspacePeerSummary]
     let localPeerId: String
@@ -21,14 +22,15 @@ struct MacNewSessionWorkspacePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MacSheetSectionLabel("Location")
+            MacSheetSectionLabel("workspace.location")
             HStack(spacing: 6) {
                 ForEach(peers, id: \.peerId) { peer in
                     let isThisMac = peer.peerId == localPeerId
                     locationPill(
                         title: isThisMac ? String(localized: "This Computer") : peer.name,
-                        subtitle: isThisMac ? peer.name : platformLabel(peer.platform),
+                        subtitle: !peer.online ? String(localized: "Offline") : isThisMac ? peer.name : platformLabel(peer.platform),
                         symbol: peer.platform == .macos ? "laptopcomputer" : "desktopcomputer",
+                        offline: !peer.online,
                         selected: selectedPeerId == peer.peerId
                     ) {
                         selectedPeerId = peer.peerId
@@ -54,6 +56,7 @@ struct MacNewSessionWorkspacePicker: View {
         title: String,
         subtitle: String,
         symbol: String,
+        offline: Bool = false,
         selected: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -69,7 +72,7 @@ struct MacNewSessionWorkspacePicker: View {
                         .lineLimit(1)
                     Text(verbatim: subtitle)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(offline ? Theme.attention : Theme.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }

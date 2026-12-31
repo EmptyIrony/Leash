@@ -13,6 +13,7 @@ struct NewProjectForm: View {
     @State private var folder: String?
     /// `nil` = Cloud (bridge host); non-nil = desktop workspace peerId.
     @State private var selectedPeerId: String?
+    @State private var lastPeer: WorkspacePeerSummary?
     @State private var localFolder = ""
     @State private var selectedMcpIds: Set<String> = []
     @State private var selectedSkillNames: Set<String> = []
@@ -30,14 +31,13 @@ struct NewProjectForm: View {
     private var projects: ProjectsModel { .shared }
     private var busy: Bool { projects.busy.contains(Self.card) }
     private var agents: [String] { projects.isSample ? ["claude", "codex", "agy"] : projects.app.agents.map(\.id) }
-    private var onlinePeers: [WorkspacePeerSummary] { projects.isSample ? [] : projects.app.workspacePeers.filter(\.online) }
-    private var activePeer: WorkspacePeerSummary? {
-        guard let id = selectedPeerId else { return nil }
-        return onlinePeers.first { $0.peerId == id }
-    }
+    private var peers: [WorkspacePeerSummary] { projects.isSample ? [] : projects.app.workspacePeers }
+    private var pick: WorkspacePick { WorkspacePick(id: selectedPeerId, peers: peers, last: lastPeer) }
+    private var peerChoices: [WorkspacePeerSummary] { pick.choices(from: peers) }
+    private var activePeer: WorkspacePeerSummary? { pick.peer }
     private var canCreate: Bool {
         let hasFolder = activePeer == nil || !localFolder.trimmed.isEmpty
-        return !name.trimmed.isEmpty && ready(agent) && hasFolder && !projects.isStale
+        return !name.trimmed.isEmpty && ready(agent) && hasFolder && !pick.isOffline && !projects.isStale
     }
 
     private func ready(_ id: String) -> Bool { projects.isSample ? !id.isEmpty : projects.app.isReady(id) }
@@ -49,6 +49,7 @@ struct NewProjectForm: View {
         .onAppear(perform: prepare)
         .task { @MainActor in nameFocused = true }
         .onChange(of: agent) { _, _ in if activePeer == nil { folder = nil } }   // another agent may be on another computer
+        .onChange(of: activePeer, initial: true) { _, peer in if let peer, peer.online { lastPeer = peer } }
         .onChange(of: selectedPeerId) { _, _ in syncPeerDefaults() }
         .onDisappear { projects.cardErrors[Self.card] = nil }
     }
@@ -66,7 +67,7 @@ struct NewProjectForm: View {
                 if agents.isEmpty { Text("Start an agent first").foregroundStyle(Theme.textSecondary) }
                 ForEach(agents, id: \.self) { id in agentRow(id) }
             }
-            if !onlinePeers.isEmpty {
+            if !peerChoices.isEmpty {
                 locationSection
             }
             if let peer = activePeer {
@@ -101,8 +102,8 @@ struct NewProjectForm: View {
     }
 
     private var locationSection: some View {
-        Section("Location") {
-            ForEach(onlinePeers, id: \.peerId) { peer in
+        Section {
+            ForEach(peerChoices, id: \.peerId) { peer in
                 Button { selectedPeerId = peer.peerId; Haptics.selection() } label: {
                     HStack(spacing: 10) {
                         Image(systemName: peer.platform == .macos ? "laptopcomputer" : "desktopcomputer")
@@ -110,7 +111,11 @@ struct NewProjectForm: View {
                             .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: peerTitle(peer)).foregroundStyle(Theme.textPrimary)
-                            Text(verbatim: peer.name).font(.caption).foregroundStyle(Theme.textTertiary)
+                            if peer.online {
+                                Text(verbatim: peer.name).font(.caption).foregroundStyle(Theme.textTertiary)
+                            } else {
+                                Text("Offline").font(.caption).foregroundStyle(Theme.attention)
+                            }
                         }
                         Spacer(minLength: 8)
                         if selectedPeerId == peer.peerId {
@@ -139,6 +144,12 @@ struct NewProjectForm: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        } header: {
+            Text("workspace.location")
+        } footer: {
+            if pick.isOffline, let peer = activePeer {
+                Text("\(peer.name) is offline").foregroundStyle(Theme.attention)
+            }
         }
     }
 
@@ -149,6 +160,9 @@ struct NewProjectForm: View {
             HStack(spacing: 8) {
                 TextField("Folder", text: $localFolder, prompt: Text(verbatim: peer.home))
                     .font(.system(.body, design: .monospaced))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    #endif
                 #if os(macOS)
                 if isThisMac(peer) {
                     Button("Choose…") { pickMacFolder() }
@@ -270,7 +284,7 @@ struct NewProjectForm: View {
         tint = ProjectTint.allCases.first { !taken.contains($0) } ?? .indigo
         #if os(macOS)
         let localCfg = MacLocalWorkspaceController.shared.config
-        if localCfg.enabled, onlinePeers.contains(where: { $0.peerId == localCfg.peerId }) {
+        if localCfg.enabled, peers.contains(where: { $0.peerId == localCfg.peerId && $0.online }) {
             selectedPeerId = localCfg.peerId
             syncPeerDefaults()
         }

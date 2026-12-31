@@ -98,5 +98,12 @@
     <string name="call_no_schedule">This schedule no longer exists.</string>
     <string name="call_schedule_starting">It is starting already.</string>
     <string name="call_nothing_to_approve">Nothing in this thread waits for approval.</string>
-    <string name="call_projects_elsewhere">Do this from Projects on the iPhone or the Mac.</string>
+    <string name="call_no_project">This project no longer exists.</string>
+    <string name="call_no_task">This task no longer exists.</string>
+    <string name="call_no_report">This report no longer exists.</string>
+    <string name="call_project_archived">This project is archived. Restore it first.</string>
+    <string name="call_context_changed">The notes changed while you were editing them.</string>
+    <string name="call_task_busy">The task is starting or changing hands. Try again in a moment.</string>
+    <string name="call_worktree_unmerged">The worktree has work that is not merged yet.</string>
+    <string name="call_merge_conflict">The branch does not merge cleanly. Nothing was changed.</string>
 </resources>

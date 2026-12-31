@@ -1,0 +1,54 @@
+import Foundation
+
+/// Where a form starts its conversation or project: on the bridge's computer (`id` nil) or in the local workspace of a
+/// desktop. A desktop that goes offline while the form is open stays the choice and `isOffline` says so: starting on the
+/// bridge's computer instead is up to the user.
+struct WorkspacePick: Equatable {
+    let id: String?
+    let peer: WorkspacePeerSummary?
+
+    /// `last` is what was known of the chosen computer before: one that left is no longer among `peers`.
+    init(id: String?, peers: [WorkspacePeerSummary], last: WorkspacePeerSummary?) {
+        self.id = id
+        guard let id else { peer = nil; return }
+        if let listed = peers.first(where: { $0.peerId == id }) {
+            peer = listed
+        } else if let last, last.peerId == id {
+            peer = last.offline
+        } else {
+            peer = nil
+        }
+    }
+
+    var isOffline: Bool { id != nil && peer?.online != true }
+
+    /// The computers to offer: the ones online and, while it is away, the chosen one.
+    func choices(from peers: [WorkspacePeerSummary]) -> [WorkspacePeerSummary] {
+        var out = peers.filter { $0.online || $0.peerId == id }
+        if let peer, !out.contains(where: { $0.peerId == peer.peerId }) { out.append(peer) }
+        return out
+    }
+}
+
+private extension WorkspacePeerSummary {
+    var offline: WorkspacePeerSummary {
+        WorkspacePeerSummary(peerId: peerId, name: name, platform: platform, home: home, roots: roots,
+                             mcpServers: mcpServers, skills: skills, online: false)
+    }
+}
+
+extension AppModel {
+    /// The desktop folder a conversation works in; nil when it runs on the bridge's computer.
+    func workspace(of sessionId: String?) -> SessionWorkspaceRef? {
+        guard let sessionId else { return nil }
+        if let session = sessions.first(where: { $0.id == sessionId }) { return session.workspace }
+        return projectsBoard?.projects.first { $0.coordinator.sessionId == sessionId }?.workspace
+    }
+
+    /// The conversation to read `path` through: `sessionId` when the file lies in its desktop folder, so that the bridge
+    /// asks that desktop. Nil reads on the bridge's computer, where agents keep files of their own (a widget's page, say).
+    func fileSession(for path: String, in sessionId: String?) -> String? {
+        guard let folder = workspace(of: sessionId)?.root, WorkspacePath.contains(path, in: folder) else { return nil }
+        return sessionId
+    }
+}

@@ -48,6 +48,7 @@ import dev.leash.personal.desktop.res.ws_caps_skills_label
 import dev.leash.personal.desktop.res.ws_location_bridge
 import dev.leash.personal.desktop.res.ws_location_cloud
 import dev.leash.personal.desktop.res.ws_location_label
+import dev.leash.personal.desktop.res.ws_location_offline
 import dev.leash.personal.desktop.res.ws_location_this_computer
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.SheetSectionLabel
@@ -59,7 +60,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Location switcher (This Computer / connected desktop peers vs Cloud Bridge) and per-session
- * MCP/Skills capabilities selector for [DesktopNewSessionSheet] (ios MacNewSessionWorkspacePicker).
+ * MCP/Skills capabilities selector for [DesktopNewSessionSheet] (ios MacNewSessionWorkspacePicker). A chosen computer that
+ * goes offline stays in the row, marked, until the user picks another place.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,8 +88,9 @@ internal fun DesktopNewSessionWorkspacePicker(
                 val isThisComputer = peer.peerId == localPeerId
                 LocationPill(
                     title = if (isThisComputer) stringResource(Res.string.ws_location_this_computer) else peer.name,
-                    subtitle = if (isThisComputer) peer.name else platformLabel(peer.platform),
+                    subtitle = if (!peer.online) stringResource(Res.string.ws_location_offline) else if (isThisComputer) peer.name else platformLabel(peer.platform),
                     icon = if (peer.platform == WorkspacePeerPlatform.Macos) Icons.Outlined.LaptopMac else Icons.Outlined.Computer,
+                    offline = !peer.online,
                     selected = selectedPeerId == peer.peerId,
                     onClick = { onSelectPeer(peer.peerId) },
                     modifier = Modifier.weight(1f),
@@ -97,6 +100,7 @@ internal fun DesktopNewSessionWorkspacePicker(
                 title = stringResource(Res.string.ws_location_cloud),
                 subtitle = bridgeHostname ?: stringResource(Res.string.ws_location_bridge),
                 icon = Icons.Outlined.Cloud,
+                offline = false,
                 selected = selectedPeerId == null,
                 onClick = { onSelectPeer(null) },
                 modifier = Modifier.weight(1f),
@@ -190,6 +194,7 @@ private fun LocationPill(
     title: String,
     subtitle: String,
     icon: ImageVector,
+    offline: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -218,7 +223,7 @@ private fun LocationPill(
             Text(
                 subtitle,
                 style = DeskType.of(10.5f),
-                color = c.textTertiary,
+                color = if (offline) c.attention else c.textTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

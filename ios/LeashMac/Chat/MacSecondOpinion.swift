@@ -219,15 +219,17 @@ enum MacSecondOpinion {
 
     /// Maps the source conversation's cwd cleanly across native Mac agents and containerized Claude Code.
     @MainActor
-    static func resolveWorkspace(from store: ChatStore, for targetAgentId: String, in model: AppModel) -> (cwd: String, unmountedNote: String?) {
+    static func resolveWorkspace(from store: ChatStore, for targetAgentId: String, in model: AppModel) -> (cwd: String, unmountedNote: String?, workspace: SessionWorkspaceRef?) {
+        // a conversation in a desktop's folder is reviewed right there, on that desktop
+        if let workspace = model.workspace(of: store.sessionId) { return (workspace.root, nil, workspace) }
         let raw = store.cwd?.trimmingCharacters(in: .whitespacesAndNewlines)
         let sourcePath = (raw?.isEmpty == false) ? raw! : "~"
         let canonical = MacWorkspaceMapper.canonicalize(sourcePath, agent: store.agent, model: model)
         switch MacWorkspaceMapper.resolve(canonical.canonicalPath, for: targetAgentId, in: model) {
         case .mapped(let agentPath, _):
-            return (agentPath, nil)
+            return (agentPath, nil, nil)
         case .unmountedInCC(let macDisplay):
-            return (model.home(for: targetAgentId) ?? "/config", macDisplay)
+            return (model.home(for: targetAgentId) ?? "/config", macDisplay, nil)
         }
     }
 
@@ -265,7 +267,7 @@ enum MacSecondOpinion {
         )
 
         do {
-            let newId = try await model.newSession(cwd: resolved.cwd, agent: targetAgentId)
+            let newId = try await model.newSession(cwd: resolved.cwd, agent: targetAgentId, workspace: resolved.workspace)
             let reviewStore = model.store(for: newId)
             if navigation.showInspector && navigation.inspectorTab == .split && navigation.splitSessionId == store.sessionId {
                 navigation.select(newId)
