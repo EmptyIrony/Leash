@@ -495,7 +495,7 @@ internal fun ProjectTaskStepLine(step: String, live: Boolean, modifier: Modifier
 internal fun ProjectDiffStat(files: Long? = null, adds: Long, dels: Long, modifier: Modifier = Modifier) {
     val c = Leash.colors
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (files != null) {
+        if (files != null && files > 0L) {
             Text(stringResource(Res.string.proj_files_count, files.toInt()), style = DeskType.stats, color = c.textSecondary, maxLines = 1)
         }
         if (adds > 0L) {

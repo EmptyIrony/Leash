@@ -170,7 +170,12 @@ internal fun DesktopProjectTaskList(
         drafts.leftTaskId = null
     }
 
-    Box(modifier.fillMaxSize()) {
+    val threads = LocalProjectThreads.current
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) threads?.interrupt()
+    }
+
+    Box(modifier.fillMaxSize().projectThreadPaneViewport()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             state = listState,
@@ -222,13 +227,16 @@ internal fun DesktopProjectTaskList(
             }
 
             items(rows, key = { it.key }) { row ->
+                val staged = threads?.isTaskStaged(row.taskId) == true
                 val itemModifier = Modifier
                     .widthIn(max = 760.dp)
                     .fillMaxWidth()
-                    .animateItem(
-                        fadeInSpec = Motion.quick(),
-                        fadeOutSpec = Motion.quick(),
-                        placementSpec = Motion.layout(),
+                    .then(
+                        if (staged) Modifier else Modifier.animateItem(
+                            fadeInSpec = Motion.quick(),
+                            fadeOutSpec = Motion.quick(),
+                            placementSpec = Motion.layout(),
+                        ),
                     )
                 when (row) {
                     is ProjectTaskListRow.Header -> {
@@ -268,19 +276,20 @@ internal fun DesktopProjectTaskList(
                         }
                     }
                     is ProjectTaskListRow.TaskItem -> {
-                        DesktopProjectTaskRow(
-                            shell = shell,
-                            project = project,
-                            task = row.task,
-                            divided = !row.first,
-                            selected = drafts.cursorTaskId == row.task.id,
-                            drafts = drafts,
-                            agentLabel = agentLabel,
-                            stale = stale,
-                            nowMs = nowMs,
-                            onOpen = { onOpenTask(row.task.id) },
-                            modifier = itemModifier,
-                        )
+                        ProjectThreadRowSlot(taskId = row.task.id, modifier = itemModifier) {
+                            DesktopProjectTaskRow(
+                                shell = shell,
+                                project = project,
+                                task = row.task,
+                                divided = !row.first,
+                                selected = drafts.cursorTaskId == row.task.id,
+                                drafts = drafts,
+                                agentLabel = agentLabel,
+                                stale = stale,
+                                nowMs = nowMs,
+                                onOpen = { onOpenTask(row.task.id) },
+                            )
+                        }
                     }
                     ProjectTaskListRow.ShowMoreDone -> {
                         Box(
@@ -401,7 +410,7 @@ internal fun DesktopProjectTaskRow(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(18.dp).projectThreadIconEntrance(task.id), contentAlignment = Alignment.Center) {
                     AgentIcon(task.agent, 16.dp)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -411,12 +420,17 @@ internal fun DesktopProjectTaskRow(
                         color = c.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.projectThreadWordsEntrance(task.id, 0),
                     )
-                    TaskRowNews(task)
+                    Box(Modifier.projectThreadWordsEntrance(task.id, 1)) {
+                        TaskRowNews(task)
+                    }
                     if (task.isExceptional) {
                         ProjectStatusPill(task, agentLabel, stale)
                     }
-                    TaskRowFacts(task, agentLabel(task.agent), nowMs)
+                    Box(Modifier.projectThreadWordsEntrance(task.id, 2)) {
+                        TaskRowFacts(task, agentLabel(task.agent), nowMs)
+                    }
                 }
                 if (task.status == ProjectTaskStatus.ReadyForReview) {
                     Box(Modifier.align(Alignment.CenterVertically)) {

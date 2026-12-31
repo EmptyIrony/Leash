@@ -33,7 +33,13 @@ import dev.leash.personal.core.MessageItem
 import dev.leash.personal.core.Settings
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.core.protocol.ProjectEvent
+import dev.leash.personal.core.protocol.ProjectNote
+import dev.leash.personal.core.protocol.ProjectNoteKind
+import dev.leash.personal.core.protocol.ProjectTaskStatus
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.projects.DesktopProjectThreads
+import dev.leash.personal.desktop.projects.LocalProjectThreads
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalChatVersion
@@ -578,6 +584,92 @@ class DesktopTranscriptScrollTest {
             assertTrue("returning to pinned B must reach the newly arrived end (index=${savedBAgain.index})", savedBAgain.index > msgsB.size)
             // Keep storeA reference used cleanly
             assertTrue(storeA.entries.isNotEmpty())
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    /** The coordinator's chat in a project: it often ends with a card about its tasks, and the thread flights ask whether it is pinned. */
+    @Test
+    fun aProjectsChatEndsAtItsNoteCardAndTellsTheThreadsWhetherItIsPinned() = runBlocking(Dispatchers.Swing) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
+        val model = desktopModel(scope, InMemorySettingsStore(Settings()))
+        val shell = DesktopShell(model, scope, coldIgnition = false)
+        val threads = DesktopProjectThreads(scope)
+        fun card(id: String) = DisplayItem.User(
+            MessageItem(MessageItem.Role.User, "Tasks changed", id).apply {
+                synthetic = true
+                project = ProjectNote(ProjectNoteKind.Events, List(6) { ProjectEvent("t$it", "Task number $it", ProjectTaskStatus.ReadyForReview) })
+            },
+        )
+        val messages = makeMessages(80) + card("card-1")
+        val coordinator = model.store("coordinator").apply {
+            loading = false
+            attached = true
+            populateStore(this, messages)
+        }
+        assertTrue("the last row must be the card", (coordinator.displayItems().last() as DisplayItem.User).item.fromProject)
+        model.store("other").apply {
+            loading = false
+            attached = true
+            populateStore(this, makeMessages(5, prefix = "other"))
+        }
+        var session by mutableStateOf("coordinator")
+        val scene = ImageComposeScene(
+            width = 900,
+            height = 650,
+            density = Density(1f),
+            coroutineContext = Dispatchers.Swing,
+            content = {
+                DesktopTheme(dark = false) {
+                    CompositionLocalProvider(
+                        LocalDesktopShell provides shell,
+                        LocalAppModel provides model,
+                        LocalReduceMotion provides true,
+                        LocalProjectThreads provides threads,
+                    ) {
+                        DesktopChatView(sessionId = session, primary = false, openSession = { session = it })
+                    }
+                }
+            },
+        )
+        var t = 0L
+        suspend fun wheel(times: Int, by: Float) = repeat(times) {
+            scene.sendPointerEvent(PointerEventType.Scroll, Offset(450f, 250f), scrollDelta = Offset(0f, by), timeMillis = t / 1_000_000L)
+            t = pump(scene, frames = 3, startNanos = t)
+        }
+        suspend fun leaveAndReturn(): TranscriptPlace {
+            session = "other"
+            t = pump(scene, frames = 10, startNanos = t)
+            val place = shell.transcriptPlace("coordinator")!!
+            session = "coordinator"
+            t = pump(scene, frames = 10, startNanos = t)
+            return place
+        }
+        try {
+            t = pump(scene, frames = 10)
+            assertTrue("opened at the end", threads.machine.context.transcriptPinned)
+            val opened = leaveAndReturn()
+            assertTrue(opened.pinned)
+            assertTrue("the end is on screen (first row ${opened.index})", opened.index > messages.size - 12)
+
+            // another card arrives while it is pinned: the end is followed
+            populateStore(coordinator, messages + makeMessages(12, prefix = "more") + card("card-2"))
+            coordinator.touch()
+            t = pump(scene, frames = 10, startNanos = t)
+            assertTrue("rows that arrive do not unpin", threads.machine.context.transcriptPinned)
+            val followed = leaveAndReturn()
+            assertTrue(followed.pinned)
+            assertTrue("followed to the new card (first row ${followed.index})", followed.index > messages.size)
+
+            wheel(8, -5f)
+            assertFalse("scrolled up: no flight may start", threads.machine.context.transcriptPinned)
+            assertFalse(leaveAndReturn().pinned)
+            assertFalse("back at the saved place, not at the end", threads.machine.context.transcriptPinned)
+            wheel(20, 5f)
+            t = pump(scene, frames = 10, startNanos = t)
+            assertTrue("back at the end", threads.machine.context.transcriptPinned)
         } finally {
             scene.close()
             scope.cancel()
