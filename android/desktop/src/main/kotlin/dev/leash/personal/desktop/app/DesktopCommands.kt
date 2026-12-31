@@ -42,14 +42,11 @@ import dev.leash.personal.desktop.res.cmd_sample_team
 import dev.leash.personal.desktop.res.cmd_settings
 import dev.leash.personal.desktop.res.cmd_smaller_text
 import dev.leash.personal.desktop.res.toast_all_caught_up
-import dev.leash.personal.desktop.res.toast_pill_auto
-import dev.leash.personal.desktop.res.toast_pill_pinned
 import dev.leash.personal.desktop.res.toast_synced
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.ToastTint
 import dev.leash.personal.ui.design.LeashIcons
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PushPin
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -80,7 +77,6 @@ enum class ShellCommand(val key: Key?, val keyLabel: String = "", val shift: Boo
     Quota(Key.Q, "Q", shift = true),
     Usage(Key.Y, "Y", shift = true),
     DailyReceipt(Key.D, "D", shift = true),
-    AmbientPill(Key.P, "P", shift = true),
     Refresh(Key.R, "R"),
     // not the Mac's Ctrl+Shift+0: Windows keeps that for switching keyboard layouts
     Team(Key.T, "T", shift = true),
@@ -143,15 +139,6 @@ fun DesktopShell.run(cmd: ShellCommand) {
         ShellCommand.Quota -> { showWindow(); nav.showQuota = true }
         ShellCommand.Usage -> { showWindow(); nav.openUsage() }
         ShellCommand.DailyReceipt -> { showWindow(); nav.showDailyReceipt = true }
-        ShellCommand.AmbientPill -> {
-            val pinned = ambientPill.togglePinned()
-            scope.launch {
-                DesktopToasts.show(
-                    getString(if (pinned) Res.string.toast_pill_pinned else Res.string.toast_pill_auto),
-                    if (pinned) Icons.Rounded.PushPin else LeashIcons.sparkles,
-                )
-            }
-        }
         ShellCommand.Refresh -> scope.launch {
             model.refreshSessions()
             model.refreshQuota(force = true)

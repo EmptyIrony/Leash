@@ -16,8 +16,6 @@
     <string name="cmd_smaller_text">Smaller Text</string>
     <string name="cmd_actual_size">Actual Size</string>
     <string name="toast_all_caught_up">All caught up — no pending approvals</string>
-    <string name="toast_pill_pinned">Ambient pill pinned</string>
-    <string name="toast_pill_auto">Ambient pill set to auto</string>
     <string name="toast_synced">Synced with bridge</string>
     <string name="shell_back_help">Back (Ctrl+[)</string>
     <string name="shell_forward_help">Forward (Ctrl+])</string>
@@ -101,9 +99,6 @@
     <string name="qa_receipt_sub">Holographic Orbit receipt of today’s tokens &amp; value saved</string>
     <string name="qa_race">Parallel Multi-Agent Race…</string>
     <string name="qa_race_sub">Send one prompt to multiple agents side-by-side and adopt the winner</string>
-    <string name="qa_pill_auto">Set Ambient Pill to Auto</string>
-    <string name="qa_pill_pin">Pin Ambient Floating Pill</string>
-    <string name="qa_pill_sub">Top-center floating status pill with 1-click approvals</string>
     <string name="qa_ignition">Replay Launch Ignition</string>
     <string name="qa_ignition_sub">Preview the Orbit avionics startup sequence</string>
     <string name="qa_schedules">Open Schedules</string>

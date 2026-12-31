@@ -21,7 +21,6 @@ import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -59,9 +58,6 @@ import dev.leash.personal.desktop.res.qa_new_schedule_sub
 import dev.leash.personal.desktop.res.qa_new_thread
 import dev.leash.personal.desktop.res.qa_new_thread_sub
 import dev.leash.personal.desktop.res.qa_next_approval
-import dev.leash.personal.desktop.res.qa_pill_auto
-import dev.leash.personal.desktop.res.qa_pill_pin
-import dev.leash.personal.desktop.res.qa_pill_sub
 import dev.leash.personal.desktop.res.qa_quota
 import dev.leash.personal.desktop.res.qa_quota_sub
 import dev.leash.personal.desktop.res.qa_race
@@ -181,11 +177,6 @@ internal fun switcherActions(shell: DesktopShell, state: AppState, onOpenQuota: 
             stringResource(Res.string.qa_race_sub),
             LeashIcons.raceFlag, c.agentTint("codex"), "race arena compare parallel split multi agent 赛跑 对比",
         ) { shell.run(ShellCommand.ParallelRace) },
-        SwitcherAction(
-            "ambient-pill", ShellCommand.AmbientPill, stringResource(if (shell.ambientPill.alwaysShow) Res.string.qa_pill_auto else Res.string.qa_pill_pin),
-            stringResource(Res.string.qa_pill_sub),
-            Icons.Rounded.PushPin, c.running, "pill notch floating ambient capsule hud 胶囊 悬浮",
-        ) { shell.run(ShellCommand.AmbientPill) },
         SwitcherAction(
             "replay-ignition", ShellCommand.ReplayIgnition, stringResource(Res.string.qa_ignition),
             stringResource(Res.string.qa_ignition_sub),

@@ -294,6 +294,7 @@ class AppModel(
         deskWhy = why
         link.desk = attended
         link.deskWhy = why
+        if (s.localDeskAttended != attended) set { copy(localDeskAttended = attended) }
     }
 
     fun sceneChanged(active: Boolean) {
