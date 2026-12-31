@@ -1282,8 +1282,30 @@ fn of_two_prompts_at_once_one_waits_in_the_queue() {
     let p = Phone::new(1);
     h.add_client(&p.client);
     let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap().get("sessionId").to_js_string();
-    let both: Vec<_> = ["one", "two"].into_iter().map(|t| { let (h, c, q) = (h.clone(), p.client.clone(), text_prompt(&sid, t)); rt::background("prompt", move || h.handle_call(Some(&c), "session/prompt", q)) }).collect();
-    let mut said: Vec<String> = both.into_iter().map(|d| { let r = d.wait().unwrap(); r.get("outcome").as_str().or(r.get("stopReason").as_str()).unwrap_or("").to_string() }).collect();
+    let mut seen = p.ops("request").len();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Each prompt asks for permission ("edit") so whichever wins the turn stays blocked until we reply;
+    // the first turn cannot finish before the second prompt arrives and gets its answer.
+    for t in ["one edit", "two edit"] {
+        let (h, c, q, b, tx) = (h.clone(), p.client.clone(), text_prompt(&sid, t), barrier.clone(), tx.clone());
+        rt::spawn("prompt", move || {
+            b.wait();
+            let _ = tx.send(h.handle_call(Some(&c), "session/prompt", q));
+        });
+    }
+    let first = rx.recv_timeout(std::time::Duration::from_secs(15)).expect("second prompt to answer while first turn blocks").unwrap();
+    assert_eq!(first.get("outcome").as_str(), Some("queued"));
+    let req1 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req1.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    let second = rx.recv_timeout(std::time::Duration::from_secs(15)).expect("first turn to finish after allow").unwrap();
+    // Answer the flushed queued turn's permission card so it finishes cleanly before stop().
+    let req2 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req2.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    eventually(|| p.ops("turn").iter().any(|m| m.get("running").as_bool() == Some(false)), "flushed queued turn to finish");
+    let mut said: Vec<String> = [first, second].into_iter()
+        .map(|r| r.get("outcome").as_str().or(r.get("stopReason").as_str()).unwrap_or("").to_string())
+        .collect();
     said.sort();
     assert_eq!(said, ["end_turn", "queued"]);
     h.stop();
