@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-/// Apple HIG tabbed macOS Settings window (⌘,): General, Agents, Connection, Local, and Shortcuts.
+/// Apple HIG tabbed macOS Settings window (⌘,): General, Agents, Connection, Local (see `MacFeatures`), and Shortcuts.
 struct MacSettingsView: View {
     @Environment(AppModel.self) private var model
 
@@ -26,9 +26,11 @@ struct MacSettingsView: View {
                 .tabItem { Label("Connection", systemImage: "network") }
                 .tag(Tab.connection)
 
-            MacLocalWorkspaceSettingsTab()
-                .tabItem { Label("Local", systemImage: "desktopcomputer") }
-                .tag(Tab.local)
+            if MacFeatures.hostsLocalWorkspace {
+                MacLocalWorkspaceSettingsTab()
+                    .tabItem { Label("Local", systemImage: "desktopcomputer") }
+                    .tag(Tab.local)
+            }
 
             MacShortcutsSettingsTab()
                 .tabItem { Label("Shortcuts", systemImage: "command") }

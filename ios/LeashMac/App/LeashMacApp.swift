@@ -13,7 +13,7 @@ struct LeashMacApp: App {
         // a click on a notification (or its Allow / Deny) can arrive before any window: the delegate exists from launch
         LocalNotifier.shared.start()
         // Not in unit tests: it reads the user's own config and starts their MCP servers.
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        if MacFeatures.hostsLocalWorkspace, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             MacLocalWorkspaceController.shared.bind(to: AppModel.shared)
         }
     }
