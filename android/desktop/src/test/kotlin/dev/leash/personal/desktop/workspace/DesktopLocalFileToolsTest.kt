@@ -5,6 +5,7 @@ import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /** An answer that leaves something out has to say so: an agent takes silence for "that was all". */
@@ -50,6 +51,29 @@ class DesktopLocalFileToolsTest {
         val many = DesktopLocalFileTools.grep(root, root, regex, glob = "many.txt").lines()
         assertEquals("[truncated: showed 200 lines]", many.last())
         assertEquals(201, many.size)
+    }
+
+    /** Links stand in for Windows junctions, which look like plain folders there: only where a folder really is gives them away. */
+    @Test fun foldersThatLeadElsewhereAreNotSearched() {
+        file("src/a.txt", "needle")
+        val outside = Files.createTempDirectory("leash-file-tools-outside-").toRealPath()
+        try {
+            outside.resolve("secret.txt").toFile().writeText("needle")
+            try {
+                Files.createSymbolicLink(root.resolve("out"), outside)
+                Files.createSymbolicLink(root.resolve("src/up"), root)
+                Files.createSymbolicLink(root.resolve("secret.txt"), outside.resolve("secret.txt"))
+            } catch (_: Exception) {
+                assumeTrue("Windows makes links only with a special right", false)
+            }
+            assertEquals("src/a.txt", DesktopLocalFileTools.glob(root, root, "*.txt"))
+            assertEquals("src/a.txt:1:needle", DesktopLocalFileTools.grep(root, root, Regex("needle"), glob = null))
+            assertEquals("src/a.txt", DesktopLocalFileTools.glob(root.resolve("src"), root, "*.txt"))
+        } finally {
+            Files.deleteIfExists(root.resolve("out"))
+            Files.deleteIfExists(root.resolve("src/up"))
+            outside.toFile().deleteRecursively()
+        }
     }
 
     @Test fun globSaysHowManyMoreThereAre() {

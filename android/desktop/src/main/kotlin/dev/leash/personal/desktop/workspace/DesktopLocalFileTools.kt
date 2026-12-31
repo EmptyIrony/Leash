@@ -121,16 +121,16 @@ internal object DesktopLocalFileTools {
         val found = mutableListOf<String>()
         var seen = 0
         var stopped = false
-        fun visit(dir: Path) {
+        // `real` is where `dir` really is.
+        fun visit(dir: Path, real: Path) {
             check()
             val children = runCatching { Files.list(dir).use { it.toList() } }.getOrNull().orEmpty().sortedBy { it.name }
             for (child in children) {
                 if (stopped) return
                 if (child.name.startsWith(".") || child.name in SKIPPED_FOLDERS) continue
-                if (Files.isSymbolicLink(child)) continue
                 if (child.isDirectory()) {
-                    visit(child)
-                } else if (child.isRegularFile()) {
+                    if (!leadsElsewhere(child, real)) visit(child, real.resolve(child.name))
+                } else if (child.isRegularFile() && !Files.isSymbolicLink(child)) {
                     if (++seen > MAX_WALKED_FILES) {
                         stopped = true
                         return
@@ -140,9 +140,16 @@ internal object DesktopLocalFileTools {
                 }
             }
         }
-        if (start.isDirectory()) visit(start)
+        if (start.isDirectory()) visit(start, start.toRealPath())
         return Walk(found.sorted(), stopped)
     }
+
+    /**
+     * Whether the folder `child` is a link: out of the workspace, or to a parent and so round in circles. A Windows junction
+     * does not count as a symbolic link, so this goes by where the folder really is.
+     */
+    private fun leadsElsewhere(child: Path, realParent: Path): Boolean =
+        runCatching { child.toRealPath() != realParent.resolve(child.name) }.getOrDefault(true)
 
     private fun relative(root: Path, file: Path): String = root.relativize(file).toString().replace('\\', '/')
 
