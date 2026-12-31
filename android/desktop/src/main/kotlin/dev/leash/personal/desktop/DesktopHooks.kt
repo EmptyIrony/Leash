@@ -27,6 +27,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 
@@ -100,7 +101,13 @@ class DesktopHooks(private val scope: CoroutineScope) : AppHooks {
     override fun askNotificationPermission(): Boolean = true
 
     /** Switched off in Windows, an alert here would reach nobody: saying so leaves it to the phones (ios canAlert). */
-    private val canAlert: Boolean get() = isTraySupported && !notifier.offByUser
+    val canAlert: Boolean get() = isTraySupported && !notifier.offByUser.value
+
+    /** What can change [canAlert] while the app runs: the user's own switch in Windows. */
+    val offByUser: StateFlow<Boolean> get() = notifier.offByUser
+
+    /** Windows does not say when that switch moves: look again. */
+    fun refreshCanAlert() = notifier.refresh()
 
     private fun showInTray(toast: ToastContent) =
         tray.sendNotification(Notification(toast.title, listOfNotNull(toast.subtitle, toast.body).joinToString("\n"), Notification.Type.Info))

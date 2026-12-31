@@ -6,6 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -114,17 +115,35 @@ class DesktopNotifierTest {
         r.native.setting = ToastSetting.Unavailable
         r.notifier.show(ToastGroup.Request, "a", "policy")
         runCurrent()
-        assertFalse(r.notifier.offByUser)
+        assertFalse(r.notifier.offByUser.value)
         r.native.setting = ToastSetting.OffByUser
         r.notifier.show(ToastGroup.Request, "b", "switched off")
         runCurrent()
-        assertTrue(r.notifier.offByUser)
+        assertTrue(r.notifier.offByUser.value)
         r.native.setting = ToastSetting.Enabled
         r.notifier.refresh()
         runCurrent()
-        assertFalse(r.notifier.offByUser)
+        assertFalse(r.notifier.offByUser.value)
         assertEquals(listOf("policy"), r.balloons)
         assertTrue(r.native.shown.isEmpty())
+    }
+
+    @Test
+    fun theSwitchInWindowsIsFollowedOnEachLook() = runTest {
+        val r = Rig(this)
+        val seen = mutableListOf<Boolean>()
+        backgroundScope.launch { r.notifier.offByUser.collect { seen += it } }
+        r.native.setting = ToastSetting.OffByUser
+        r.notifier.start { r.native }
+        runCurrent()
+        assertEquals(listOf(false, true), seen, "switched off before the app started")
+        r.notifier.refresh()
+        runCurrent()
+        assertEquals(listOf(false, true), seen, "nothing new, nothing said")
+        r.native.setting = ToastSetting.Enabled
+        r.notifier.refresh()
+        runCurrent()
+        assertEquals(listOf(false, true, false), seen)
     }
 
     @Test

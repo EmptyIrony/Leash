@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,8 @@ fun main(args: Array<String>) {
     val shell = app.shell
     // Seed desktop presence before connecting so alertsHere knows this is a desktop from the first frame.
     val initialAway = DeskPresence.reasonAway()
-    val initialDesk = (initialAway == null && isTraySupported) to (initialAway?.log ?: if (isTraySupported) null else NOTIFICATIONS_OFF)
+    val canAlertAtStart = app.hooks.canAlert
+    val initialDesk = (initialAway == null && canAlertAtStart) to (initialAway?.log ?: if (canAlertAtStart) null else NOTIFICATIONS_OFF)
     app.model.deskChanged(initialDesk.first, initialDesk.second)
     app.start()
     application {
@@ -73,6 +75,8 @@ fun main(args: Array<String>) {
             while (true) {
                 val snap = DeskPresence.sample()
                 away = snap.away
+                // with someone here, whether Windows would show them an alert: they may have just switched it off or on
+                if (snap.away == null) app.hooks.refreshCanAlert()
                 withTimeoutOrNull(snap.nextCheckDelayMs) { presenceWake.receive() }
             }
         }
@@ -103,8 +107,9 @@ fun main(args: Array<String>) {
                 onDesk = { attended, why -> app.model.deskChanged(attended, why) },
             )
         }
-        LaunchedEffect(activity, away) {
-            presenceDispatcher.update(activity.appActive, activity.mainShown, away, isTraySupported, NOTIFICATIONS_OFF)
+        val offByUser by app.hooks.offByUser.collectAsState()
+        LaunchedEffect(activity, away, offByUser) {
+            presenceDispatcher.update(activity.appActive, activity.mainShown, away, app.hooks.canAlert, NOTIFICATIONS_OFF)
         }
         // the AWT window, for bringing it to the front from the tray or an open request
         val frame = remember { arrayOfNulls<ComposeWindow>(1) }
@@ -198,7 +203,7 @@ private const val MIN_WIDTH = 760
 private const val MIN_HEIGHT = 560
 private const val BOUNDS_SAVE_DELAY_MS = 500L
 private const val FOCUS_SETTLE_MS = 150L
-/** For the bridge's log only (ios "notifications off"): no tray, so nothing here can alert. */
+/** For the bridge's log only (ios "notifications off"): no tray, or switched off in Windows, so nothing here can alert. */
 private const val NOTIFICATIONS_OFF = "notifications off"
 
 /** The window's last size (1100 x 860 the first time), as the Mac's frame autosave. */

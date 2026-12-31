@@ -138,6 +138,8 @@ registered, so with Leash not running a click starts nothing. Starting it from t
 - One toast per request (group `req`) and per conversation (group `end`); answered, seen or another bridge: it is removed.
 - The user's own switch in Windows makes `alertRequest` / `alertTurnEnd` return false. A policy or a failing call falls back
   to the tray's balloon, logged once. `--demo` always uses the tray, so it writes nothing.
+- That switch also goes into the presence (`notifications off`), so the phones alert while Leash is not in front. Windows does
+  not announce it: `Main.kt` looks again with each presence check, at most 15 s apart while someone is at the PC.
 - `get_Setting` fails with "element not found" until the app has shown its first toast: that means enabled.
 
 ## Phases

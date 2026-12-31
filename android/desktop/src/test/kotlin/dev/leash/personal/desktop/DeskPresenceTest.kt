@@ -218,4 +218,28 @@ class DeskPresenceTest {
         assertEquals(listOf(false to false, true to true, true to false), activities)
         assertEquals(listOf(false to "idle", true to null, false to "idle"), desks)
     }
+
+    @Test fun withNotificationsOffThePhonesAlertUnlessLeashIsInFront() {
+        val desks = mutableListOf<Pair<Boolean, String?>>()
+        val dispatcher = PresenceDispatcher(initialDesk = true to null, onActivity = { _, _ -> }, onDesk = { attended, why -> desks += attended to why })
+        fun update(inFront: Boolean, canAlert: Boolean, away: DeskPresence.Away? = null) =
+            dispatcher.update(appActive = inFront, mainShown = true, away = away, canAlert = canAlert, noAlertsWhy = "notifications off")
+
+        // switched off in Windows while Leash is behind another window: nobody here would hear of anything
+        update(inFront = false, canAlert = true)
+        update(inFront = false, canAlert = false)
+        assertEquals(listOf<Pair<Boolean, String?>>(false to "notifications off"), desks)
+        // in front, Leash itself shows it
+        update(inFront = true, canAlert = false)
+        assertEquals(true to null, desks.last())
+        // away says more than the switch
+        update(inFront = true, canAlert = false, away = DeskPresence.Away.Locked)
+        assertEquals(false to "locked", desks.last())
+        update(inFront = false, canAlert = false)
+        assertEquals(false to "notifications off", desks.last())
+        // switched on again
+        update(inFront = false, canAlert = true)
+        assertEquals(true to null, desks.last())
+        assertEquals(5, desks.size)
+    }
 }

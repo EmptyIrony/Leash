@@ -4,6 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** Whether Windows shows the app's toasts. */
@@ -39,9 +42,10 @@ internal class DesktopNotifier(
     private var native: NativeToasts? = null
     private var logged = false
 
-    /** The user switched Leash's notifications off in Windows (as last looked: at the start, each turn and each alert). */
-    @Volatile var offByUser = false
-        private set
+    private val off = MutableStateFlow(false)
+
+    /** The user switched Leash's notifications off in Windows (as last looked: at the start, each alert and each [refresh]). */
+    val offByUser: StateFlow<Boolean> = off.asStateFlow()
 
     /** Begins to work off what was asked for; [connect] sets up native toasts (null: only the balloon). */
     fun start(connect: (suspend () -> NativeToasts)?) {
@@ -83,7 +87,7 @@ internal class DesktopNotifier(
     private fun look(): ToastSetting {
         var setting = ToastSetting.Unavailable
         attempt { native?.let { setting = it.setting() } }
-        offByUser = setting == ToastSetting.OffByUser
+        off.value = setting == ToastSetting.OffByUser
         return setting
     }
 
