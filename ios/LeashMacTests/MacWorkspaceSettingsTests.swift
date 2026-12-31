@@ -3,28 +3,6 @@ import XCTest
 
 /// MCP servers on this Mac, and the settings of the local workspace on disk.
 final class MacWorkspaceSettingsTests: MacWorkspaceTestCase {
-    /// A server in shell: answers `initialize`, and a request only once `notifications/initialized` has come.
-    private func makeServer(_ name: String, before: String = "", tool: String = "t") throws -> MacLocalMcpServerConfig {
-        let script = home.path + "/" + name
-        try write("""
-        #!/bin/sh
-        \(before)
-        ready=no
-        while IFS= read -r line; do
-          case "$line" in
-            *'"initialize"'*) echo 'a log line'; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}';;
-            *notifications*initialized*) ready=yes;;
-            *tools*list*) [ $ready = yes ] && echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"\(tool)","annotations":{"readOnlyHint":true}}]}}';;
-            *'"boom"'*) echo '{"jsonrpc":"2.0","id":2,"error":{"code":1,"message":"no such tool"}}';;
-            *'"slow"'*) sleep 60;;
-            *tools*call*) echo '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"'"$1 $FLAVOUR"'"}]}}';;
-          esac
-        done
-
-        """, to: script, mode: 0o755)
-        return MacLocalMcpServerConfig(id: name, name: name, command: script)
-    }
-
     private func list(_ server: MacLocalMcpServerConfig, timeout: TimeInterval = 5, cancel: MacCancelToken = MacCancelToken()) throws -> [String: Any] {
         let data = try MacMcpStdio(config: server, path: path).request("tools/list", params: Data("{}".utf8), timeout: timeout, cancel: cancel)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -122,6 +100,26 @@ final class MacWorkspaceSettingsTests: MacWorkspaceTestCase {
             XCTFail("cancelled")
         } catch { XCTAssertEqual(error.localizedDescription, "cancelled") }
         XCTAssertLessThan(MacProcessRunner.now() - start, 4)
+    }
+
+    func testAQuickServerIsThereBeforeASlowOne() async throws {
+        let mcp = MacLocalMcpManager(path: path)
+        let seen = Seen()
+        let found = await mcp.reload(configs: [try makeServer("slow", before: "sleep 1.5"), try makeServer("quick")]) { sofar in
+            var usable = true
+            do { _ = try await mcp.callTool(serverId: "quick", tool: "t", arguments: [:], cancel: MacCancelToken()) } catch { usable = false }
+            await seen.add(sofar.map(\.id), usable)
+        }
+        XCTAssertEqual(found?.map(\.id), ["slow", "quick"], "in the order of the settings")
+        let (lists, usable) = await (seen.lists, seen.usable)
+        XCTAssertEqual(lists, [["quick"], ["slow", "quick"]])
+        XCTAssertEqual(usable, [true, true])
+    }
+
+    private actor Seen {
+        var lists: [[String]] = []
+        var usable: [Bool] = []
+        func add(_ list: [String], _ works: Bool) { lists.append(list); usable.append(works) }
     }
 
     // MARK: ids and the editor

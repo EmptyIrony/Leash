@@ -165,10 +165,19 @@ final class MacLocalWorkspaceController {
         reloading = true
         await scanSkills()
         guard mine == refreshes else { return }
-        let found = await mcp.reload(configs: config.mcpServers)
+        mcpSummaries = mcpSummaries.filter { known in config.mcpServers.contains { $0.enabled && $0.id == known.id } }
+        // the folders and the quick servers do not wait for the slowest one
+        announceCurrentState()
+        let found = await mcp.reload(configs: config.mcpServers) { [weak self] sofar in await self?.show(sofar, of: mine) }
         guard mine == refreshes else { return }
         if let found { mcpSummaries = found }
         reloading = false
+        announceCurrentState()
+    }
+
+    private func show(_ servers: [WorkspaceMcpServerInfo], of refresh: Int) {
+        guard refresh == refreshes, config.enabled, servers != mcpSummaries else { return }
+        mcpSummaries = servers
         announceCurrentState()
     }
 
@@ -202,8 +211,8 @@ final class MacLocalWorkspaceController {
     /// The bridge drops what it asked when the connection goes; nobody would get the answers.
     private func stopWorkWhenDisconnected() {
         guard let model = boundModel else { return }
-        let connected = withObservationTracking { model.isConnected } onChange: {
-            Task { @MainActor [weak self] in self?.stopWorkWhenDisconnected() }
+        let connected = withObservationTracking { model.isConnected } onChange: { [weak self] in
+            Task { @MainActor in self?.stopWorkWhenDisconnected() }
         }
         if !connected { executor.cancelAll() }
     }

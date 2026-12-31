@@ -11,7 +11,8 @@ actor MacLocalMcpManager {
         var sessionId: String?
     }
 
-    static let listTimeout: TimeInterval = 15
+    /// `npx` and `uvx` fetch a server before its first start.
+    static let listTimeout: TimeInterval = 60
     static let callTimeout: TimeInterval = 115
 
     private let path: MacToolPath
@@ -22,11 +23,12 @@ actor MacLocalMcpManager {
 
     init(path: MacToolPath = .user) { self.path = path }
 
-    /// Asks every enabled server for its tools, all at the same time: one that does not answer holds up nobody. Until the
-    /// new list is complete, servers that stay as they were go on working; the others stop at once.
+    /// Asks every enabled server for its tools, all at the same time: one that does not answer holds up nobody, and
+    /// `progress` gets the list so far with each answer. Servers that stay as they were go on working until theirs is
+    /// there; the others stop at once.
     ///
     /// Nil when another reload began meanwhile: that one's answer counts.
-    func reload(configs: [MacLocalMcpServerConfig]) async -> [WorkspaceMcpServerInfo]? {
+    func reload(configs: [MacLocalMcpServerConfig], progress: @Sendable ([WorkspaceMcpServerInfo]) async -> Void = { _ in }) async -> [WorkspaceMcpServerInfo]? {
         generation += 1
         let mine = generation
         asking.cancel()
@@ -34,15 +36,18 @@ actor MacLocalMcpManager {
         asking = cancel
         let wanted = configs.filter(\.enabled)
         servers = servers.filter { wanted.contains($0.value.config) }
-        let found = await withTaskGroup(of: (Int, LiveServer).self) { group in
+        var known = wanted.map { servers[$0.id]?.info }
+        await withTaskGroup(of: (Int, LiveServer).self) { group in
             for (i, config) in wanted.enumerated() {
                 group.addTask { (i, await self.probe(config, cancel: cancel)) }
             }
-            return await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
+            for await (i, server) in group where mine == generation {
+                servers[server.config.id] = server
+                known[i] = server.info
+                await progress(known.compactMap { $0 })
+            }
         }
-        guard mine == generation else { return nil }
-        servers = Dictionary(found.map { ($0.config.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return found.map(\.info)
+        return mine == generation ? known.compactMap { $0 } : nil
     }
 
     /// Returns `{ "tools": [ { "serverId", "serverName", "tool": { ... } } ] }` for bridge `LocalMcpExtension`.

@@ -66,6 +66,30 @@ class MacWorkspaceTestCase: XCTestCase {
         return config
     }
 
+    // MARK: MCP
+
+    /// A server in shell: answers `initialize`, and a request only once `notifications/initialized` has come.
+    func makeServer(_ name: String, before: String = "", tool: String = "t") throws -> MacLocalMcpServerConfig {
+        let script = home.path + "/" + name
+        try write("""
+        #!/bin/sh
+        \(before)
+        ready=no
+        while IFS= read -r line; do
+          case "$line" in
+            *'"initialize"'*) echo 'a log line'; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}';;
+            *notifications*initialized*) ready=yes;;
+            *tools*list*) [ $ready = yes ] && echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"\(tool)","annotations":{"readOnlyHint":true}}]}}';;
+            *'"boom"'*) echo '{"jsonrpc":"2.0","id":2,"error":{"code":1,"message":"no such tool"}}';;
+            *'"slow"'*) sleep 60;;
+            *tools*call*) echo '{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"'"$1 $FLAVOUR"'"}]}}';;
+          esac
+        done
+
+        """, to: script, mode: 0o755)
+        return MacLocalMcpServerConfig(id: name, name: name, command: script)
+    }
+
     // MARK: checks
 
     /// Fails when `body` takes longer: the hangs these tests are about.
