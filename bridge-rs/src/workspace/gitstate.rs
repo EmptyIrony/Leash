@@ -23,7 +23,7 @@ pub(super) fn read(root: &Path, home: &Path) -> Option<WorkspaceGitState> {
     // without links in it: git's pointers are followed from here by hand
     let top = root.ancestors().find(|d| fs::symlink_metadata(d.join(".git")).is_ok())?;
     let top = PathBuf::from(inside::plain(&fs::canonicalize(top).ok()?));
-    let look = Look { top, home: home.to_path_buf(), until: Instant::now() + ALL };
+    let look = Look { top, home: PathBuf::from(inside::plain(home)), until: Instant::now() + ALL };
     let runs_programs = look.runs_programs().ok()?;
     let lines = |s: String| s.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>();
     let mut status = if runs_programs { None } else { look.git(&["status", "--short", "--untracked-files=normal", "--ignore-submodules=dirty"]).map(lines) };
@@ -238,7 +238,7 @@ mod tests {
             if i == 3 { r.put("proj/.git/config.worktree", &filter); }
             r.put("proj/.git/config", config);
             r.put("proj/a.txt", &format!("changed {}", i));
-            let g = r.state().unwrap();
+            let g = r.state().unwrap_or_else(|| panic!("case {} returned None:\n{}", i, config));
             assert_eq!((g.branch.as_deref(), g.status, g.commits.len()), (Some("trunk"), None, 1), "{}", config);
             assert!(!ran.exists(), "{}", config);
         }

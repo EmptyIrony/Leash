@@ -232,7 +232,8 @@ mod tests {
             instruction_files(&self.0.join("up/proj"), &self.0.join("home"), &a)
         }
         fn names(&self, files: &[WorkspaceInstructionFile]) -> Vec<String> {
-            files.iter().map(|f| Path::new(&f.path).strip_prefix(&self.0).unwrap().to_string_lossy().replace('\\', "/")).collect()
+            let root = PathBuf::from(plain(&self.0));
+            files.iter().map(|f| Path::new(&f.path).strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/")).collect()
         }
     }
     impl Drop for Tree { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
