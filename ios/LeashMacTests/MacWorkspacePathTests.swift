@@ -34,7 +34,7 @@ final class MacWorkspacePathTests: MacWorkspaceTestCase {
             assertThrows("escapes workspace root") { try folder.resolve(path) }
         }
         let roots = MacWorkspaceRoots(home: home, config: config(picked: [project, "/Volumes/evil"]))
-        assertThrows("does not exist") { try roots.validated(project + "/data") }
+        assertThrows("not a folder the user allowed") { try roots.validated(project + "/data") }
         XCTAssertEqual(try roots.validated(project), project)
     }
 

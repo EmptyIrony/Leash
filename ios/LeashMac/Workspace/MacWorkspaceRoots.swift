@@ -4,7 +4,8 @@ import Foundation
 /// those the user picked on this Mac. The bridge's word alone opens nothing.
 struct MacWorkspaceRoots: Sendable {
     let home: MacLocalHome
-    private let chosen: [String]
+    /// As they are written in the settings, with the home folder filled in.
+    let chosen: [String]
 
     init(home: MacLocalHome, config: MacLocalWorkspaceConfig) {
         self.home = home
@@ -39,10 +40,13 @@ struct MacWorkspaceRoots: Sendable {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             throw MacWorkspaceError("workspace root is missing")
         }
-        guard let folder = MacPathWalk.canonical(home.expandTilde(raw), near: chosen), MacPath.isFolder(folder) else {
-            throw MacWorkspaceError("workspace root does not exist: \(raw)")
+        let path = home.expandTilde(raw)
+        guard path.hasPrefix("/"), !path.contains("\0") else { throw MacWorkspaceError("workspace root does not exist: \(raw)") }
+        switch MacPathWalk.follow(path, near: chosen + [home.path]) {
+        case .found(let folder) where MacPath.isFolder(folder): return folder
+        case .elsewhere: throw Self.refusal(raw)
+        default: throw MacWorkspaceError("workspace root does not exist: \(raw)")
         }
-        return folder
     }
 
     private static func refusal(_ folder: String) -> MacWorkspaceError {
@@ -67,7 +71,7 @@ struct MacWorkspaceRoots: Sendable {
 
     /// A task's worktree is as good as the repository it was made from.
     private func belongsToPermitted(worktree folder: String) -> Bool {
-        guard let tree = Self.managedWorktree(folder, home: home), let git = Self.gitFolder(of: tree) else { return false }
+        guard let tree = Self.managedWorktree(folder, home: home), let git = Self.gitFolder(of: tree, near: chosen) else { return false }
         return isPermitted(git) || permitted(near: git).contains { Self.gitFolder(around: $0) == git }
     }
 
@@ -76,16 +80,18 @@ struct MacWorkspaceRoots: Sendable {
         return permitted(near: git).contains { Self.gitFolder(around: $0) == git }
     }
 
-    /// The git folder all worktrees of a repository share, read from `.git` in `folder` itself.
-    static func gitFolder(of folder: String) -> String? {
-        guard let entry = MacPathWalk.canonical(folder + "/.git", near: [folder]) else { return nil }
+    /// The git folder all worktrees of a repository share, read from `.git` in `folder` itself. `near`: see `MacPathWalk`;
+    /// a worktree in the home folder can be of a repository on another volume.
+    static func gitFolder(of folder: String, near: [String] = []) -> String? {
+        let near = near + [folder]
+        guard let entry = MacPathWalk.canonical(folder + "/.git", near: near) else { return nil }
         if MacPath.isFolder(entry) { return entry }
         // a worktree or submodule: a file that says where to look
         guard let line = firstLine(entry), line.hasPrefix("gitdir:") else { return nil }
         let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
-        guard let own = MacPathWalk.canonical(target.hasPrefix("/") ? target : folder + "/" + target, near: [folder]) else { return nil }
+        guard let own = MacPathWalk.canonical(target.hasPrefix("/") ? target : folder + "/" + target, near: near) else { return nil }
         guard let common = firstLine(own + "/commondir") else { return own }
-        return MacPathWalk.canonical(common.hasPrefix("/") ? common : own + "/" + common, near: [folder])
+        return MacPathWalk.canonical(common.hasPrefix("/") ? common : own + "/" + common, near: near)
     }
 
     static func gitFolder(around folder: String) -> String? {
