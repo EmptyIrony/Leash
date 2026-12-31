@@ -84,6 +84,17 @@ fn selected_option_kind(pending_params: &Value, result: &Value) -> Option<String
     Some(matched.unwrap_or(opt_id).to_string())
 }
 
+/// Whether an agy permission request's `_meta.antigravity.autoReview` shows no real review judgement:
+/// absent/null, or `{ decision: "escalated", trigger: { type: "default_fallback" } }`.
+/// Any other trigger type (e.g. `force_ask_hook`, `secure_mode`, `cross_project_isolation`) or decision
+/// is a real escalation from agy's reviewer and must still be shown to the user.
+fn agy_unjudged_auto_review(params: &Value) -> bool {
+    let ar = params.at(&["_meta", "antigravity", "autoReview"]);
+    if ar.is_null() { return true; }
+    ar.get("decision").as_str() == Some("escalated")
+        && ar.at(&["trigger", "type"]).as_str() == Some("default_fallback")
+}
+
 /// What a harness `session/request_permission` targets when it names a tool of a bridge-served extension.
 enum BridgeTool {
     /// A mutating tool of `leash_workspace` (`workspace == true`) or `local_mcp` (`workspace == false`).
@@ -292,7 +303,8 @@ impl Hub {
                 }
                 None => None,
             };
-            if method == "session/request_permission" && subagent.is_none() && self.own_tool(&sid, params.get("toolCall")) {
+            let is_agy = self.is_agy(&st);
+            if method == "session/request_permission" && subagent.is_none() && self.own_tool(is_agy, &sid, params.get("toolCall")) {
                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
             }
             // Tools of bridge-served `leash_workspace` and `local_mcp` servers (R1, PR6 R2):
@@ -302,11 +314,10 @@ impl Hub {
             //   - plan / dontAsk: refuse immediately (beats Turbo and allow_always).
             //   - Ask mode (default, or execute in acceptEdits): answer the harness without a card and let the bridge's
             //     own gate ask with the real arguments (re-checking mode when the MCP call arrives).
-            //   - Allow mode (auto, edit in acceptEdits, bypassPermissions): for agy `leash_workspace` (where agy
-            //     escalates every MCP call via default_fallback without judging it), answer allow_once without a card
-            //     and let the bridge's own gate decide on arrival; for Claude (whose Auto classifier escalates on
-            //     purpose) and local_mcp, show the harness's own card unless already allow_always.
-            let is_agy = self.is_agy(&st);
+            //   - Allow mode (auto, edit in acceptEdits, bypassPermissions): for agy `leash_workspace`, answer
+            //     allow_once without a card only when `_meta.antigravity.autoReview` is absent or an unjudged
+            //     `default_fallback` escalation (and let the bridge's own gate decide on arrival); real agy reviewer
+            //     triggers, Claude Auto classifier escalations, and local_mcp still show the card unless allow_always.
             let bridge_tool = if method == "session/request_permission" {
                 self.bridge_tool(is_agy, &sid, params.get("toolCall"))
             } else {
@@ -343,7 +354,8 @@ impl Hub {
                                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
                             }
                             PermissionModeRule::Allow => {
-                                if ((is_agy && *workspace) || st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(tool_key)))
+                                if ((is_agy && *workspace && agy_unjudged_auto_review(&params))
+                                    || st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(tool_key)))
                                     && let Some(opt) = allow_option(&params)
                                 {
                                     respond(selected(opt));
@@ -412,7 +424,11 @@ impl Hub {
     }
 
     /// A permission request for a tool of a server of the bridge's own that it serves to this conversation.
-    fn own_tool(&self, sid: &str, tool_call: &Value) -> bool {
+    fn own_tool(&self, is_agy: bool, sid: &str, tool_call: &Value) -> bool {
+        if is_agy && let Some((server, tool, _)) = crate::workspace::cards::agy_mcp_call(tool_call) {
+            let matched = OWN_TOOLS.iter().any(|(s, tools)| *s == server && tools.contains(&tool));
+            return matched && self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, server));
+        }
         let cc = tool_call.get("_meta").get("claudeCode");
         let name = if tool_call.get("name").is_null() { cc.get("toolName") } else { tool_call.get("name") };
         let n = name.to_js_string();
