@@ -67,6 +67,14 @@ The arguments are those of Claude Code's own tools, for every agent (`workspace/
 
 ### Commands in the background
 
+The command reaches the shell to the letter. Windows gives a program one command line instead of arguments, and every shell reads it by its own rules, so each gets the command another way (`DesktopLocalProcess.kt`, the one place where the Windows app starts programs, and `workspace/shell.rs` for cmd in the CLI):
+
+- **Git Bash** (and bash, zsh, sh): in environment variables `LEASH_COMMAND_n`, which a fixed `eval` takes and unsets before it runs them. `Git\bin\bash.exe` hands its command line on to an MSYS program with quoting rules of its own; the environment is left alone and has no length limit that matters. It stays a login shell.
+- **PowerShell**: `-EncodedCommand` with `-OutputFormat Text`, which behaves like `-Command`. Up to 12,000 characters.
+- **cmd**: between the outer quotes of `/S /C "…"`, after `chcp 65001` so that no character is lost in the output. cmd runs only the first line of that, so several lines go into `~/.leash/scripts/<pid>-<random>.cmd`, readable to the user alone and deleted when the command ends. It is a batch file: loops write `%%i`. Up to 8,000 characters in a line.
+
+A command beyond a limit is refused with the limit in the message. MCP servers and git get their arguments quoted the way C programs on Windows read them; a server that is a batch file (npx) goes through cmd, where an argument cannot have a line break.
+
 `Bash` with `run_in_background` answers at once with an id and the path of the file that the output goes to (`~/.leash/commands/<random>.txt` on the workspace computer). Starting one needs the same approval as any command; the card says that it runs in the background. The Windows app (`DesktopLocalCommands.kt`) and the CLI (`workspace/commands.rs`) behave the same:
 
 - A command belongs to its conversation and outlives the call and the turn. It ends by itself, at its time limit (default 30 minutes, at most 2 hours), by `KillShell`, when the user switches Local Workspace off or takes the folder back, and when the app quits or the CLI is stopped (Ctrl+C, SIGTERM). Stopping one stops everything it started; what a command that ended by itself left running stays, as on any computer. In the Windows app `KillShell` on such a command still ends it.
