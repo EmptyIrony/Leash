@@ -373,7 +373,7 @@ mod tests {
             assert!(out.success());
         }
         r.put("proj/.gitignore", "/ignored/\n");
-        r.git(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "../../other", "deep/sub"]);
+        r.git(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &inside::plain(&r.0.join("other")).replace('\\', "/"), "deep/sub"]);
         r.commit();
         let few = || read_within(&r.0.join("proj"), &r.0.join("home"), 1).unwrap().status;
         let new = || Some(vec!["?? new/".to_string()]);
