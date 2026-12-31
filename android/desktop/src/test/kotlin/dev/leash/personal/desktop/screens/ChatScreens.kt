@@ -1,7 +1,23 @@
 package dev.leash.personal.desktop.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.MessageItem
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.InspectorTab
+import dev.leash.personal.desktop.ui.Desk
+import dev.leash.personal.ui.chat.AnswerView
+import dev.leash.personal.ui.chat.LocalOpenFile
+import dev.leash.personal.ui.chat.UserBubble
+import dev.leash.personal.ui.components.LocalAppModel
+import dev.leash.personal.ui.components.LocalChatVersion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -54,6 +70,44 @@ internal object ChatScreens {
         shell.navigation.inspectorTab = InspectorTab.Changes
         shell.navigation.showInspector = true
     }
+
+    /** A question and an answer with every kind of block, to select in. */
+    @Composable
+    fun Selection(shell: DesktopShell) {
+        CompositionLocalProvider(LocalAppModel provides shell.model, LocalChatVersion provides 1L, LocalOpenFile provides {}) {
+            Column(Modifier.fillMaxSize().background(Desk.colors.canvas).padding(40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                UserBubble(MessageItem(MessageItem.Role.User, "Why does the parser drop the last line?", "q"))
+                AnswerView(MessageItem(MessageItem.Role.Agent, SELECTION_ANSWER, "a"))
+            }
+        }
+    }
+
+    private val SELECTION_ANSWER = """
+        ## The last line has no line break
+
+        `MarkdownParser.parse` splits at line breaks and **drops the rest**. See [MarkdownParser.kt](/work/MarkdownParser.kt) and the [CommonMark spec](https://spec.commonmark.org).
+
+        - It affects `parse(text)` with an open `fence`
+        - A trailing [link](https://example.com) is lost too
+
+        1. Keep the tail
+        2. 最后一行也要解析
+
+        > A quote stays a quote.
+
+        ```kotlin
+        fun parse(text: String): List<Block> {
+            return text.split('\n').map(::block)
+        }
+        ```
+
+        | Case | Before | After |
+        |---|---|---|
+        | `open fence` | 0 | 1 |
+        | trailing link | 2 | 3 |
+
+        Nothing below this line is selected.
+    """.trimIndent()
 
     /** demo-refactor with demo-changes beside it in Split View. */
     suspend fun split(shell: DesktopShell) {

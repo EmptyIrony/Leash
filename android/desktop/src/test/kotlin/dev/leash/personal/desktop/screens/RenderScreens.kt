@@ -3,6 +3,10 @@ package dev.leash.personal.desktop.screens
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
@@ -53,7 +57,7 @@ fun main(args: Array<String>) {
             Locale.setDefault(locale)
             for (dark in listOf(false, true)) {
                 val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
-                file.writeBytes(renderPng(dark) { spec.content(shell) })
+                file.writeBytes(renderPng(dark, spec.drag) { spec.content(shell) })
                 println("rendered ${file.absolutePath}")
             }
         }
@@ -83,17 +87,26 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
  * the middle of measuring ("performMeasureAndLayout called during measure layout") and the scene stops animating.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-private fun renderPng(dark: Boolean, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+private fun renderPng(dark: Boolean, drag: Pair<Offset, Offset>?, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
     val scene = ImageComposeScene(
         width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
         content = { DesktopTheme(dark) { content() } },
     )
     try {
         var t = 0L
-        repeat(FRAMES) {
+        suspend fun frames(n: Int) = repeat(n) {
             scene.render(t)
             t += FRAME_NANOS
             yield()   // the effects that frame dispatched
+        }
+        frames(FRAMES)
+        if (drag != null) {
+            val down = PointerButtons(isPrimaryPressed = true)
+            scene.sendPointerEvent(PointerEventType.Press, drag.first, buttons = down, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, (drag.first + drag.second) / 2f, buttons = down)
+            scene.sendPointerEvent(PointerEventType.Move, drag.second, buttons = down)
+            scene.sendPointerEvent(PointerEventType.Release, drag.second, button = PointerButton.Primary)
+            frames(4)
         }
         val png = scene.render(t).encodeToData(EncodedImageFormat.PNG) ?: error("PNG encoding failed")
         png.bytes

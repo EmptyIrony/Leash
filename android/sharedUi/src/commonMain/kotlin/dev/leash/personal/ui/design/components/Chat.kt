@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,23 +50,19 @@ import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.tabular
 
 /**
- * The user's message: accent-tinted bubble, tail corner bottom-end, ≥ 48 dp free on its leading side. [selectable]
- * lets a long-press select its text (the platform's selection) instead of [onLongClick].
+ * The user's message: accent-tinted bubble, tail corner bottom-end, ≥ 48 dp free on its leading side.
  */
 @Composable
-fun UserBubble(text: String, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, selectable: Boolean = false) {
+fun UserBubble(text: String, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null) {
     Row(modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
         var m: Modifier = Modifier
         if (onLongClick != null) m = m.pressable(scale = PressScale.Row, role = null, onLongClick = onLongClick, onClick = {})
-        val bubble: @Composable () -> Unit = {
-            Text(
-                text,
-                style = Leash.type.reading,
-                color = Leash.colors.textPrimary,
-                modifier = m.clip(LeashShapes.bubble).background(Leash.colors.bubbleFill).padding(horizontal = 14.dp, vertical = 10.dp),
-            )
-        }
-        if (selectable) androidx.compose.foundation.text.selection.SelectionContainer { bubble() } else bubble()
+        Text(
+            text,
+            style = Leash.type.reading,
+            color = Leash.colors.textPrimary,
+            modifier = m.clip(LeashShapes.bubble).background(Leash.colors.bubbleFill).padding(horizontal = 14.dp, vertical = 10.dp),
+        )
     }
 }
 
@@ -78,7 +75,7 @@ fun ShellBubble(command: String, modifier: Modifier = Modifier) {
             Modifier.clip(LeashShapes.bubble).background(c.shellBubbleFill).padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Text("!", style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize).bold(), color = c.shell)
+            DisableSelection { Text("!", style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize).bold(), color = c.shell) }
             Text(command, style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize), color = c.textPrimary)
         }
     }
@@ -222,7 +219,8 @@ enum class StepKind { Thought, Note, Command, Edit, Other }
 
 /**
  * A row in an opened activity: 16 dp tertiary glyph, title (thought italic secondary, command/edit mono, other
- * footnote), trailing +a −d / bolt / failure / spinner. Opens in place ([open] drops the line limit).
+ * footnote), trailing +a −d / bolt / failure / spinner. Opens in place ([open] drops the line limit). [annotatedText] draws
+ * [annotatedTitle].
  */
 @Composable
 fun StepRow(
@@ -238,6 +236,9 @@ fun StepRow(
     running: Boolean = false,
     onClick: () -> Unit = {},
     annotatedTitle: androidx.compose.ui.text.AnnotatedString? = null,
+    annotatedText: @Composable (androidx.compose.ui.text.AnnotatedString, androidx.compose.ui.text.TextStyle, maxLines: Int, Modifier) -> Unit = { text, style, maxLines, m ->
+        Text(text, style = style, maxLines = maxLines, overflow = TextOverflow.MiddleEllipsis, modifier = m)
+    },
     detail: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val c = Leash.colors
@@ -260,7 +261,7 @@ fun StepRow(
                 Modifier.padding(top = if (kind == StepKind.Thought || kind == StepKind.Note) 2.dp else 0.dp).size(16.dp),
                 tint = if (kind == StepKind.Thought) c.thoughtInk.copy(alpha = 0.72f) else c.textTertiary,
             )
-            if (annotatedTitle != null) Text(annotatedTitle, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+            if (annotatedTitle != null) annotatedText(annotatedTitle, style, if (multiline) Int.MAX_VALUE else 1, Modifier.weight(1f))
             else Text(title, style = style, maxLines = if (multiline) Int.MAX_VALUE else 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (adds != null) Text("+$adds", style = Leash.type.monoSmall, color = c.success)
