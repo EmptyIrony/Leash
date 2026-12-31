@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置：思考过程本地翻译（对应 Android 的 thought_translation_*）。 -->
+<resources>
+    <string name="tr_section">思考过程本地翻译</string>
+    <string name="tr_toggle">翻译 Gemini 思考过程</string>
+    <string name="tr_toggle_download">首次启用会下载%1$s离线语言包（%2$s）</string>
+    <string name="tr_target_language">目标语言</string>
+    <string name="tr_engine">本地翻译引擎</string>
+    <string name="tr_ready">离线已就绪</string>
+    <string name="tr_needs_download">需下载离线语言包</string>
+    <string name="tr_downloading">正在下载语言包…</string>
+    <string name="tr_downloading_percent">正在下载语言包… %1$d%</string>
+    <string name="tr_checking">检测中…</string>
+    <string name="tr_unsupported">当前设备暂不支持</string>
+    <string name="tr_failed">下载失败。语言包就绪前，思考过程保持英文。</string>
+    <string name="tr_download_pack">下载 英文 → %1$s 离线语言包（%2$s）</string>
+    <string name="tr_stored">已下载的语言包</string>
+    <string name="tr_delete">删除</string>
+    <string name="tr_delete_tooltip">删除已下载的语言包并关闭翻译</string>
+    <string name="tr_footer">使用 Mozilla 的 Firefox Translations 模型（MPL 2.0）在这台电脑上离线翻译 Gemini 的英文思考过程。首次启用将自动下载「英文 → 目标语言」离线语言包，不调用任何外部翻译服务。</string>
+</resources>

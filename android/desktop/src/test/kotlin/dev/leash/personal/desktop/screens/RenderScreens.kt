@@ -6,6 +6,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
+import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.desktopModel
 import dev.leash.personal.desktop.ui.DesktopTheme
@@ -68,7 +69,9 @@ fun main(args: Array<String>) {
  * [ScreenSpec.prepare]. No cold-boot ignition and no window preferences on disk.
  */
 private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopShell {
-    val model = desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
+    val model = desktopModel(
+        scope, InMemorySettingsStore(Settings(useDemo = true)), translation = spec.translation ?: UnsupportedThoughtTranslationBackend,
+    )
     model.start()
     withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
     delay(500)   // the quota and agent calls that follow ready

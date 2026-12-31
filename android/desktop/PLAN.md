@@ -230,7 +230,7 @@ the markdown image loading; now 0).
 
 - 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
 - 2026-12-19 (D0): desktop platform layer. `DesktopApp`/`desktopModel` wire one `AppModel` (Swing thread, `CLIENT_WINDOWS`,
-  demo link always available, no Tailscale, no thought translation); `FileSettingsStore` writes `%APPDATA%\Leash\settings.json`
+  demo link always available, no Tailscale); `FileSettingsStore` writes `%APPDATA%\Leash\settings.json`
   (`Settings` is `@Serializable` in `:shared`; token + voice key sealed with DPAPI via JNA); `DesktopHooks` alert through
   the tray; `NetworkWatcher` polls IPv4 addresses into the shared `NetworkChange`. The demo bridge lives in `:shared`
   `jvmSharedMain` (`DemoBridge`, `DemoScript`, …; `DemoTailnetNode` in `commonMain`). `--demo` runs the window on it.
@@ -257,6 +257,13 @@ the markdown image loading; now 0).
   Connection with pasted-link pairing and the DPAPI token, Shortcuts from the command table). Quota cap calibration moved to
   `:shared`/`:sharedUi`; the demo bridge answers `bridge/usage` and `bridge/usageBudget`. Screens: `usage`, `usage-detail`,
   `quota-sheet`, `daily-receipt`, `settings*`.
+- 2027-01-01 (thought translation): `translation/` translates Gemini's thoughts on this PC. The models are Mozilla's Firefox
+  Translations ones (MPL 2.0, credited in the section's footer), downloaded from Firefox's own CDN into
+  `%APPDATA%\Leash\Models\translation` (about 52 MB for Chinese) once the user turns it on; off by default, as on Android. They
+  are run by our own Kotlin code (`MarianTranslator`, floats, one low-priority thread), so no native library ships. Versions, sizes
+  and SHA-256 are pinned in the generated `TranslationPackTable.kt` (`node tools/gen-translation-packs.mjs`; a new version is
+  downloaded in place of the old one). `MozillaTranslationBackendTest` translates for real when `LEASH_TRANSLATION_MODELS` names a
+  folder with an installed model, and skips that otherwise. Screens: `translation-*`.
 - 2026-12-20 (S-voice-ambient): `voice/` (javax.sound capture, the shared dictation state machine and Gemini backend, the
   mic in both composers, Ctrl+Shift+M) and `DeskPresence` through JNA. Screens: `voice-recording`. (The ambient floating
   pill originally added here was removed on 2026-12-31 to match the Mac app.)
