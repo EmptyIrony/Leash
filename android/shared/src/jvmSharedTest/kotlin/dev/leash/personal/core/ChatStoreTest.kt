@@ -1,5 +1,6 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.protocol.CompactionCause
 import dev.leash.personal.core.protocol.NoticeKind
 import dev.leash.personal.core.protocol.QueuedPrompt
 import kotlinx.serialization.json.JsonElement
@@ -570,5 +571,102 @@ class ChatStoreTest {
         // A plan or tool call after the answer closes it even if Answer stays last in displayItems.
         s.feed(jsonObj("sessionUpdate" to "plan", "entries" to listOf(jsonObj("content" to "step 1", "status" to "in_progress"))))
         assertFalse(s.isStreamingMessage(answer))
+    }
+
+    @Test fun aCompactionNoticeReplacesItsToolCallLive() {
+        val s = ChatStore("cache-2")
+        s.ingest(1, jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "t-keep", "title" to "Read README.md", "kind" to "read", "status" to "completed"), live = true)
+        s.ingest(2, jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "c1", "title" to "Compact conversation", "kind" to "think", "status" to "in_progress"), live = true)
+        assertEquals(2, s.entries.size)
+
+        s.ingest(
+            3,
+            jsonObj(
+                "sessionUpdate" to "notice",
+                "notice" to "contextCompacted",
+                "severity" to "info",
+                "compaction" to jsonObj(
+                    "cause" to "idle",
+                    "at" to 1_797_299_500_000L,
+                    "beforeTokens" to 372_000L,
+                    "afterTokens" to 19_000L,
+                    "toolCallId" to "c1",
+                ),
+            ),
+            live = true,
+        )
+        assertEquals(2, s.entries.size)
+        assertEquals("t-keep", (s.entries[0] as ChatEntry.Tool).item.toolCallId)
+        val notice = (s.entries[1] as ChatEntry.Notice).item
+        assertEquals(NoticeKind.ContextCompacted, notice.kind)
+        assertEquals(CompactionCause.Idle, notice.compaction?.cause)
+        assertNull(s.toolIndex["c1"])
+
+        // When no matching tool call exists (unknown id or no compaction payload), nothing else is removed.
+        s.ingest(
+            4,
+            jsonObj(
+                "sessionUpdate" to "notice",
+                "notice" to "contextCompacted",
+                "severity" to "info",
+                "compaction" to jsonObj("cause" to "manual", "at" to 1_797_299_600_000L, "toolCallId" to "missing"),
+            ),
+            live = true,
+        )
+        s.ingest(
+            5,
+            jsonObj(
+                "sessionUpdate" to "notice",
+                "notice" to "contextCompacted",
+                "severity" to "info",
+            ),
+            live = true,
+        )
+        assertEquals(4, s.entries.size)
+        assertEquals("t-keep", (s.entries[0] as ChatEntry.Tool).item.toolCallId)
+        assertEquals(CompactionCause.Manual, (s.entries[2] as ChatEntry.Notice).item.compaction?.cause)
+        assertNull((s.entries[3] as ChatEntry.Notice).item.compaction)
+    }
+
+    @Test fun aCompactionNoticeReplacesItsToolCallInHistoryAndOlderPages() {
+        val s = ChatStore("cache-hist")
+        s.reset(listOf(
+            jsonObj("seq" to 10, "update" to jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "c-hist", "title" to "Compact conversation", "kind" to "think", "status" to "in_progress")),
+            jsonObj(
+                "seq" to 11,
+                "update" to jsonObj(
+                    "sessionUpdate" to "notice",
+                    "notice" to "contextCompacted",
+                    "severity" to "info",
+                    "compaction" to jsonObj("cause" to "automatic", "at" to 1_797_299_500_000L, "beforeTokens" to 198_000L, "toolCallId" to "c-hist"),
+                ),
+            ),
+            jsonObj("seq" to 12, "update" to chunk("agent_message_chunk", "newer reply", "m-new")),
+        ))
+        assertEquals(2, s.entries.size)
+        assertEquals(CompactionCause.Automatic, (s.entries[0] as ChatEntry.Notice).item.compaction?.cause)
+        assertEquals("newer reply", (s.entries[1] as ChatEntry.Message).item.text)
+        assertNull(s.toolIndex["c-hist"])
+
+        val inserted = s.prependHistory(listOf(
+            jsonObj("seq" to 1, "update" to jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "t-old", "title" to "Read a.kt", "kind" to "read", "status" to "completed")),
+            jsonObj("seq" to 2, "update" to jsonObj("sessionUpdate" to "tool_call", "toolCallId" to "c-old", "title" to "Compact conversation", "kind" to "think", "status" to "in_progress")),
+            jsonObj(
+                "seq" to 3,
+                "update" to jsonObj(
+                    "sessionUpdate" to "notice",
+                    "notice" to "contextCompacted",
+                    "severity" to "info",
+                    "compaction" to jsonObj("cause" to "manual", "at" to 1_797_290_000_000L, "toolCallId" to "c-old"),
+                ),
+            ),
+        ))
+        assertEquals(2, inserted)
+        assertEquals(4, s.entries.size)
+        assertEquals("t-old", (s.entries[0] as ChatEntry.Tool).item.toolCallId)
+        assertEquals(CompactionCause.Manual, (s.entries[1] as ChatEntry.Notice).item.compaction?.cause)
+        assertEquals(CompactionCause.Automatic, (s.entries[2] as ChatEntry.Notice).item.compaction?.cause)
+        assertEquals("newer reply", (s.entries[3] as ChatEntry.Message).item.text)
+        assertNull(s.toolIndex["c-old"])
     }
 }

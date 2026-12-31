@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.UnfoldMore
@@ -190,6 +191,7 @@ object LeashIcons {
     val newFile = Icons.AutoMirrored.Outlined.NoteAdd
     val embed = Icons.Outlined.ViewInAr
     val fullscreen = Icons.Rounded.OpenInFull
+    val compact = Icons.Rounded.CloseFullscreen
     val selectText = Icons.Outlined.TextFields
 
     // telemetry, usage, race, second opinion, ritual

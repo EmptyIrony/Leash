@@ -255,6 +255,11 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
 
 @Composable
 fun NoticeView(item: NoticeItem) {
+    val compaction = item.compaction
+    if (compaction != null) {
+        CompactionDivider(compaction = compaction)
+        return
+    }
     val c = Leash.colors
     val color = when (item.severity) { "error" -> c.danger; "warning" -> c.attention; else -> c.textSecondary }
     val title = stringResource(

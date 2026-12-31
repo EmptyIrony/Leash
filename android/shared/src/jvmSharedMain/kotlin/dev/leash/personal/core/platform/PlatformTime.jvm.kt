@@ -67,6 +67,13 @@ actual object PlatformCalendar {
         return fmt.format(Date(ms))
     }
 
+    actual fun abbreviatedDateTime(ms: Long, localeTag: String?, timeZoneId: String?): String {
+        val locale = resolveLocale(localeTag)
+        val zone = resolveZone(timeZoneId)
+        return Instant.ofEpochMilli(ms).atZone(zone)
+            .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
+    }
+
     actual fun weekdayTime(ms: Long, localeTag: String?, timeZoneId: String?): String {
         val locale = resolveLocale(localeTag)
         val fmt = SimpleDateFormat("EEE HH:mm", locale)
