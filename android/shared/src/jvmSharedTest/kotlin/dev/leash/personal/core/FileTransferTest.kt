@@ -35,6 +35,17 @@ class FileTransferTest {
         assertEquals("C:/x" to null, splitLineSuffix("C:/x"))
     }
 
+    /** A file of a desktop folder on Windows comes back by its real path there; the viewer keeps its copy under this name. */
+    @Test fun aFilesNameIsTheLastPartOfItsPathOnEitherSystem() {
+        for ((path, name) in listOf(
+            "/home/u/a.png" to "a.png", "docs/a.png" to "a.png", "a.png" to "a.png", "/home/u/docs/" to "docs",
+            "C:\\Users\\u\\a.png" to "a.png", "C:/Users/u/a.png" to "a.png", "C:\\Users/u\\a.png" to "a.png", "\\\\pc\\share\\a.png" to "a.png",
+            // a backslash is a letter like any other in a name on the Mac and Linux
+            "/home/u/a\\b.png" to "a\\b.png",
+        )) assertEquals(path, name, hostFileName(path))
+        assertEquals("a.png", DownloadedFile("C:\\Users\\u\\a.png", java.io.File("x"), 1, null, true).name)
+    }
+
     @Test fun uploadStoresTheFileAndReturnsAResourceLink() = runTest {
         val (model, link) = rig(backgroundScope)
         link.on("bridge/upload") { p -> UploadResult("/home/u/.leash/uploads/s1/" + p["name"].string, "file:///home/u/.leash/uploads/s1/" + p["name"].string, p["name"].string!!, 3, "text/plain").toProtocolJson() }
