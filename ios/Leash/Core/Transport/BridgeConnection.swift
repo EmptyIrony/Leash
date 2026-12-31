@@ -44,7 +44,10 @@ final class BridgeConnection: NSObject {
     }()
     /// This app process to the bridge: a new connection of it ends the one it replaces, which the bridge may not have
     /// noticed is gone. The part before the slash is this installation.
-    private let device: String
+    private var device: String { installId + "/" + process }
+    private let process = UUID().uuidString
+    /// Stable for this installation.
+    var installId: String
     private var pending: [Int: CheckedContinuation<JSON, Error>] = [:]
     var nextId = 1
     var generation = 0
@@ -77,9 +80,8 @@ final class BridgeConnection: NSObject {
     /// bridge directly. Asked on every attempt, because the port changes whenever the node restarts.
     var route: (@MainActor (String, Int) async throws -> Int?)?
 
-    /// `installId`: stable for this installation.
     init(installId: String = UUID().uuidString) {
-        device = installId + "/" + UUID().uuidString
+        self.installId = installId
         super.init()
     }
 

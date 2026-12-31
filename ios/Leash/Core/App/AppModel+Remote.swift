@@ -92,6 +92,9 @@ extension AppModel {
 
     /// Connected and `ready` (pending requests and running turns are then current), within `timeout`.
     func awaitConnection(timeout: TimeInterval = 8) async -> Bool {
+        #if os(iOS)
+        reloadSettings()
+        #endif
         guard isConfigured else { return false }
         if isConnected { return true }
         link.ensureConnected()
