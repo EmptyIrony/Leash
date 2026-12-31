@@ -569,7 +569,12 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     host.close();
     if let Some(t) = &tunnel_keep { t.close(); }
     if let Some(sc) = &sidecar { sc.stop(); }
-    rt::sleep_ms(500);
+    // Wait until every stopped agent has exited (up to 2.5 s so AcpProcess::stop()'s 2 s SIGKILL escalation fires
+    // and reaps a stuck child/group before the bridge exits — BR S5).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2_500);
+    while router.any_agent_alive() && std::time::Instant::now() < deadline {
+        rt::sleep_ms(20);
+    }
     0
 }
 
