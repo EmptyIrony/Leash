@@ -8,7 +8,7 @@ import kotlinx.coroutines.withContext
 
 /** A file streamed directly to disk via `bridge/readFileChunk` (no 32 MB ceiling). */
 class DownloadedFile(val path: String, val file: File, val size: Long, val mimeType: String?, val binary: Boolean) {
-    val name: String get() = lastPathComponent(path)
+    val name: String get() = hostFileName(path)
 }
 
 /** Streams any file from the agent's host straight to a [File] on disk using `bridge/readFileChunk`. */

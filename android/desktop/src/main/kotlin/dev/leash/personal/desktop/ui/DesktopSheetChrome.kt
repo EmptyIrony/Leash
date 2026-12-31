@@ -40,6 +40,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.shell_close
@@ -103,7 +104,7 @@ fun SheetHeader(
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = DeskType.title3, color = Leash.colors.textPrimary)
-            if (subtitle != null) Text(subtitle, style = DeskType.of(12f), color = Leash.colors.textSecondary, maxLines = 1)
+            if (subtitle != null) Text(subtitle, style = DeskType.of(12f), color = Leash.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         accessory()
         SheetCloseButton(close)

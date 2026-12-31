@@ -1,5 +1,6 @@
 package dev.leash.personal.desktop
 
+import dev.leash.personal.desktop.workspace.DesktopLocalProcess
 import java.awt.Desktop
 import java.io.File
 import java.io.IOException
@@ -13,7 +14,30 @@ object DesktopOpener {
 
     suspend fun openFile(file: File): Boolean = withDesktop(Desktop.Action.OPEN) { open(file) }
 
-    suspend fun showInExplorer(file: File): Boolean = withDesktop(Desktop.Action.BROWSE_FILE_DIR) { browseFileDirectory(file) }
+    /** Java offers this on the Mac and on some Linux desktops only, so on Windows Explorer itself is asked. */
+    suspend fun showInExplorer(file: File): Boolean {
+        if (!onWindows) return withDesktop(Desktop.Action.BROWSE_FILE_DIR) { browseFileDirectory(file) }
+        return withContext(Dispatchers.IO) {
+            try {
+                DesktopLocalProcess.explorerAt(file).start()
+                true
+            } catch (e: IOException) {
+                false
+            }
+        }
+    }
+
+    /** Whether Windows, asked to open a file of this name, may run it instead of showing it: a program, a script, a shortcut. */
+    fun startsProgram(name: String): Boolean = name.trimEnd('.', ' ').substringAfterLast('.', "").lowercase() in PROGRAMS
+
+    private val onWindows = System.getProperty("os.name").orEmpty().startsWith("Windows")
+
+    private val PROGRAMS = setOf(
+        "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "appref-ms", "gadget",
+        "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "psc1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "wsc", "sct", "hta", "msc", "msh", "ahk",
+        "py", "pyw", "pyz", "pyzw", "pyc", "rb", "rbw", "pl", "php", "lua", "tcl", "sh", "bash", "zsh", "jar", "jnlp",
+        "lnk", "url", "scf", "library-ms", "search-ms", "settingcontent-ms", "reg", "inf", "chm", "hlp", "xll", "diagcab",
+    )
 
     private suspend fun withDesktop(action: Desktop.Action, f: Desktop.() -> Unit): Boolean = withContext(Dispatchers.IO) {
         if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(action)) return@withContext false

@@ -145,6 +145,17 @@ class DesktopLocalWorkspaceExecutor(
         }
     }
 
+    /**
+     * What `raw` names in the workspace folder `folder`, for the user to open on this computer. Null when nothing is there,
+     * when the way leads out of the folder (see [DesktopLocalPaths]) or when agents may not work in it.
+     */
+    fun find(raw: String, folder: String, config: DesktopLocalWorkspaceConfig): File? = runCatching {
+        val root = DesktopLocalRoots(config, worktrees).validatedOrNull(folder) ?: return null
+        val written = File(DesktopLocalWorkspaceConfig.expandHome(folder)).toPath()
+        val steps = DesktopLocalPaths.below(nativeDrive(raw) ?: raw, emptyList(), root, alias = written) ?: return null
+        DesktopLocalPaths.find(steps, root, alias = written).file?.toFile()
+    }.getOrNull()
+
     // MARK: - Path Confinement
 
     internal fun confinedPath(raw: String, root: Path, mustExist: Boolean): Path {

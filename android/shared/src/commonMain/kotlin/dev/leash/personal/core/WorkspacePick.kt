@@ -103,5 +103,5 @@ fun isInsideFolder(path: String, folder: String): Boolean {
 }
 
 /** `C:\…`, also as a file URL has it (`/C:/…`), or a network path. */
-private fun isWindowsPath(path: String): Boolean = WINDOWS_PATH.containsMatchIn(path)
+internal fun isWindowsPath(path: String): Boolean = WINDOWS_PATH.containsMatchIn(path)
 private val WINDOWS_PATH = Regex("^(/?[A-Za-z]:([/\\\\]|$)|\\\\\\\\)")

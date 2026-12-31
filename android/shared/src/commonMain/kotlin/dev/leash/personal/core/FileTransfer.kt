@@ -68,7 +68,7 @@ object FileLimits {
 
 /** A whole file fetched from the agent's host. */
 class FetchedFile(val path: String, val data: ByteArray, val mimeType: String?, val binary: Boolean) {
-    val name: String get() = lastPathComponent(path)
+    val name: String get() = hostFileName(path)
 }
 
 /** Progress of a streamed file download from the agent's host. */
@@ -78,7 +78,7 @@ data class FileDownloadProgress(val receivedBytes: Long, val totalBytes: Long) {
 
 /** Metadata of a file streamed into a [ByteSink] via `bridge/readFileChunk`. */
 class StreamedFileResult<T>(val path: String, val target: T, val size: Long, val mimeType: String?, val binary: Boolean) {
-    val name: String get() = lastPathComponent(path)
+    val name: String get() = hostFileName(path)
 }
 
 /** The start of a text file, for files too large to download whole. */
@@ -88,6 +88,9 @@ data class TextPreview(val text: String?, val truncated: Boolean, val binary: Bo
 class PendingFile(val name: String, val data: ByteArray, val id: PlatformUuid = randomUuid()) {
     val size: Int get() = data.size
 }
+
+/** The name of a file on some host, whose path may be a Windows one: never more than the last part. */
+fun hostFileName(path: String): String = lastPathComponent(if (isWindowsPath(path)) path.replace('\\', '/') else path)
 
 /** "path/to/file.swift:42" -> ("path/to/file.swift", 42) */
 fun splitLineSuffix(path: String): Pair<String, Int?> {
@@ -220,7 +223,7 @@ suspend fun <T> AppModel.downloadToSink(
                 totalSize = r.size
                 mimeType = r.mimeType
                 binary = r.binary
-                val fileName = lastPathComponent(resolvedPath).ifEmpty { "file" }
+                val fileName = hostFileName(resolvedPath).ifEmpty { "file" }
                 val opened = openSink(fileName)
                 target = opened.first
                 sink = opened.second

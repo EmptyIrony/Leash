@@ -62,6 +62,9 @@ internal class ProjectDrafts {
     var removalAsk by mutableStateOf<WorktreeRemovalAsk?>(null)
     var undoDone by mutableStateOf<UndoDoneOffer?>(null)
 
+    /** The file shown over the page. */
+    var file by mutableStateOf<ProjectFile?>(null)
+
     fun openTab(next: ProjectSideTab) {
         tab = next
     }

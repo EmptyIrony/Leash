@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,12 +39,16 @@ import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.toProblem
 import dev.leash.personal.core.folderShown
+import dev.leash.personal.core.hostFileName
+import dev.leash.personal.core.splitLineSuffix
+import dev.leash.personal.core.workspaceOf
 import dev.leash.personal.desktop.app.InspectorPlacement
 import dev.leash.personal.desktop.app.InspectorTarget
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.SplitPane
 import dev.leash.personal.desktop.chat.DesktopChatView
-import dev.leash.personal.desktop.chat.hostContext
+import dev.leash.personal.desktop.chat.FileHere
+import dev.leash.personal.desktop.chat.findFileHere
 import dev.leash.personal.desktop.chat.onAnyPress
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.res.chatd_path_copied
@@ -67,8 +72,8 @@ import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.problemText
+import dev.leash.personal.desktop.ui.SheetHeader
 import dev.leash.personal.desktop.ui.ToolbarIconButton
-import dev.leash.personal.ui.chat.AttachmentMapper
 import dev.leash.personal.ui.design.components.EmptyState
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
@@ -78,6 +83,7 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.files.FileKinds
 import dev.leash.personal.ui.files.FileStore
 import dev.leash.personal.ui.files.FileViewerBody
 import dev.leash.personal.ui.files.Loaded
@@ -91,11 +97,15 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import dev.leash.personal.ui.res.Res as SharedRes
 
-/** Where the panel keeps the files it fetched (the user's temp folder), for Open with and Show in File Explorer. */
-private object DesktopFileStore : FileStore {
+/**
+ * Where the preview keeps the files it fetched (the user's temp folder), for Open with and Show in File Explorer. A name
+ * comes from the bridge: only its last part counts, as a whole path (`C:\...\plan.md`) would lead out of the temp folder, to
+ * the user's own file.
+ */
+internal object DesktopFileStore : FileStore {
     private val root: File by lazy { File(System.getProperty("java.io.tmpdir"), "leash-files").apply { mkdirs() } }
 
-    override fun createTarget(name: String): File = File(root, UUID.randomUUID().toString()).apply { mkdirs() }.resolve(name)
+    override fun createTarget(name: String): File = File(root, UUID.randomUUID().toString()).apply { mkdirs() }.resolve(FileKinds.safeName(name.substringAfterLast('\\')).takeUnless { it.all { c -> c == '.' } } ?: "file")
 
     override fun write(name: String, data: ByteArray): File = createTarget(name).apply { writeBytes(data) }
 }
@@ -107,7 +117,11 @@ private object DesktopFileStore : FileStore {
 internal fun InspectorFiles(sessionId: String) {
     val nav = LocalDesktopShell.current.navigation
     when (val t = nav.inspectorTarget) {
-        is InspectorTarget.File -> FilePreview(sessionId, t.path)
+        is InspectorTarget.File -> {
+            val model = LocalDesktopShell.current.model
+            val store = remember(sessionId) { model.store(sessionId) }
+            FilePreview(t.path, store.agent, sessionId, onClose = { nav.clearInspectorTarget() })
+        }
         else -> FolderBrowser(sessionId)
     }
 }
@@ -178,14 +192,15 @@ private fun join(folder: String, name: String): String {
     return if (folder.endsWith(sep)) folder + name else folder + sep + name
 }
 
+/**
+ * A file on the agent's host. The panel shows it in place of the folder list, the project page [inSheet] over itself.
+ * [sessionId] is the conversation that named it: a relative path is taken from its folder. [onClose] leads back.
+ */
 @Composable
-private fun FilePreview(sessionId: String, path: String) {
+internal fun FilePreview(path: String, agent: String, sessionId: String?, onClose: () -> Unit, inSheet: Boolean = false) {
     val shell = LocalDesktopShell.current
     val model = shell.model
-    val nav = shell.navigation
     val state by model.state.collectAsState()
-    val store = remember(sessionId) { model.store(sessionId) }
-    val agent = store.agent
     val c = Leash.colors
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
@@ -195,7 +210,7 @@ private fun FilePreview(sessionId: String, path: String) {
     var progress by remember(path) { mutableStateOf<FileDownloadProgress?>(null) }
     var wrap by remember { mutableStateOf(false) }
     var attempt by remember(path) { mutableIntStateOf(0) }
-    LaunchedEffect(path, attempt) {
+    LaunchedEffect(path, agent, sessionId, attempt) {
         loaded = null
         error = null
         try {
@@ -206,8 +221,21 @@ private fun FilePreview(sessionId: String, path: String) {
             error = e.toProblem()
         }
     }
-    val ctx = hostContext(state, agent)
-    val local = AttachmentMapper.isLocalBridge(ctx) && !AttachmentMapper.isContainerizedCC(ctx) && File(path).exists()
+    // the file itself, when it is on this PC: shown and opened in place of the copy that was fetched
+    var here by remember(path) { mutableStateOf<FileHere?>(null) }
+    LaunchedEffect(path, agent, sessionId, state.workspaceOf(sessionId), state.bridgeHostname) { here = findFileHere(shell, path, agent, sessionId) }
+    val name = remember(path) { hostFileName(splitLineSuffix(path).first) }
+    // an agent put it into a folder of this PC, or named it on a project page: a click may show a program, never run it
+    fun onlyShown(h: FileHere?) = (inSheet || h?.inWorkspace == true) && (DesktopOpener.startsProgram(name) || h != null && DesktopOpener.startsProgram(h.file.name))
+    // looked up again at the click: the file may have come or gone since
+    fun show(copy: File?) { scope.launch { (findFileHere(shell, path, agent, sessionId)?.file ?: copy)?.let { DesktopOpener.showInExplorer(it) } } }
+    fun open(copy: File) {
+        scope.launch {
+            val h = findFileHere(shell, path, agent, sessionId)
+            val file = h?.file ?: copy
+            if (onlyShown(h)) DesktopOpener.showInExplorer(file) else DesktopOpener.openFile(file)
+        }
+    }
     val copied = stringResource(Res.string.chatd_path_copied)
     fun copyPath(p: String) { scope.launch { clipboard.setClipEntry(plainTextClipEntry("path", p)); DesktopToasts.show(copied, LeashIcons.copy) } }
     fun fileOf(l: Loaded?): File? = when (l) {
@@ -217,24 +245,31 @@ private fun FilePreview(sessionId: String, path: String) {
         is Loaded.Other -> l.file
         else -> null
     }
+    val buttons: @Composable RowScope.() -> Unit = {
+        if (loaded is Loaded.Text) ToolbarIconButton(LeashIcons.wrapText, stringResource(Res.string.insp_wrap), tint = if (wrap) c.accent else c.textSecondary) { wrap = !wrap }
+        ToolbarIconButton(LeashIcons.copy, stringResource(Res.string.insp_copy_path)) { copyPath(path) }
+        if (here != null) ToolbarIconButton(LeashIcons.folder, stringResource(Res.string.insp_show_in_explorer)) { show(null) }
+        val file = fileOf(loaded)
+        if (file != null && !onlyShown(here)) ToolbarIconButton(LeashIcons.openExternal, stringResource(Res.string.insp_open_with)) { open(file) }
+    }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ToolbarIconButton(LeashIcons.back, stringResource(Res.string.insp_back_to_list)) { nav.clearInspectorTarget() }
-            Text(path.substringAfterLast('/').substringAfterLast('\\'), Modifier.weight(1f), style = DeskType.of(12.5f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (loaded is Loaded.Text) ToolbarIconButton(LeashIcons.wrapText, stringResource(Res.string.insp_wrap), tint = if (wrap) c.accent else c.textSecondary) { wrap = !wrap }
-            ToolbarIconButton(LeashIcons.copy, stringResource(Res.string.insp_copy_path)) { copyPath(path) }
-            if (local) ToolbarIconButton(LeashIcons.folder, stringResource(Res.string.insp_show_in_explorer)) { scope.launch { DesktopOpener.showInExplorer(File(path)) } }
-            val file = fileOf(loaded)
-            if (file != null) ToolbarIconButton(LeashIcons.openExternal, stringResource(Res.string.insp_open_with)) { scope.launch { DesktopOpener.openFile(if (local) File(path) else file) } }
+        if (inSheet) {
+            SheetHeader(name, close = onClose, subtitle = path, accessory = { Row(horizontalArrangement = Arrangement.spacedBy(4.dp), content = buttons) })
+        } else {
+            Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ToolbarIconButton(LeashIcons.back, stringResource(Res.string.insp_back_to_list), onClick = onClose)
+                Text(path.substringAfterLast('/').substringAfterLast('\\'), Modifier.weight(1f), style = DeskType.of(12.5f, FontWeight.SemiBold), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                buttons()
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Desk.colors.hairline))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             FileViewerBody(
                 target = target, loaded = loaded, error = error, progress = progress, wrap = wrap, top = 8.dp,
                 problemText = ::problemText, onRetry = { attempt++ }, onCopyPath = ::copyPath,
-                onShare = { l -> scope.launch { DesktopOpener.showInExplorer(l.file) } },
-                onOpen = { l -> scope.launch { DesktopOpener.openFile(l.file) } },
-                onSave = { l -> scope.launch { DesktopOpener.showInExplorer(l.file) } },
+                onShare = { l -> show(l.file) },
+                onOpen = { l -> open(l.file) },
+                onSave = { l -> show(l.file) },
             )
         }
     }

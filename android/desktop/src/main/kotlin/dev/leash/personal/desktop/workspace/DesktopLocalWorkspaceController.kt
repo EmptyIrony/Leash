@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.core.protocol.WorkspaceAbility
 import dev.leash.personal.core.protocol.WorkspaceAnnounceFrame
 import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
@@ -101,6 +102,13 @@ class DesktopLocalWorkspaceController(
         DesktopLocalWorkspaceConfig.save(next, configFile)
         _state.update { it.copy(config = next) }
         announceCurrentState()
+    }
+
+    /** The file `path` names in a conversation's desktop folder, when that folder is on this very computer; null otherwise. */
+    suspend fun fileHere(workspace: SessionWorkspaceRef, path: String): File? {
+        val config = _state.value.config
+        if (workspace.peerId != config.peerId) return null
+        return withContext(Dispatchers.IO) { executor.find(path, workspace.root, config) }
     }
 
     private fun switchedOff() {

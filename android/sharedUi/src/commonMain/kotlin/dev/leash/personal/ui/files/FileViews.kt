@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.FileDownloadProgress
 import dev.leash.personal.core.FileLimits
+import dev.leash.personal.core.hostFileName
 import dev.leash.personal.core.splitLineSuffix
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
@@ -58,7 +59,7 @@ sealed interface ViewTarget {
 
 /** The viewer's title: the file's name. */
 fun ViewTarget.title(): String = when (this) {
-    is ViewTarget.Path -> splitLineSuffix(path).first.trimEnd('/').substringAfterLast('/')
+    is ViewTarget.Path -> hostFileName(splitLineSuffix(path).first)
     is ViewTarget.Bytes -> name
 }
 
