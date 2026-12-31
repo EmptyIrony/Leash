@@ -3038,7 +3038,8 @@ enum class WorkspaceShellKind(val string: String) {
 data class WorkspaceGitState (
     /// Absent: no branch is checked out.
     val branch: String? = null,
-    /// `git status --short`, the first lines. Absent: git took too long to tell.
+    /// `git status --short` from the top of the repository, the first lines. Absent: left out, because the repository's own
+    /// configuration names a program that git status would run, or because git took too long.
     val status: List<String>? = null,
     /// How many more lines there are.
     val moreStatus: Long,
@@ -3080,7 +3081,7 @@ data class WorkspaceContext (
     val system: String,
     val shell: WorkspaceShellKind,
     val shellProgram: String,
-    /// Absent: the root is not in a git repository, or git did not answer.
+    /// Absent: the root is not in a git repository, or git's own files lead to another computer and were not read.
     val git: WorkspaceGitState? = null,
     val files: List<WorkspaceInstructionFile>,
     /// Instruction files that were found and left out: too much text, not readable, or outside of where they may lead.

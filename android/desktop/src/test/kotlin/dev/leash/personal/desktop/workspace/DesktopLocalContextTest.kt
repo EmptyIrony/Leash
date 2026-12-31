@@ -86,20 +86,111 @@ class DesktopLocalContextTest {
         assertTrue(c.omitted.any { it.endsWith("CLAUDE.md") } && "secret" !in c.toString())
     }
 
+    @Test fun anImportToAnotherComputerIsNotLookedAt() {
+        val named = listOf("//host.invalid/share/x.md", "\\\\host.invalid\\share\\x.md", "~//host.invalid/x.md", "\\\\?\\UNC\\host.invalid\\share\\x.md", "C:/other/x.md")
+        put("up/proj/CLAUDE.md" to named.joinToString("\n") { "@$it" } + "\n@docs/x.md", "up/proj/docs/x.md" to "x")
+        // the names go through whole: `@\\\\` starts with neither a letter nor a slash and is no import at all
+        val c = gather(WorkspaceInstructionSet.Claude)
+        assertEquals(listOf("up/proj/CLAUDE.md", "up/proj/docs/x.md"), names(WorkspaceInstructionSet.Claude))
+        assertEquals(named.filter { it[0] != '\\' }, c.omitted)
+    }
+
+    @Test fun aLinkToAnotherComputerIsNotFollowed() {
+        put("up/proj/README.md" to "read me", "up/proj/.claude/x" to "")
+        val links = runCatching {
+            Files.createSymbolicLink(project.resolve("CLAUDE.md"), Path.of("//host.invalid/share/x.md"))
+            Files.createSymbolicLink(project.resolve(".claude/rules"), Path.of("//host.invalid/share"))
+        }
+        assumeTrue("Windows lets only some users make links", links.isSuccess)
+        val c = gather(WorkspaceInstructionSet.Claude)
+        assertEquals(emptyList<String>() to listOf(project.resolve("CLAUDE.md").toString()), c.files.map { it.path } to c.omitted)
+    }
+
+    private fun git(vararg args: String) = assertEquals(
+        0, ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid") + args).directory(project.toFile()).start().waitFor(),
+    )
+
+    private fun state() = DesktopLocalGitState.read(project, top.resolve("home"))
+
+    @Test fun lookingRunsNothingTheRepositoryNames() {
+        put("up/proj/a.txt" to "a", "up/proj/.gitattributes" to "* filter=evil diff=evil")
+        git("init", "-q", "-b", "trunk")
+        git("add", ".")
+        git("commit", "-q", "-m", "first")
+        val ran = top.resolve("ran")
+        // each of them leaves a file behind when it is run
+        val program = "echo x > '${ran.toString().replace('\\', '/')}'; cat"
+        val config = project.resolve(".git/config")
+        val clean = Files.readString(config)
+        for ((key, value) in listOf(
+            "core.fsmonitor" to program, "core.pager" to program, "pager.log" to program, "pager.status" to program, "diff.evil.textconv" to program,
+            "diff.evil.command" to program, "diff.external" to program, "gpg.program" to program, "log.showSignature" to "true", "credential.helper" to "!$program",
+        )) git("config", key, value)
+        fun touched() = Files.writeString(project.resolve("a.txt"), "b${System.nanoTime()}")
+        touched()
+        assertEquals("a status without filters is told", listOf(" M a.txt"), state()?.status)
+        assertTrue("nothing ran", !Files.exists(ran))
+
+        put("home/evil.inc" to "[filter \"evil\"]\n\tprocess = x\n")
+        val filter = "[filter \"evil\"]\n\tclean = \"$program\"\n"
+        val places = mapOf(
+            "config" to { Files.writeString(config, clean + filter) },
+            "include" to { put("up/proj/.git/more.inc" to filter); Files.writeString(config, "$clean[include]\n\tpath = more.inc\n") },
+            "include of the home folder" to { Files.writeString(config, "$clean[includeIf \"onbranch:other\"]\n\tpath = ~/evil.inc\n") },
+            "worktree" to { put("up/proj/.git/config.worktree" to filter); Files.writeString(config, "$clean[extensions]\n\tworktreeConfig = true\n") },
+        )
+        for ((name, set) in places) {
+            set()
+            touched()
+            val state = state()!!
+            assertEquals(name, listOf("trunk", null, 1), listOf(state.branch, state.status, state.commits.size))
+            assertTrue("$name: nothing ran", !Files.exists(ran))
+        }
+    }
+
+    @Test fun gitIsNotSentToAnotherComputer() {
+        put("up/proj/a.txt" to "a")
+        git("init", "-q", "-b", "trunk")
+        val config = Files.readString(project.resolve(".git/config"))
+        assertEquals("trunk", state()?.branch)
+        for (more in listOf("[include]\n\tpath = //host.invalid/x", "[core]\n\texcludesFile = //host.invalid/x", "[core]\n\tworktree = //host.invalid/x", "[core]\n\tworktree = ../..")) {
+            put("up/proj/.git/config" to "$config$more\n")
+            assertNull(more, state())
+        }
+        put("up/proj/.git/config" to config, "up/proj/.git/objects/info/alternates" to "//host.invalid/objects\n")
+        assertNull("alternates", state())
+        Files.delete(project.resolve(".git/objects/info/alternates"))
+        assertEquals("trunk", state()?.branch)
+        put("up/proj/.git/commondir" to "//host.invalid/git")
+        assertNull("commondir", state())
+        project.resolve(".git").toFile().deleteRecursively()
+        put("up/proj/.git" to "gitdir: //host.invalid/git")
+        assertNull("gitdir", state())
+    }
+
+    @Test fun theStateOfAWorktree() {
+        put("up/proj/a.txt" to "a")
+        git("init", "-q", "-b", "trunk")
+        git("add", ".")
+        git("commit", "-q", "-m", "first")
+        git("worktree", "add", "-q", "-b", "side", "../side")
+        val state = DesktopLocalGitState.read(top.resolve("up/side"), top.resolve("home"))!!
+        assertEquals(listOf("side", emptyList<String>(), 1), listOf(state.branch, state.status, state.commits.size))
+    }
+
     @Test fun theStateOfTheRepository() {
         put("up/proj/a.txt" to "a")
-        fun git(vararg args: String) = assertEquals(
-            0, ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid") + args).directory(project.toFile()).start().waitFor(),
-        )
         git("init", "-q", "-b", "trunk")
-        assertEquals("trunk" to emptyList<String>(), DesktopLocalContext.gitState(project)!!.let { it.branch to it.commits })
+        assertEquals("trunk" to emptyList<String>(), DesktopLocalGitState.read(project, top.resolve("home"))!!.let { it.branch to it.commits })
         git("add", ".")
         git("commit", "-q", "-m", "first")
         for (i in 10..54) Files.writeString(project.resolve("n$i.txt"), "")
-        val state = DesktopLocalContext.gitState(project)!!
+        val state = DesktopLocalGitState.read(project, top.resolve("home"))!!
         assertEquals(listOf<Any?>("trunk", 40, "?? n10.txt", 5L), listOf(state.branch, state.status?.size, state.status?.first(), state.moreStatus))
         assertTrue(state.commits.single().endsWith(" first"))
+        val below = Files.createDirectories(project.resolve("deep/er"))
+        assertEquals("from the top of the repository", state, DesktopLocalGitState.read(below, top.resolve("home")))
         git("checkout", "-q", "--detach")
-        assertNull(DesktopLocalContext.gitState(project)!!.branch)
+        assertNull(DesktopLocalGitState.read(project, top.resolve("home"))!!.branch)
     }
 }

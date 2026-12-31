@@ -78,7 +78,8 @@ pub struct WorkspaceGitState {
     /// Absent: no branch is checked out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// `git status --short`, the first lines. Absent: git took too long to tell.
+    /// `git status --short` from the top of the repository, the first lines. Absent: left out, because the repository's own
+    /// configuration names a program that git status would run, or because git took too long.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<Vec<String>>,
     /// How many more lines there are.
@@ -97,7 +98,7 @@ pub struct WorkspaceContext {
     pub system: String,
     pub shell: WorkspaceShellKind,
     pub shell_program: String,
-    /// Absent: the root is not in a git repository, or git did not answer.
+    /// Absent: the root is not in a git repository, or git's own files lead to another computer and were not read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git: Option<WorkspaceGitState>,
     pub files: Vec<WorkspaceInstructionFile>,
