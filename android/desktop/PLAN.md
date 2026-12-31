@@ -117,6 +117,8 @@ So a re-run of the same workflow run does not install over its first attempt.
 else may go there. Not jpackage's default `%LOCALAPPDATA%\Leash`: `tools/install-bridge.ps1` puts the bridge into its `bin\`,
 and an update of the app would delete it. The app's data is in `%APPDATA%\Leash` (settings, window, device id, outbox) and
 `~/.leash` (worktrees, and the bridge's own data); the installer knows neither. The `upgradeUuid` must never change.
+Windows Installer documents the entry of Installed apps under HKLM even for per-user products: ask it for the install context
+(`MsiEnumProductsEx`), not the registry hive.
 
 **Java modules.** The app carries only the modules in `build.gradle.kts`. `:desktop:suggestRuntimeModules` (jdeps) lists those
 the class files refer to; `jdk.crypto.ec`, `jdk.localedata`, `jdk.charsets` and `jdk.accessibility` are found at run time only,

@@ -50,11 +50,14 @@ enum CAVisualHarness {
             throw XCTSkip("Metal device unavailable")
         }
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
-        let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: 80, y: 80), size: size),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = FixedScaleWindow(
+            contentRect: NSRect(origin: CGPoint(x: 80, y: 80), size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false, fixedScale: scale
+        )
         window.appearance = appearance
         let hosted = NSHostingView(rootView: view.frame(width: size.width, height: size.height, alignment: .topLeading)
             .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.displayScale, scale)
             .environment(\.scenePhase, .active)
             .environment(\.isWindowVisible, true))
         hosted.appearance = appearance
@@ -64,6 +67,9 @@ enum CAVisualHarness {
         hosted.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(settle))
         hosted.layoutSubtreeIfNeeded()
+        if let rootHostLayer = hosted.layer {
+            applyContentsScale(scale, to: rootHostLayer)
+        }
         window.displayIfNeeded()
 
         let baseTime = CACurrentMediaTime()
@@ -146,6 +152,16 @@ enum CAVisualHarness {
         ))
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: pw, height: ph))
         return RGBAImage(width: pw, height: ph, bytes: rgba)
+    }
+
+    private static func applyContentsScale(_ scale: CGFloat, to layer: CALayer) {
+        if layer.contentsScale != scale {
+            layer.contentsScale = scale
+            layer.setNeedsDisplay()
+        }
+        for sub in layer.sublayers ?? [] {
+            applyContentsScale(scale, to: sub)
+        }
     }
 
     /// Finds the first NSView of type `T` in a view subtree.
@@ -243,5 +259,17 @@ enum CAVisualHarness {
         }
         NSGraphicsContext.restoreGraphicsState()
         try rep.representation(using: .png, properties: [:])!.write(to: url)
+    }
+}
+
+/// Borderless offscreen test window reporting a fixed backing scale so Core Animation / SwiftUI layers rasterize
+/// at the harness's target scale regardless of the connected display's backing scale factor.
+private final class FixedScaleWindow: NSWindow {
+    private let fixedScale: CGFloat
+    override var backingScaleFactor: CGFloat { fixedScale }
+
+    init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool, fixedScale: CGFloat) {
+        self.fixedScale = fixedScale
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
     }
 }

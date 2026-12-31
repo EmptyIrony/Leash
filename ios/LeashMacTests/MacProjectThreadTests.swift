@@ -46,7 +46,7 @@ final class MacProjectThreadTests: XCTestCase {
             name: "Leash",
             tint: .indigo,
             agent: "claude",
-            cwd: "/tmp/leash",
+            cwd: "/tmp/leash", workspace: nil,
             coordinator: ProjectCoordinator(
                 sessionId: coordinatorSession,
                 since: 1_700_000_000_000,
@@ -315,7 +315,7 @@ final class MacProjectThreadTests: XCTestCase {
             agents: [],
             running: [],
             team: nil,
-            projects: board3,
+            projects: board3, workspaces: nil,
             desk: true
         )
         var readyMsg = try BridgeFrames.push("ready", readyInfo)
