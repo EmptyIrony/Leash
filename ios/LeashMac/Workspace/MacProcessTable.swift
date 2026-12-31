@@ -10,7 +10,7 @@ enum MacProcessTable {
         var start: Int64
     }
 
-    /// Empty when the kernel does not tell.
+    /// Without those that have ended and were not waited for yet. Empty when the kernel does not tell.
     static func all() -> [Entry] {
         var name = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
         let stride = MemoryLayout<kinfo_proc>.stride
@@ -21,7 +21,8 @@ enum MacProcessTable {
             var list = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 64)
             size = list.count * stride
             if sysctl(&name, 3, &list, &size, nil, 0) == 0 {
-                return list.prefix(size / stride).map { info in
+                return list.prefix(size / stride).compactMap { info in
+                    guard Int32(info.kp_proc.p_stat) != SZOMB else { return nil }
                     let began = info.kp_proc.p_un.__p_starttime
                     return Entry(pid: info.kp_proc.p_pid, parent: info.kp_eproc.e_ppid, group: info.kp_eproc.e_pgid,
                                  start: Int64(began.tv_sec) * 1_000_000 + Int64(began.tv_usec))

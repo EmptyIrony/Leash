@@ -23,6 +23,14 @@ final class MacWorkspaceRunnerTests: MacWorkspaceTestCase {
         XCTAssertTrue(done.stderr.truncated)
     }
 
+    func testATextForItsStdinIsReadToItsEnd() throws {
+        var command = command("cat", cap: 2_000_000)
+        command.input = Data(repeating: 65, count: 1_000_000)
+        XCTAssertEqual(try within(5) { try run(command) }.stdout.data, command.input)
+        command.input = Data()
+        XCTAssertEqual(try within(5) { try run(command) }.exitCode, 0)
+    }
+
     func testAChildLeftBehindDoesNotHoldTheCall() throws {
         let marker = "sleep 61.\(UInt16.random(in: 1000...9999))"
         let done = try within(4) { try run(command("\(marker) & echo x")) }

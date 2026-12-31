@@ -3,7 +3,8 @@ import Foundation
 /// Commands that run in the background. A command belongs to the conversation that started it and outlives the request and
 /// the turn. It also outlives a lost connection to the bridge: a long build must not die of a short network fault, and the
 /// agent finds it again by its id. It ends at its time limit, when the agent stops it, when the user switches Local
-/// Workspace off or takes the folder back, and when the app quits.
+/// Workspace off or takes the folder back, and when the app quits. So does what it left running (`npm run watch &`),
+/// but that has no time limit once the command itself is over.
 ///
 /// Its output goes to a file outside the workspace, which `Read` opens for that conversation alone, by exactly the path the
 /// agent was told. The Windows app and `leash-bridge workspace` do the same.
@@ -48,7 +49,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
             throw MacWorkspaceError("Too many commands are running in the background (\(own) of this conversation, \(running.count) on this computer). Wait for one or stop one with KillShell.")
         }
         try prepareFolder()
-        while all.count - running.count >= Self.maxFinished, let oldest = all.firstIndex(where: { !$0.isRunning }) {
+        while all.count - running.count >= Self.maxFinished, let oldest = all.firstIndex(where: { !$0.isAlive }) ?? all.firstIndex(where: { !$0.isRunning }) {
             unlink(all.remove(at: oldest).file)
         }
         let id = String(UUID().uuidString.lowercased().filter { $0 != "-" }.prefix(16))
@@ -75,7 +76,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
     func stop(_ args: WorkspaceCommandArgs, conversation: String?, cancel: MacCancelToken) throws -> WorkspaceCommandState {
         let command = try find(args.id, of: conversation)
         command.stop()
-        try command.wait(10, cancel: cancel)
+        try command.wait(10, forWhatItLeft: true, cancel: cancel)
         return command.state(args.maxBytes)
     }
 
@@ -90,16 +91,17 @@ final class MacBackgroundCommands: @unchecked Sendable {
 
     func stopAll() { stop { _ in true } }
 
-    /// Stops those whose folder `fits`.
+    /// Stops those whose folder `fits`, and what they left running.
     func stop(where fits: (String) -> Bool) {
-        for command in known where command.isRunning && fits(command.root) { command.stop() }
+        for command in known where fits(command.root) && command.isAlive { command.stop() }
     }
 
-    /// Runs `body`, which merges or removes the worktree `tree`. Not while a command works in it (then `busy` gets its
-    /// text), and none starts there meanwhile: it would lose its folder, or write what the merge does not take along.
+    /// Runs `body`, which merges or removes the worktree `tree`. Not while a command works in it, or what one left running
+    /// (then `busy` gets its text), and none starts there meanwhile: it would lose its folder, or write what the merge does
+    /// not take along.
     func whileNothingRuns<T>(in tree: String, _ body: () throws -> T, busy: (String) -> T) rethrows -> T {
         lock.lock()
-        let running = all.first { $0.isRunning && MacPath.isInside($0.root, tree) }
+        let running = all.first { MacPath.isInside($0.root, tree) && $0.isAlive }
         if running == nil { closed.append(tree) }
         lock.unlock()
         if let running { return busy(running.text) }
@@ -111,7 +113,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
         return try body()
     }
 
-    var isIdle: Bool { !known.contains(where: \.isRunning) }
+    var isIdle: Bool { !known.contains(where: \.isAlive) }
 
     private var known: [Command] {
         lock.lock()
@@ -159,6 +161,8 @@ final class MacBackgroundCommands: @unchecked Sendable {
         private let ending = MacCancelToken()
         private let condition = NSCondition()
         private var end: End?
+        /// Until all of it is seen to have ended.
+        private var left: MacLeftProcesses?
 
         init(id: String, conversation: String, text: String, file: String, root: String, output: MacOutputFile) {
             (self.id, self.conversation, self.text, self.file, self.root, self.output) = (id, conversation, text, file, root, output)
@@ -170,26 +174,59 @@ final class MacBackgroundCommands: @unchecked Sendable {
             return end == nil
         }
 
+        /// Also when only what it started goes on.
+        var isAlive: Bool {
+            condition.lock()
+            let (end, left) = (end, left)
+            condition.unlock()
+            guard end != nil else { return true }
+            guard let left else { return false }
+            guard left.isEmpty else { return true }
+            condition.lock()
+            self.left = nil
+            condition.unlock()
+            return false
+        }
+
         /// Reads its output and waits for its end, on a thread of its own.
         func follow(_ child: MacChildProcess, _ line: MacProcessRunner.Command) {
             let thread = Thread { [self] in
                 let run = try? MacProcessRunner.follow(child, line, cancel: ending) { [output] in output.add($0) }
                 for note in run?.notes ?? [] { output.add(Data("\n[\(note)]\n".utf8)) }
                 output.finish()
+                let left = child.left
                 condition.lock()
+                self.left = left
                 end = End(exitCode: run?.exitCode, timedOut: run?.timedOut == true, stopped: run?.cancelled == true, after: MacProcessRunner.now() - started)
                 condition.broadcast()
                 condition.unlock()
+                // it came when the command was just over
+                if ending.isCancelled { left.stop() }
             }
             thread.name = "dev.leash.workspace.command"
             thread.qualityOfService = .utility
             thread.start()
         }
 
-        func stop() { ending.cancel() }
+        func stop() {
+            ending.cancel()
+            condition.lock()
+            let left = left
+            condition.unlock()
+            left?.stop()
+        }
 
-        func wait(_ seconds: TimeInterval, cancel: MacCancelToken) throws {
+        /// `forWhatItLeft`: also for the end of that.
+        func wait(_ seconds: TimeInterval, forWhatItLeft: Bool = false, cancel: MacCancelToken) throws {
             let until = MacProcessRunner.now() + seconds
+            try waitForEnd(until, cancel)
+            while forWhatItLeft, isAlive, MacProcessRunner.now() < until {
+                if cancel.isCancelled { throw MacWorkspaceError("cancelled") }
+                usleep(20_000)
+            }
+        }
+
+        private func waitForEnd(_ until: TimeInterval, _ cancel: MacCancelToken) throws {
             condition.lock()
             defer { condition.unlock() }
             while end == nil {

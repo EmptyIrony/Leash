@@ -108,6 +108,39 @@ final class MacWorkspaceCommandsTests: MacWorkspaceTestCase {
         XCTAssertTrue(try look(state.id).stopped)
     }
 
+    /// The text of one that keeps `folder` from being merged or removed.
+    private func working(in folder: String) -> String? { commands.whileNothingRuns(in: folder) { nil } busy: { $0 } }
+
+    func testWhatACommandLeavesRunningCountsForItsFolder() throws {
+        let markers = (0..<4).map { marker(80 + $0) }
+        // holds the output open; does not; is gone before its shell; has left its shell's group
+        let left = ["\(markers[0]) &", "\(markers[1]) >/dev/null 2>&1 &", "(\(markers[2]) >/dev/null 2>&1 &) &",
+                    "perl -MPOSIX -e 'setsid; exec \"\(markers[3]) >/dev/null 2>&1\"' & sleep 0.5"]
+        let ends: [(String) throws -> Void] = [
+            { [self] in XCTAssertFalse(try stop($0).stopped, "the command itself had ended") }, { [self] _ in commands.stop { $0 == project } },
+            { [self] _ in commands.stopAll() }, { [self] in _ = try stop($0) },
+        ]
+        for ((command, marker), end) in zip(zip(left, markers), ends) {
+            let state = try start(command)
+            XCTAssertEqual(try look(state.id).exitCode, 0, command)
+            XCTAssertTrue(try isRunning(marker), command)
+            XCTAssertEqual(working(in: home.path), command)
+            XCTAssertNil(working(in: project + "/other"), command)
+            XCTAssertFalse(commands.isIdle, command)
+            commands.stop { $0 != project }
+            usleep(100_000)
+            XCTAssertNotNil(working(in: project), "another folder's end is not its own: \(command)")
+            try end(state.id)
+            for _ in 0..<500 where !commands.isIdle { usleep(10_000) }
+            XCTAssertNil(working(in: project), command)
+            XCTAssertFalse(try isRunning(marker), command)
+        }
+        let quick = try start("sleep 0.2 &")
+        _ = try look(quick.id)
+        usleep(400_000)
+        XCTAssertNil(working(in: project), "what has ended by itself does not count")
+    }
+
     func testAVeryLongOutputKeepsItsStartAndItsEnd() throws {
         let file = home.path + "/out.txt"
         let output = try MacOutputFile(file, limit: 100_000)
@@ -159,6 +192,10 @@ final class MacWorkspaceCommandsTests: MacWorkspaceTestCase {
             _ = try look(try start("true", in: project).id)
         } busy: { XCTFail("\($0) does not run there") }
         _ = try stop(state.id)
+        let left = try start("sleep 30 &", in: tree)
+        _ = try look(left.id)
+        XCTAssertEqual(try ask("merge", [project, tree, "leash/t1"])["message"] as? String, "sleep 30 &")
+        _ = try stop(left.id)
         XCTAssertEqual(try ask("merge", [project, tree, "leash/t1"])["removed"] as? Bool, true)
         XCTAssertFalse(MacPath.hasEntry(tree))
     }

@@ -9,7 +9,9 @@ final class MacChildProcess {
     private(set) var input: Int32?
     private(set) var out: Int32?
     private(set) var err: Int32?
-    private var reaped = false
+    private var reaped = false { didSet { tree.rootIsWaitedFor = reaped } }
+    /// Pipes that were still open when they were given up.
+    private var leftOpen: [any DispatchSourceRead] = []
     private var tree: MacProcessTree
 
     enum Source { case out, err }
@@ -129,7 +131,8 @@ final class MacChildProcess {
         }
     }
 
-    private func closeInput() {
+    /// The child reads to the end of what it was sent.
+    func closeInput() {
         if let input { close(input) }
         input = nil
     }
@@ -148,12 +151,16 @@ final class MacChildProcess {
             }
             source.setCancelHandler { close(fd) }
             source.resume()
+            leftOpen.append(source)
         }
         out = nil
         err = nil
     }
 
     // MARK: its end
+
+    /// What runs on after it. Only once it is waited for and its pipes are given up.
+    var left: MacLeftProcesses { MacLeftProcesses(tree, outputs: leftOpen) }
 
     /// Whether it has exited. Leaves it to be waited for, so its id (the group's too) is not given to another process.
     func hasExited() -> Bool {

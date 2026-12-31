@@ -5,7 +5,7 @@ import Foundation
 ///
 /// - stdout and stderr are read at the same time and kept up to a cap; what comes after it is read and dropped, so a child
 ///   never blocks on a full pipe.
-/// - stdin is /dev/null, or a conversation (`Talk`).
+/// - stdin is /dev/null, a text, or a conversation (`Talk`).
 /// - The child leads a process group of its own. Time limit and cancel end the whole group, and what the child started
 ///   outside of it: SIGTERM, then SIGKILL.
 /// - Once the child itself has exited, the call returns, also when something it left in the background holds the pipes.
@@ -19,6 +19,8 @@ enum MacProcessRunner {
         var directory: String?
         var environment: [String: String]
         var timeout: TimeInterval
+        /// For its stdin.
+        var input: Data?
         /// Bytes kept of each of the two outputs.
         var cap = 128 * 1024
         /// stderr goes where stdout goes, in the order it is written.
@@ -60,28 +62,38 @@ enum MacProcessRunner {
     static let killGrace: TimeInterval = 2
     /// How long output may still come after the child has exited.
     static let drainGrace: TimeInterval = 1
-    /// How often what the child has started is noted.
+    /// How often what the child has started is noted: often at first, for a shell that only starts something is soon gone.
+    private static let lookFirst: TimeInterval = 0.02
     private static let lookEvery: TimeInterval = 0.5
 
     /// `receive` gets stdout piece by piece, all of it, and the result has none.
     static func run(_ command: Command, cancel: MacCancelToken, talk: Talk? = nil, receive: ((Data) -> Void)? = nil) throws -> Output {
         if cancel.isCancelled { return Output(cancelled: true) }
-        return try follow(try MacChildProcess(command, keepsInput: talk != nil), command, cancel: cancel, talk: talk, receive: receive)
+        return try follow(try MacChildProcess(command, keepsInput: talk != nil || command.input != nil), command, cancel: cancel, talk: talk, receive: receive)
     }
 
     /// The same for a child that was started before.
     static func follow(_ child: MacChildProcess, _ command: Command, cancel: MacCancelToken, talk: Talk? = nil, receive: ((Data) -> Void)? = nil) throws -> Output {
         var output = Output()
-        var unsent = talk?.opening ?? Data()
+        var unsent = talk?.opening ?? command.input ?? Data()
         let deadline = now() + command.timeout
         var stoppedAt: TimeInterval?
         var exitedAt: TimeInterval?
-        var lookAt = now() + lookEvery
+        var pause = lookFirst
+        var lookAt = now() + pause
 
         while true {
             let time = now()
-            if exitedAt == nil, child.hasExited() { exitedAt = time }
-            if exitedAt == nil, time >= lookAt { child.look(); lookAt = time + lookEvery }
+            if exitedAt == nil {
+                let exited = child.hasExited()
+                if exited { exitedAt = time }
+                // the last time while its group is still sure to be its own
+                if exited || time >= lookAt {
+                    child.look()
+                    pause = min(pause * 2, lookEvery)
+                    lookAt = time + pause
+                }
+            }
             if stoppedAt == nil {
                 if cancel.isCancelled { output.cancelled = true } else if exitedAt == nil, time >= deadline { output.timedOut = true }
                 if output.cancelled || output.timedOut {
@@ -101,7 +113,9 @@ enum MacProcessRunner {
                 }
             }
 
-            let ready = child.wait(milliseconds: Int32(command.patience * (child.outputsClosed ? 200 : 1000)), wantsToWrite: !unsent.isEmpty)
+            if talk == nil, unsent.isEmpty { child.closeInput() }
+            let patience = min(command.patience * (child.outputsClosed ? 0.2 : 1), exitedAt == nil ? max(0.001, lookAt - time) : 1)
+            let ready = child.wait(milliseconds: Int32((patience * 1000).rounded(.up)), wantsToWrite: !unsent.isEmpty)
             if ready.err, let data = child.read(.err) { keep(data, in: &output.stderr, cap: command.cap) }
             if ready.out, let data = child.read(.out) {
                 if let talk, stoppedAt == nil {
