@@ -84,11 +84,6 @@ struct MacContainerMigration {
     /// Also when the user does not want to be asked about the rest again.
     func finish() { note("finished", Date()) }
 
-    /// A developer's build has the same preferences, but it is not the app the user set up: what it wrote does not count.
-    func noteDevelopersBuild() {
-        if state.isEmpty { note("developer", true) }
-    }
-
     private func copy(_ part: Part, keepsOwn: Bool) throws {
         switch part {
         case .everything: break
@@ -109,7 +104,7 @@ struct MacContainerMigration {
 
     /// Where both homes have a value, the container's wins: that is the app the user has used until now, and an unsandboxed
     /// build before this one was a developer's. Unless this home's preferences are of an app that was set up (it has a
-    /// bridge address) and are the newer ones.
+    /// bridge address) and are the newer ones. "developer" is from a Debug build, when those still had the same preferences.
     private func ownPreferencesCount() -> Bool {
         let inUse = !((preferences()["host"] as? String) ?? "").isEmpty && state["developer"] == nil
         return inUse && changed("\(home.path)/\(preferencesFile)") > changed("\(container)/\(preferencesFile)")

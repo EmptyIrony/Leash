@@ -5,7 +5,8 @@ import SwiftUI
 /// Leash for Mac: native macOS command center for AI coding agents.
 @main
 struct LeashMacApp: App {
-    /// First of all: what follows reads preferences.
+    /// First of all: what follows reads and writes preferences.
+    private let ownData: Void = MacDebugData.startUp()
     private let migrated: Void = MacContainerMigration.runAtLaunch()
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     @State private var model = AppModel.shared

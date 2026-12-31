@@ -7,7 +7,6 @@ import XCTest
 @MainActor
 final class LeashKineticCraftTests: XCTestCase {
     func testIgnitionDefaultsToEnabled() {
-        // these are the tester's own preferences: the tests run in the app
         let key = MacIgnitionOverlay.enabledDefaultsKey, theirs = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(theirs, forKey: key) }
         UserDefaults.standard.removeObject(forKey: key)

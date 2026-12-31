@@ -536,7 +536,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LEASH_BUNDLE_ID).debug";
 				PRODUCT_NAME = Leash;
 				SDKROOT = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;

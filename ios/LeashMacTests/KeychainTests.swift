@@ -6,11 +6,12 @@ import XCTest
 @MainActor
 final class KeychainTests: XCTestCase {
     private let fake = FakeKeychain()
-    private let suite = "leash-keychain-tests-\(UUID().uuidString)"
+    private let suite = AppFolder.name + ".keychain-tests"
 
     override func setUp() {
         super.setUp()
         Keychain.defaults = UserDefaults(suiteName: suite)!
+        Keychain.defaults.removePersistentDomain(forName: suite)
         Keychain.items = fake.items
     }
 

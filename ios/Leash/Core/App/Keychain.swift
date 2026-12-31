@@ -30,7 +30,7 @@ enum Keychain {
     private static let log = Logger(subsystem: "Leash", category: "Keychain")
 
     private static func query(_ key: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrService as String: "leash"]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key, kSecAttrService as String: "leash" + AppFolder.debugSuffix]
     }
 
     /// Call it for a change only. An empty value deletes the item.

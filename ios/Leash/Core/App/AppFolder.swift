@@ -15,5 +15,13 @@ enum AppFolder {
         #endif
     }
 
-    static let name = Bundle.main.bundleIdentifier ?? "dev.leash.personal"
+    static let name = Bundle.main.bundleIdentifier ?? "dev.leash.personal" + debugSuffix
+
+    /// For names that do not depend on the bundle id (the Keychain's, the temporary folder's): a Debug build on a Mac, which
+    /// the unit tests run in too, must not share them with the installed app. Its bundle id ends the same way.
+    #if DEBUG && os(macOS)
+    static let debugSuffix = ".debug"
+    #else
+    static let debugSuffix = ""
+    #endif
 }

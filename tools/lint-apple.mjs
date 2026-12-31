@@ -291,6 +291,32 @@ function checkEmbedPreviewSync() {
   }
 }
 
+// The Mac Debug build, which the unit tests run in, must not have the installed app's bundle id: it would use that app's
+// data. The builds that people install have to keep it.
+function checkBundleIds() {
+  const projectPath = path.join(iosRoot, 'Leash.xcodeproj/project.pbxproj');
+  const src = fs.readFileSync(projectPath, 'utf8');
+  for (const [target, config, wanted] of [
+    ['LeashMac', 'Debug', '$(LEASH_BUNDLE_ID).debug'],
+    ['LeashMac', 'Release', '$(LEASH_BUNDLE_ID)'],
+    ['Leash', 'Debug', '$(LEASH_BUNDLE_ID)'],
+    ['Leash', 'Release', '$(LEASH_BUNDLE_ID)'],
+  ]) {
+    const list = src.match(new RegExp(`list for PBXNativeTarget "${target}" \\*/ = \\{[^}]*?(\\w+) /\\* ${config} \\*/`));
+    const start = list ? src.indexOf(`${list[1]} /* ${config} */ = {`) : -1;
+    const block = start < 0 ? '' : src.slice(start, src.indexOf(`name = ${config};`, start));
+    const found = block.match(/PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/);
+    if (found?.[1] === wanted) continue;
+    addViolation(
+      'bundle-id',
+      projectPath,
+      start < 0 ? 1 : src.slice(0, start + (found?.index ?? 0)).split('\n').length,
+      `${target} ${config} has the bundle id ${found?.[1] ?? '(none)'}.`,
+      `Set PRODUCT_BUNDLE_IDENTIFIER to "${wanted}" (see ios/LeashMac/App/MacDebugData.swift).`
+    );
+  }
+}
+
 // Run checks
 const targetDirs = [
   { dir: path.join(iosRoot, 'Leash'), isTest: false },
@@ -324,6 +350,7 @@ for (const { dir, isTest } of targetDirs) {
 }
 
 checkEmbedPreviewSync();
+checkBundleIds();
 
 if (violations.length > 0) {
   console.error(`Apple lint failed (${violations.length} issue${violations.length === 1 ? '' : 's'} across ${filesChecked} files):\n`);

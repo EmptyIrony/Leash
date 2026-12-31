@@ -5,16 +5,14 @@ extension MacContainerMigration {
     /// What came of it at this start; nil when it had no business here.
     private(set) static var atLaunch: Outcome?
 
-    /// For the very first line of the app: nothing may have read a preference before.
+    /// For the first lines of the app: nothing may have read a preference before. Not for a Debug build: its data is its own
+    /// (see `MacDebugData`), and there never was a sandboxed version of it.
     static func runAtLaunch() {
+        #if !DEBUG
         let process = ProcessInfo.processInfo
         // a test must not touch the user's data; nor does a copy that is itself in a sandbox have anything to do here
         guard !MacLocalHome.inUnitTests, !process.arguments.contains("-leash-test-host"),
               process.environment["APP_SANDBOX_CONTAINER_ID"] == nil, let migration = own else { return }
-        #if DEBUG
-        // while the installed app is still used, a copy made now would be old by the time that app is replaced
-        migration.noteDevelopersBuild()
-        #else
         let outcome = migration.run()
         atLaunch = outcome
         let log = Logger(subsystem: "Leash", category: "Migration")

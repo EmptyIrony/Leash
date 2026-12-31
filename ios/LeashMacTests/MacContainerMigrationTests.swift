@@ -133,12 +133,10 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
 
     func testADevelopersBuildLeavesNothingThatCounts() throws {
         try fillContainer()
-        preferences = ["host": "127.0.0.1"]
-        migration.noteDevelopersBuild()
+        preferences = ["host": "127.0.0.1", MacContainerMigration.stateKey: ["developer": true]]
         try writePreferences(preferences, in: home.path, changed: Date().addingTimeInterval(100))
         XCTAssertEqual(migrate(), .moved)
         XCTAssertEqual(preferences["host"] as? String, "100.1.2.3")
-        migration.noteDevelopersBuild()
         XCTAssertEqual(migrate(), .doneBefore)
     }
 
