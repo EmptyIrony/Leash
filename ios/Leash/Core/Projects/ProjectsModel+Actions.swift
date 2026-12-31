@@ -17,6 +17,7 @@ extension ProjectsModel {
     /// A new project with its coordinator's conversation. `goal` is the user's first message to it.
     func create(name: String, agent: String, folder: String?, workspace: SessionWorkspaceRef? = nil, tint: ProjectTint, notes: String, goal: String) async throws -> Project {
         guard !isSample else { return sample.create(name: name, agent: agent, folder: folder, tint: tint, goal: goal) }
+        if let workspace { app.onWorkspacePicked?(workspace) }
         let p = ProjectCreateParams(name: name.trimmed, agent: agent, cwd: folder.nonBlank, workspace: workspace, tint: tint, context: notes.nonBlank, goal: goal.nonBlank)
         let made = try await call("create", p, timeout: 120).decoded(as: ProjectResult.self, what: "projects/create result").project
         await holds(made.id)
@@ -31,6 +32,7 @@ extension ProjectsModel {
     /// Changes what is given: the name, the colour, the folder of tasks to come, whether task news wakes the coordinator.
     func update(_ id: String, name: String? = nil, tint: ProjectTint? = nil, folder: String? = nil, workspace: SessionWorkspaceRef? = nil, wakes: Bool? = nil) async throws {
         guard !isSample else { return }
+        if let workspace { app.onWorkspacePicked?(workspace) }
         _ = try await call("update", ProjectUpdateParams(projectId: id, name: name.nonBlank, tint: tint, cwd: folder.nonBlank, workspace: workspace, wakes: wakes))
     }
 

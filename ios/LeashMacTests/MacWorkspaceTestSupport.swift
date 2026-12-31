@@ -1,0 +1,83 @@
+import XCTest
+@testable import Leash
+
+/// A home folder of its own for each test of the local workspace: nothing of the user's is read or written, also not by the
+/// shells and git the tests start.
+class MacWorkspaceTestCase: XCTestCase {
+    private(set) var home: MacLocalHome!
+    private(set) var path: MacToolPath!
+    /// An empty folder in that home, canonical.
+    private(set) var project = ""
+
+    override func setUpWithError() throws {
+        let raw = NSTemporaryDirectory() + "leash-workspace-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: raw + "/project", withIntermediateDirectories: true)
+        home = MacLocalHome(path: try XCTUnwrap(MacPath.canonical(raw)))
+        project = home.path + "/project"
+        path = MacToolPath(home: home, base: environment, shell: nil)
+        try write("[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n", to: home.path + "/.gitconfig")
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(atPath: home.path) }
+
+    var environment: [String: String] {
+        ["HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": home.path]
+    }
+
+    // MARK: files
+
+    func write(_ text: String, to path: String, mode: Int? = nil) throws {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: URL(fileURLWithPath: path))
+        if let mode { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+    }
+
+    func text(_ path: String) throws -> String { String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)), as: UTF8.self) }
+
+    func mode(_ path: String) throws -> Int { Int(try XCTUnwrap(MacWorkspaceFolder.info(path)).mode) }
+
+    // MARK: commands
+
+    func command(_ script: String, timeout: TimeInterval = 10, cap: Int = 128 * 1024) -> MacProcessRunner.Command {
+        .init(executable: "/bin/sh", arguments: ["-c", script], directory: project, environment: environment, timeout: timeout, cap: cap)
+    }
+
+    @discardableResult
+    func git(_ arguments: String..., in folder: String) throws -> String {
+        let run = try MacProcessRunner.run(.init(executable: "/usr/bin/git", arguments: arguments, directory: folder, environment: environment, timeout: 30), cancel: MacCancelToken())
+        XCTAssertEqual(run.exitCode, 0, "git \(arguments): \(run.stderr.text)")
+        return run.stdout.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Whether a process with this text in its command line runs.
+    func isRunning(_ marker: String) throws -> Bool {
+        try MacProcessRunner.run(command("ps -A -o args | grep -v grep | grep -q '\(marker)'"), cancel: MacCancelToken()).exitCode == 0
+    }
+
+    func tools(cancel: MacCancelToken = MacCancelToken()) -> MacWorkspaceTools {
+        MacWorkspaceTools(folder: MacWorkspaceFolder(root: project), locks: MacPathLocks(), shell: MacWorkspaceShell(path: path), cancel: cancel)
+    }
+
+    func config(allowed: [String] = [], picked: [String] = []) -> MacLocalWorkspaceConfig {
+        var config = MacLocalWorkspaceConfig()
+        config.enabled = true
+        config.allowedRoots = allowed
+        config.pickedRoots = picked
+        return config
+    }
+
+    // MARK: checks
+
+    /// Fails when `body` takes longer: the hangs these tests are about.
+    func within<T>(_ seconds: TimeInterval, file: StaticString = #filePath, line: UInt = #line, _ body: () throws -> T) rethrows -> T {
+        let start = MacProcessRunner.now()
+        defer { XCTAssertLessThan(MacProcessRunner.now() - start, seconds, "took too long", file: file, line: line) }
+        return try body()
+    }
+
+    func assertThrows<T>(_ part: String, file: StaticString = #filePath, line: UInt = #line, _ body: () throws -> T) {
+        XCTAssertThrowsError(try body(), file: file, line: line) {
+            XCTAssertTrue($0.localizedDescription.contains(part), "\($0.localizedDescription) does not say \(part)", file: file, line: line)
+        }
+    }
+}

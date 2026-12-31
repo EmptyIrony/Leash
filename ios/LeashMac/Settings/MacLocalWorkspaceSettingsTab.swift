@@ -28,9 +28,7 @@ struct MacLocalWorkspaceSettingsTab: View {
             workspace.rescanSkills()
         }
         .sheet(isPresented: $showingNewServer) {
-            MacMcpServerEditorSheet(server: nil) { saved in
-                workspace.update({ $0.mcpServers.append(saved) }, reloadRuntime: true)
-            }
+            MacMcpServerEditorSheet(server: nil) { workspace.addServer($0) }
         }
         .sheet(item: $editingServer) { srv in
             MacMcpServerEditorSheet(server: srv) { saved in
@@ -53,11 +51,13 @@ struct MacLocalWorkspaceSettingsTab: View {
             )) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Enable Local Workspace")
-                    Text("Expose local project folders, MCP servers, and Skills to agents running on your bridge over the existing connection.")
+                    Text("Agents on your bridge can then run shell commands on this Mac with your user's rights, work in the folders you allow, and use the MCP servers and Skills below. The folder list does not confine Bash: a command can reach everything you can.")
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
+
+            if workspace.damagedConfig.found { damagedNote }
 
             HStack(spacing: 8) {
                 Circle()
@@ -70,7 +70,7 @@ struct MacLocalWorkspaceSettingsTab: View {
                 if workspace.reloading {
                     ProgressView().controlSize(.small)
                 } else if workspace.config.enabled {
-                    Button("Reload") { Task { await workspace.refreshAll() } }
+                    Button("Reload") { Task { await workspace.refreshAll(fromUser: true) } }
                         .controlSize(.small)
                 }
             }
@@ -102,8 +102,8 @@ struct MacLocalWorkspaceSettingsTab: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Allowed Folders")
                         Text(workspace.config.allowedRoots.isEmpty
-                             ? "Any folder you pick when starting a conversation is allowed."
-                             : "Restricts local workspace sessions to folders inside this list.")
+                             ? "The file tools work in the folders you started a conversation or project in on this Mac. Add folders to allow only those."
+                             : "The file tools work only in these folders and what is inside them.")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                     }
@@ -111,8 +111,8 @@ struct MacLocalWorkspaceSettingsTab: View {
                     Button("Add Folder…") { addAllowedRoot() }
                         .controlSize(.small)
                 }
-                if !workspace.config.allowedRoots.isEmpty {
-                    ForEach(workspace.config.allowedRoots, id: \.self) { root in
+                if !workspace.config.permittedRoots.isEmpty {
+                    ForEach(workspace.config.permittedRoots, id: \.self) { root in
                         HStack(spacing: 8) {
                             Image(systemName: "folder")
                                 .font(.caption)
@@ -123,7 +123,13 @@ struct MacLocalWorkspaceSettingsTab: View {
                                 .truncationMode(.middle)
                             Spacer()
                             Button {
-                                workspace.update { $0.allowedRoots.removeAll { $0 == root } }
+                                workspace.update { config in
+                                    if config.allowedRoots.isEmpty {
+                                        config.pickedRoots.removeAll { $0 == root }
+                                    } else {
+                                        config.allowedRoots.removeAll { $0 == root }
+                                    }
+                                }
                             } label: {
                                 Image(systemName: "minus.circle.fill")
                                     .foregroundStyle(Theme.textTertiary)
@@ -139,6 +145,18 @@ struct MacLocalWorkspaceSettingsTab: View {
         } footer: {
             Text("Cloud projects on your bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.")
         }
+    }
+
+    private var damagedNote: some View {
+        Group {
+            if let aside = workspace.damagedConfig.aside {
+                Text("These settings could not be read and start afresh. The old file is \(aside).")
+            } else {
+                Text("These settings could not be read. Changes are not saved until the file ~/.leash/desktop-workspace.json is repaired or removed.")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(Theme.danger)
     }
 
     private var statusColor: Color {
@@ -284,11 +302,8 @@ struct MacLocalWorkspaceSettingsTab: View {
                     Spacer()
                     Button("Add Folder…") { addSkillPath() }
                         .controlSize(.small)
-                    Button("Rescan") {
-                        workspace.rescanSkills()
-                        workspace.announceCurrentState()
-                    }
-                    .controlSize(.small)
+                    Button("Rescan") { workspace.rescanSkills() }
+                        .controlSize(.small)
                 }
                 ForEach(workspace.config.skillPaths, id: \.self) { path in
                     HStack(spacing: 8) {
@@ -432,7 +447,8 @@ private struct MacMcpServerEditorSheet: View {
                 }
                 if transport == "stdio" {
                     TextField("Command", text: $command, prompt: Text(verbatim: "npx"))
-                    TextField("Arguments (space-separated)", text: $argsText, prompt: Text(verbatim: "-y @modelcontextprotocol/server-postgres"))
+                    TextField("Arguments (one per line)", text: $argsText, prompt: Text(verbatim: "-y\n@modelcontextprotocol/server-postgres"), axis: .vertical)
+                        .lineLimit(2...8)
                     TextField("Environment (KEY=VALUE, one per line)", text: $envText, axis: .vertical)
                         .lineLimit(3...6)
                 } else {
@@ -460,39 +476,22 @@ private struct MacMcpServerEditorSheet: View {
             name = s.name
             transport = s.transport
             command = s.command
-            argsText = s.args.joined(separator: " ")
+            argsText = MacMcpServerForm.text(args: s.args)
             url = s.url
-            if s.transport == "http" {
-                envText = s.headers.map { "\($0.key): \($0.value)" }.sorted().joined(separator: "\n")
-            } else {
-                envText = s.env.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "\n")
-            }
+            envText = s.transport == "http" ? MacMcpServerForm.text(headers: s.headers) : MacMcpServerForm.text(env: s.env)
         }
     }
 
     private func save() {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = server?.id ?? MacLocalWorkspaceConfig.sanitizeServerId(trimmedName)
-        let args = argsText.split(whereSeparator: \.isWhitespace).map(String.init)
-        var env: [String: String] = [:]
-        var headers: [String: String] = [:]
-        for line in envText.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-            if transport == "http", let idx = trimmed.firstIndex(of: ":") {
-                headers[String(trimmed[..<idx]).trimmingCharacters(in: .whitespaces)] =
-                    String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
-            } else if transport == "stdio", let idx = trimmed.firstIndex(of: "=") {
-                env[String(trimmed[..<idx]).trimmingCharacters(in: .whitespaces)] =
-                    String(trimmed[trimmed.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
-            }
-        }
-        onSave(MacLocalMcpServerConfig(
-            id: id, name: trimmedName, transport: transport,
-            command: command.trimmingCharacters(in: .whitespacesAndNewlines), args: args, env: env,
-            url: url.trimmingCharacters(in: .whitespacesAndNewlines), headers: headers,
-            enabled: server?.enabled ?? true
-        ))
+        var saved = server ?? MacLocalMcpServerConfig(id: "", name: "")
+        saved.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.transport = transport
+        saved.command = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.url = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        saved.args = MacMcpServerForm.args(argsText, was: server?.args ?? [])
+        saved.env = transport == "http" ? [:] : MacMcpServerForm.env(envText, was: server?.env ?? [:])
+        saved.headers = transport == "http" ? MacMcpServerForm.headers(envText, was: server?.headers ?? [:]) : [:]
+        onSave(saved)
         dismiss()
     }
 }

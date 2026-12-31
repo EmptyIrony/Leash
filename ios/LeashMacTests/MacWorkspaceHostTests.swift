@@ -1,0 +1,225 @@
+import XCTest
+@testable import Leash
+
+/// What the bridge may ask of this Mac: the folders the user allowed, their worktrees, and nothing after a cancel.
+final class MacWorkspaceHostTests: MacWorkspaceTestCase {
+    private lazy var executor = MacLocalWorkspaceExecutor(home: home, path: path)
+    private lazy var mcp = MacLocalMcpManager(path: path)
+
+    private func ask(_ kind: WorkspaceRequestKind, root: String?, _ payload: [String: Any], id: String = "1", _ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+        return await executor.execute(req: WorkspaceRequestPush(id: id, kind: kind, root: root, payload: json, timeoutMs: 1000), config: config, mcp: mcp)
+    }
+
+    private func read(_ file: String, root: String?, _ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
+        try await ask(.workspaceTool, root: root, ["tool": "Read", "arguments": ["path": file]], config)
+    }
+
+    private func object(_ frame: WorkspaceResponseFrame) throws -> [String: Any] {
+        XCTAssertNil(frame.error)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(frame.payload).utf8)) as? [String: Any])
+    }
+
+    private func worktree(_ op: String, root: String, _ args: [String], _ config: MacLocalWorkspaceConfig) async throws -> [String: Any] {
+        try object(try await ask(.worktree, root: root, ["op": op, "args": args], config))
+    }
+
+    // MARK: roots
+
+    func testOnlyAFolderTheUserPickedIsARoot() async throws {
+        try write("key", to: home.path + "/.ssh/id")
+        try write("hello", to: project + "/a.txt")
+        for root in ["~/.ssh", "~", "/", home.path] {
+            for config in [config(), config(picked: [project]), config(allowed: [project]), config(allowed: [project], picked: ["~"])] {
+                let answer = try await read(root == "~/.ssh" ? "id" : ".ssh/id", root: root, config)
+                XCTAssertFalse(answer.ok, "\(root) \(config.permittedRoots)")
+                XCTAssertTrue(try XCTUnwrap(answer.error).contains("not a folder the user allowed"), answer.error ?? "")
+            }
+        }
+        for kind in [WorkspaceRequestKind.browse, .readFile, .readFileChunk, .shell] {
+            let answer = try await ask(kind, root: "~/.ssh", ["path": "id", "command": "true"], config(picked: [project]))
+            XCTAssertFalse(answer.ok, "\(kind)")
+        }
+        let nothingYet = try await read("a.txt", root: project, config())
+        XCTAssertFalse(nothingYet.ok)
+        for config in [config(picked: [project]), config(allowed: ["~/project"]), config(allowed: ["~"])] {
+            let answer = try await read("a.txt", root: "~/project", config)
+            XCTAssertTrue(answer.ok, answer.error ?? "")
+        }
+        let missing = try await read("a.txt", root: nil, config(picked: [project]))
+        XCTAssertEqual(missing.error, "workspace root is missing")
+    }
+
+    func testALinkCannotPassForAPickedFolder() async throws {
+        try write("key", to: home.path + "/.ssh/id")
+        try FileManager.default.createSymbolicLink(atPath: project + "/link", withDestinationPath: home.path + "/.ssh")
+        let answer = try await read("id", root: project + "/link", config(picked: [project]))
+        XCTAssertFalse(answer.ok)
+    }
+
+    func testPickedFoldersAreRemembered() throws {
+        var config = MacLocalWorkspaceConfig()
+        XCTAssertTrue(config.notePicked("~/project", home: home))
+        XCTAssertFalse(config.notePicked(project + "/", home: home), "the same folder")
+        XCTAssertFalse(config.notePicked("~/gone", home: home))
+        XCTAssertEqual(config.pickedRoots, [project])
+        XCTAssertEqual(config.permittedRoots, [project])
+        config.allowedRoots = ["~/other"]
+        XCTAssertEqual(config.permittedRoots, ["~/other"], "the list in Settings replaces them")
+    }
+
+    func testSkillsOfAFolderThatIsNotAllowedStayHidden() async throws {
+        try write("---\nname: own\n---\nmine", to: project + "/.claude/skills/own/SKILL.md")
+        try write("---\nname: global\n---\nall", to: home.path + "/.claude/skills/global/SKILL.md")
+        try write("key", to: home.path + "/key")
+        let hidden = try await ask(.readSkill, root: project, ["name": "own"], config())
+        XCTAssertFalse(hidden.ok)
+        let shown = try await ask(.readSkill, root: project, ["name": "own"], config(picked: [project]))
+        XCTAssertTrue(shown.ok, shown.error ?? "")
+        let global = try await ask(.readSkill, root: project, ["name": "global"], config())
+        XCTAssertTrue(global.ok, global.error ?? "")
+        let outside = try await ask(.readSkill, root: nil, ["name": "global", "file": "../../../key"], config())
+        XCTAssertFalse(outside.ok)
+    }
+
+    // MARK: worktrees
+
+    /// A repository in the project folder, with `app/` in it.
+    private func makeRepository() throws {
+        try write("one\n", to: project + "/app/a.txt")
+        try git("init", "-q", in: project)
+        try git("add", ".", in: project)
+        try git("commit", "-qm", "first", in: project)
+    }
+
+    func testAWorktreeFromStartToMerge() async throws {
+        try makeRepository()
+        // the user may have picked the repository, a folder in it, or the folder it is in
+        for (i, picked) in [project, project + "/app", home.path].enumerated() {
+            let config = config(picked: [picked])
+            let cwd = i == 1 ? project + "/app" : project
+            let made = try await worktree("create", root: cwd, [cwd, "p1", "t\(i)", "leash/t\(i)"], config)
+            XCTAssertEqual(made["supported"] as? Bool, true, "\(made)")
+            let tree = home.path + "/.leash/worktrees/p1/t\(i)"
+            XCTAssertEqual(made["path"] as? String, tree)
+            XCTAssertEqual(made["root"] as? String, project)
+            let work = try XCTUnwrap(made["cwd"] as? String)
+            XCTAssertEqual(work, i == 1 ? tree + "/app" : tree)
+
+            let wrote = try await ask(.workspaceTool, root: work, ["tool": "Write", "arguments": ["path": "new\(i).txt", "content": "x"]], config)
+            XCTAssertTrue(wrote.ok, wrote.error ?? "")
+            let base = try XCTUnwrap(made["baseHead"] as? String)
+            var refused = try await worktree("remove", root: project, [project, tree, "leash/t\(i)", "main", base], config)
+            XCTAssertEqual(refused["reason"] as? String, "unmerged", "not committed")
+            try git("add", ".", in: tree)
+            try git("commit", "-qm", "work \(i)", in: tree)
+            refused = try await worktree("remove", root: project, [project, tree, "leash/t\(i)", "main", base], config)
+            XCTAssertEqual(refused["ahead"] as? Int, 1)
+            let status = try await worktree("status", root: project, [tree, "main", base], config)
+            XCTAssertEqual(status["ahead"] as? Int, 1)
+            XCTAssertEqual(status["dirty"] as? Bool, false)
+            let merged = try await worktree("merge", root: project, [project, tree, "leash/t\(i)"], config)
+            XCTAssertEqual(merged["merged"] as? Bool, true, "\(merged)")
+            XCTAssertEqual(merged["removed"] as? Bool, true, "\(merged)")
+            XCTAssertTrue(MacPath.hasEntry(project + (i == 1 ? "/app/new1.txt" : "/new\(i).txt")))
+            let gone = try await worktree("status", root: project, [tree, "main", base], config)
+            XCTAssertEqual(gone["exists"] as? Bool, false)
+        }
+    }
+
+    func testAWorktreeOfAnotherRepositoryIsNoRoot() async throws {
+        try makeRepository()
+        let made = try await worktree("create", root: project, [project, "p1", "t1", "leash/t1"], config(picked: [project]))
+        let tree = try XCTUnwrap(made["path"] as? String)
+        try write("", to: home.path + "/elsewhere/x")
+        for config in [config(), config(picked: [home.path + "/elsewhere"]), config(allowed: ["~/elsewhere"], picked: [project])] {
+            let answer = try await read("app/a.txt", root: tree, config)
+            XCTAssertFalse(answer.ok, "\(config.permittedRoots)")
+            let merge = try await ask(.worktree, root: project, ["op": "merge", "args": [project, tree, "leash/t1"]], config)
+            XCTAssertFalse(merge.ok)
+        }
+        // a folder in the right place that no repository knows
+        try write("x", to: home.path + "/.leash/worktrees/p1/t2/a.txt")
+        let fake = try await read("a.txt", root: "~/.leash/worktrees/p1/t2", config(picked: [project]))
+        XCTAssertFalse(fake.ok)
+        let foreign = try await ask(.worktree, root: project, ["op": "remove", "args": [project, project + "/app", "main"]], config(picked: [project]))
+        XCTAssertFalse(foreign.ok, "only worktrees of tasks are removed")
+    }
+
+    func testGitThatHangsIsStoppedAndLeavesNothing() throws {
+        try makeRepository()
+        try write("#!/bin/sh\nsleep 60\n", to: project + "/.git/hooks/post-checkout", mode: 0o755)
+        let roots = MacWorkspaceRoots(home: home, config: config(picked: [project]))
+        let slow = MacLocalWorktree(roots: roots, path: path, cancel: MacCancelToken(), limit: 1.5)
+        assertThrows("git did not finish") {
+            try within(12) { try slow.execute(payload: ["op": "create", "args": [project, "p1", "t1", "leash/t1"]]) }
+        }
+        XCTAssertFalse(MacPath.hasEntry(home.path + "/.leash/worktrees/p1/t1"))
+        XCTAssertEqual(try git("branch", "--list", "leash/*", in: project), "")
+        XCTAssertEqual(try git("worktree", "list", "--porcelain", in: project).components(separatedBy: "worktree ").count, 2)
+    }
+
+    // MARK: cancel
+
+    func testCancelStopsOneRequest() async throws {
+        let config = config(picked: [project])
+        executor.accept("a")
+        async let answer = ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "sleep 30; echo never"]], id: "a", config)
+        async let other = ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "sleep 1; echo fine"]], id: "b", config)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        executor.cancel(id: "a")
+        let (first, second) = try await (answer, other)
+        XCTAssertFalse(first.ok)
+        XCTAssertTrue(try XCTUnwrap(first.error).contains("cancelled: true"))
+        XCTAssertTrue(second.ok, second.error ?? "")
+    }
+
+    func testACancelRightBehindTheRequestCounts() async throws {
+        executor.accept("a")
+        executor.cancel(id: "a")
+        let answer = try await ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "touch started"]], id: "a", config(picked: [project]))
+        XCTAssertFalse(answer.ok)
+        XCTAssertFalse(MacPath.hasEntry(project + "/started"))
+        let again = try await ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "true"]], id: "a", config(picked: [project]))
+        XCTAssertTrue(again.ok, "a cancel is for one request")
+    }
+
+    func testCancelAllStopsEverything() async throws {
+        let config = config(picked: [project])
+        async let shell = ask(.shell, root: project, ["command": "sleep 30"], id: "a", config)
+        async let bash = ask(.workspaceTool, root: project, ["tool": "Bash", "arguments": ["command": "sleep 30", "timeout_ms": 60_000]], id: "b", config)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let start = MacProcessRunner.now()
+        executor.cancelAll()
+        let (first, second) = try await (shell, bash)
+        XCTAssertLessThan(MacProcessRunner.now() - start, 4)
+        XCTAssertNil(try object(first)["exitCode"], "ended by a signal")
+        XCTAssertFalse(second.ok)
+    }
+
+    // MARK: the Inspector
+
+    func testTheInspectorsFiles() async throws {
+        let config = config(picked: [project])
+        try write(String(repeating: "a", count: 3000), to: project + "/a.txt")
+        try write("", to: project + "/sub/.hidden")
+        let root = try object(try await ask(.browse, root: project, [:], config))
+        XCTAssertEqual(root["dirs"] as? [String], ["sub"])
+        XCTAssertEqual(root["files"] as? [String], ["a.txt"])
+        XCTAssertNil(root["parent"])
+        let sub = try object(try await ask(.browse, root: project, ["path": project + "/sub"], config))
+        XCTAssertEqual(sub["parent"] as? String, project)
+        let up = try await ask(.browse, root: project, ["path": home.path], config)
+        XCTAssertFalse(up.ok)
+        let text = try object(try await ask(.readFile, root: project, ["path": "a.txt", "maxBytes": 1000], config))
+        XCTAssertEqual((text["text"] as? String)?.count, 1000)
+        XCTAssertEqual(text["truncated"] as? Bool, true)
+        XCTAssertEqual(text["size"] as? Int, 3000)
+        let chunk = try object(try await ask(.readFileChunk, root: project, ["path": "a.txt", "offset": 2900, "length": 1000], config))
+        XCTAssertEqual(chunk["bytes"] as? Int, 100)
+        XCTAssertEqual(chunk["eof"] as? Bool, true)
+        let shell = try object(try await ask(.shell, root: project, ["command": "pwd; exit 2"], config))
+        XCTAssertEqual(shell["stdout"] as? String, project + "\n")
+        XCTAssertEqual(shell["exitCode"] as? Int, 2)
+    }
+}

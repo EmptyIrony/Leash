@@ -1,35 +1,52 @@
 import Foundation
 import Observation
+import OSLog
 
 /// Coordinates this Mac's local workspace host: loads config, scans local Skills, probes local MCP servers,
 /// announces capabilities over the bridge WebSocket, and serves incoming `workspace_request` frames.
+///
+/// While the feature is off it does nothing: no scan, no child process, and the bridge hears nothing of this Mac.
 @Observable
 @MainActor
 final class MacLocalWorkspaceController {
-    static let shared = MacLocalWorkspaceController()
+    static let shared = MacLocalWorkspaceController(home: .user, path: .user)
 
-    var config: MacLocalWorkspaceConfig
-    var mcpSummaries: [WorkspaceMcpServerInfo] = []
-    var discoveredSkills: [MacLocalSkillScanner.DiscoveredSkill] = []
-    var reloading = false
+    private(set) var config: MacLocalWorkspaceConfig
+    private(set) var mcpSummaries: [WorkspaceMcpServerInfo] = []
+    private(set) var discoveredSkills: [MacLocalSkillScanner.DiscoveredSkill] = []
+    private(set) var reloading = false
+    /// The settings file could not be read. `aside`: where it was put; nil when it is still there, and nothing is saved.
+    private(set) var damagedConfig: (aside: String?, found: Bool) = (nil, false)
 
-    @ObservationIgnored private let mcp = MacLocalMcpManager()
-    @ObservationIgnored private let executor = MacLocalWorkspaceExecutor()
+    @ObservationIgnored private let home: MacLocalHome
+    @ObservationIgnored private let path: MacToolPath
+    @ObservationIgnored private let mcp: MacLocalMcpManager
+    @ObservationIgnored private let executor: MacLocalWorkspaceExecutor
     @ObservationIgnored private weak var boundModel: AppModel?
+    @ObservationIgnored private let log = Logger(subsystem: "Leash", category: "LocalWorkspace")
+    /// The bridge has this Mac on its list, on the connection that is up now.
+    @ObservationIgnored private var announced = false
+    @ObservationIgnored private var refreshes = 0
+    @ObservationIgnored private var scans = 0
 
-    private init() {
-        self.config = MacLocalWorkspaceConfig.load()
+    init(home: MacLocalHome, path: MacToolPath) {
+        self.home = home
+        self.path = path
+        mcp = MacLocalMcpManager(path: path)
+        executor = MacLocalWorkspaceExecutor(home: home, path: path)
+        switch MacLocalWorkspaceConfig.load(home: home) {
+        case .fine(let loaded): config = loaded
+        case .damaged(let aside):
+            config = MacLocalWorkspaceConfig()
+            damagedConfig = (aside, true)
+            log.error("the local workspace settings could not be read; \(aside.map { "kept as " + $0 } ?? "left as they are", privacy: .private)")
+        }
     }
 
     /// Enabled local skills ready to advertise to bridge-hosted agents.
     var enabledSkills: [MacLocalSkillScanner.DiscoveredSkill] {
         let disabled = Set(config.disabledSkills)
         return discoveredSkills.filter { !disabled.contains($0.name) }
-    }
-
-    /// Enabled MCP servers currently ready on this Mac.
-    var activeMcpCount: Int {
-        mcpSummaries.filter { $0.error == nil }.count
     }
 
     var totalMcpToolCount: Int {
@@ -39,6 +56,9 @@ final class MacLocalWorkspaceController {
     func bind(to model: AppModel) {
         boundModel = model
         model.onBridgeReadyForWorkspace = { [weak self] in
+            // a new connection: the bridge has given up on what it asked over the old one
+            self?.executor.cancelAll()
+            self?.announced = false
             Task { @MainActor in self?.announceCurrentState() }
         }
         model.onWorkspaceRequest = { [weak self] req in
@@ -47,72 +67,141 @@ final class MacLocalWorkspaceController {
         model.onWorkspaceCancel = { [weak self] cancel in
             self?.executor.cancel(id: cancel.id)
         }
-        Task { await refreshAll() }
+        model.onWorkspacePicked = { [weak self] workspace in
+            self?.notePicked(workspace)
+        }
+        stopWorkWhenDisconnected()
+        if config.enabled { Task { await refreshAll() } }
     }
 
+    // MARK: settings
+
     func update(_ mutate: (inout MacLocalWorkspaceConfig) -> Void, reloadRuntime: Bool = false) {
+        let before = config
         mutate(&config)
-        config.save()
+        save()
         if reloadRuntime {
             Task { await refreshAll() }
-        } else {
+        } else if config.skillPaths != before.skillPaths {
             rescanSkills()
+        } else {
             announceCurrentState()
         }
     }
 
     func setEnabled(_ on: Bool) {
         config.enabled = on
-        config.save()
+        save()
         if on {
             Task { await refreshAll() }
         } else {
+            executor.cancelAll()
+            announceCurrentState()
+            // stops the questions to MCP servers that are still open
+            Task { await refreshAll() }
+        }
+    }
+
+    private func save() {
+        guard !(damagedConfig.found && damagedConfig.aside == nil) else { return }
+        do { try config.save(home: home) } catch {
+            log.error("the local workspace settings could not be saved: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    func addServer(_ server: MacLocalMcpServerConfig) {
+        update({ config in
+            var server = server
+            server.id = MacLocalWorkspaceConfig.freeServerId(for: server.name, taken: config.mcpServers.map(\.id))
+            config.mcpServers.append(server)
+        }, reloadRuntime: true)
+    }
+
+    func importFromClaude() -> Int {
+        var added = 0
+        let found = MacLocalWorkspaceConfig.discoverClaudeMcpServers(home: home)
+        guard !found.isEmpty else { return 0 }
+        update({ added = $0.add(found) }, reloadRuntime: true)
+        return added
+    }
+
+    /// The user started a conversation or project in a folder of a computer; of this one, it is remembered.
+    private func notePicked(_ workspace: SessionWorkspaceRef) {
+        guard config.enabled, workspace.peerId == config.peerId else { return }
+        if config.notePicked(workspace.root, home: home) {
+            save()
             announceCurrentState()
         }
     }
 
-    func importFromClaude() -> Int {
-        let found = MacLocalWorkspaceConfig.discoverClaudeMcpServers()
-        let existingIds = Set(config.mcpServers.map(\.id))
-        let fresh = found.filter { !existingIds.contains($0.id) }
-        guard !fresh.isEmpty else { return 0 }
-        config.mcpServers.append(contentsOf: fresh)
-        config.save()
-        Task { await refreshAll() }
-        return fresh.count
+    // MARK: what this Mac offers
+
+    /// Looks through the skill folders in the background, then tells the bridge.
+    func rescanSkills() { Task { await scanSkills(); announceCurrentState() } }
+
+    private func scanSkills() async {
+        scans += 1
+        let mine = scans
+        let (paths, home) = (config.skillPaths, home)
+        let found = try? await MacWorkerThread.run { MacLocalSkillScanner.scan(skillPaths: paths, home: home) }
+        if mine == scans, let found { discoveredSkills = found }
     }
 
-    func rescanSkills() {
-        discoveredSkills = MacLocalSkillScanner.scan(skillPaths: config.skillPaths)
-    }
-
-    func refreshAll() async {
-        reloading = true
-        defer { reloading = false }
-        rescanSkills()
-        if config.enabled {
-            mcpSummaries = await mcp.reload(configs: config.mcpServers)
-        } else {
+    /// `fromUser`: the Reload button, which also asks the shell for its PATH again.
+    func refreshAll(fromUser: Bool = false) async {
+        refreshes += 1
+        let mine = refreshes
+        if fromUser { path.forget() }
+        guard config.enabled else {
             mcpSummaries = []
+            reloading = false
+            _ = await mcp.reload(configs: [])
+            return
         }
+        reloading = true
+        await scanSkills()
+        guard mine == refreshes else { return }
+        let found = await mcp.reload(configs: config.mcpServers)
+        guard mine == refreshes else { return }
+        if let found { mcpSummaries = found }
+        reloading = false
         announceCurrentState()
     }
 
     func announceCurrentState() {
         guard let model = boundModel, model.isConnected else { return }
-        let frame = WorkspaceAnnounceFrame(
-            enabled: config.enabled,
+        guard config.enabled else {
+            // only to take back what was said before
+            guard announced else { return }
+            announced = false
+            model.sendWorkspaceAnnounce(WorkspaceAnnounceFrame(
+                enabled: false, peerId: config.peerId, name: "", platform: .macos, home: "", roots: [], mcpServers: [], skills: []
+            ))
+            return
+        }
+        announced = true
+        let name = config.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        model.sendWorkspaceAnnounce(WorkspaceAnnounceFrame(
+            enabled: true,
             peerId: config.peerId,
-            name: config.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? (Host.current().localizedName ?? "Mac")
-                : config.name,
+            name: name.isEmpty ? (Host.current().localizedName ?? "Mac") : name,
             platform: .macos,
-            home: FileManager.default.homeDirectoryForCurrentUser.path,
-            roots: config.allowedRoots.map(MacLocalWorkspaceConfig.expandTilde),
-            mcpServers: config.enabled ? mcpSummaries : [],
-            skills: config.enabled ? enabledSkills.map(\.wire) : []
-        )
-        model.sendWorkspaceAnnounce(frame)
+            home: home.path,
+            roots: config.permittedRoots.map(home.expandTilde),
+            mcpServers: mcpSummaries,
+            skills: enabledSkills.map(\.wire)
+        ))
+    }
+
+    // MARK: requests
+
+    /// The bridge drops what it asked when the connection goes; nobody would get the answers.
+    private func stopWorkWhenDisconnected() {
+        guard let model = boundModel else { return }
+        let connected = withObservationTracking { model.isConnected } onChange: {
+            Task { @MainActor [weak self] in self?.stopWorkWhenDisconnected() }
+        }
+        if !connected { executor.cancelAll() }
     }
 
     private func handleRequest(_ req: WorkspaceRequestPush) {
@@ -122,14 +211,11 @@ final class MacLocalWorkspaceController {
             )
             return
         }
-        let cfg = config
-        let exec = executor
-        let mcpMgr = mcp
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let response = await exec.execute(req: req, config: cfg, mcp: mcpMgr)
-            await MainActor.run {
-                self?.boundModel?.sendWorkspaceResponse(response)
-            }
+        // here, not in the task: a cancel can be the very next message
+        executor.accept(req.id)
+        Task { [config, executor, mcp, weak self] in
+            let response = await executor.execute(req: req, config: config, mcp: mcp)
+            self?.boundModel?.sendWorkspaceResponse(response)
         }
     }
 }

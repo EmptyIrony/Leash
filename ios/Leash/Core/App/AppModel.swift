@@ -63,6 +63,8 @@ final class AppModel {
     @ObservationIgnored var onWorkspaceRequest: ((WorkspaceRequestPush) -> Void)?
     @ObservationIgnored var onWorkspaceCancel: ((WorkspaceCancelPush) -> Void)?
     @ObservationIgnored var onBridgeReadyForWorkspace: (() -> Void)?
+    /// The user starts a conversation or project in a desktop's folder: that desktop's own app remembers the folder as allowed.
+    @ObservationIgnored var onWorkspacePicked: ((SessionWorkspaceRef) -> Void)?
     var quotas: [String: QuotaInfo] = [:]
     var quotaErrors: [String: String] = [:]
     var usageSupported = false
