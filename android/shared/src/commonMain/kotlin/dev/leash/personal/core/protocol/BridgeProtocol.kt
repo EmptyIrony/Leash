@@ -1104,7 +1104,7 @@ data class WorkspacePeerSummary (
     val platform: WorkspacePeerPlatform,
     /// Home folder on the peer computer (for `~` shortening).
     val home: String,
-    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    /// Allowed root directories on the peer computer; empty means no directory is permitted.
     val roots: List<String>,
     val mcpServers: List<WorkspaceMcpServerInfo>,
     val skills: List<WorkspaceSkillInfo>,

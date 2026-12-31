@@ -82,7 +82,7 @@ pub struct WorkspacePeerSummary {
     pub platform: WorkspacePeerPlatform,
     /// Home folder on the peer computer (for `~` shortening).
     pub home: String,
-    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    /// Allowed root directories on the peer computer; empty means no directory is permitted.
     pub roots: Vec<String>,
     pub mcp_servers: Vec<WorkspaceMcpServerInfo>,
     pub skills: Vec<WorkspaceSkillInfo>,

@@ -1454,7 +1454,7 @@ struct WorkspacePeerSummary: Codable, Hashable, Sendable {
     let platform: WorkspacePeerPlatform
     /// Home folder on the peer computer (for `~` shortening).
     let home: String
-    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    /// Allowed root directories on the peer computer; empty means no directory is permitted.
     let roots: [String]
     let mcpServers: [WorkspaceMcpServerInfo]
     let skills: [WorkspaceSkillInfo]
