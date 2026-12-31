@@ -41,6 +41,17 @@ class DesktopShell(
     /** The unsent replies and notes of a project. */
     internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts() }
 
+    private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
+
+    /** Where a conversation's transcript was left, so switching back lands there (ios MacTranscriptCoordinator). */
+    internal fun transcriptPlace(sessionId: String): dev.leash.personal.desktop.chat.TranscriptPlace? = transcriptPlaces[sessionId]
+
+    internal fun saveTranscriptPlace(sessionId: String, place: dev.leash.personal.desktop.chat.TranscriptPlace) {
+        transcriptPlaces.remove(sessionId)
+        transcriptPlaces[sessionId] = place
+        if (transcriptPlaces.size > 64) transcriptPlaces.remove(transcriptPlaces.keys.first())
+    }
+
     /** Brings the window back from the tray (the Mac's openWindow(id: "main")). */
     var showWindow: () -> Unit = {}
     /** Opens the Settings window (Ctrl+,). */

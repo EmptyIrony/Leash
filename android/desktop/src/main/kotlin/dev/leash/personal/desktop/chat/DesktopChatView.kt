@@ -132,7 +132,7 @@ internal fun DesktopChatView(
         onDispose { model.unwatch(store) }
     }
 
-    val items = remember(version, state.sessions) { store.displayItems() }
+    val items = remember(store, version, state.sessions) { store.displayItems() }
     val cwd = store.cwd
     val agent = store.agent
     val pending = state.pendingFor(sessionId)
@@ -231,9 +231,32 @@ internal fun DesktopChatView(
     val chooseTitle = stringResource(Res.string.chatd_choose_files_title)
     fun pickFiles() { takeFiles(DesktopAttachmentLoader.pickFiles(chooseTitle)) }
 
-    var pinned by remember(sessionId) { mutableStateOf(true) }
+    val savedPlace = remember(sessionId) {
+        shell.transcriptPlace(sessionId)?.takeIf { !store.loading && items.isNotEmpty() }
+    }
+    val pinnedState = remember(sessionId) { mutableStateOf(savedPlace?.pinned ?: true) }
+    var pinned by pinnedState
     var scrollToEndTick by remember(sessionId) { mutableIntStateOf(0) }
-    val listState = remember(sessionId) { androidx.compose.foundation.lazy.LazyListState() }
+    val listState = remember(sessionId) {
+        if (savedPlace != null && !savedPlace.pinned) {
+            androidx.compose.foundation.lazy.LazyListState(savedPlace.index, savedPlace.offset)
+        } else if (!store.loading && items.isNotEmpty()) {
+            val header = if (store.hasMoreHistory || store.loadingMoreHistory) 1 else 0
+            androidx.compose.foundation.lazy.LazyListState(header + items.lastIndex, Int.MAX_VALUE / 4)
+        } else {
+            androidx.compose.foundation.lazy.LazyListState()
+        }
+    }
+    DisposableEffect(sessionId, store, listState, pinnedState) {
+        onDispose {
+            if (!store.loading && listState.layoutInfo.totalItemsCount > 0) {
+                shell.saveTranscriptPlace(
+                    sessionId,
+                    TranscriptPlace(pinnedState.value, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset),
+                )
+            }
+        }
+    }
 
     fun sent() { pinned = true; scrollToEndTick++; cs.launchTick++ }
 
