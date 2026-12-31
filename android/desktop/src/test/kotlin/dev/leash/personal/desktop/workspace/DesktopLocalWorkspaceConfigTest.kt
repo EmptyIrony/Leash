@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import org.junit.After
@@ -49,6 +50,22 @@ class DesktopLocalWorkspaceConfigTest {
         assertTrue(DesktopLocalWorkspaceConfig.save(loaded, file))
         assertEquals(loaded, DesktopLocalWorkspaceConfig.load(file))
         assertTrue(dir.listFiles()!!.any { it != file && it.readText() == "oops" })
+    }
+
+    /** Held by another program for a moment: that is no damage, and the defaults must not replace what is saved. */
+    @Test fun aFileThatCannotBeReadIsLeftAlone() {
+        val saved = DesktopLocalWorkspaceConfig(enabled = true, peerId = "win-1", name = "PC", pickedRoots = listOf("/a"))
+        DesktopLocalWorkspaceConfig.save(saved, file)
+        val unread = DesktopLocalWorkspaceConfig.load(file) { throw IOException("used by another process") }
+        assertTrue(unread.unread)
+        assertFalse(DesktopLocalWorkspaceConfig.save(unread.copy(name = "New"), file))
+        assertEquals(listOf(file.name), dir.list()!!.toList())
+        // The next change starts from what is saved.
+        assertEquals(saved, DesktopLocalWorkspaceConfig.current(unread, file))
+        assertEquals("a loaded one is not read again", saved.copy(name = "New"), DesktopLocalWorkspaceConfig.current(saved.copy(name = "New"), file))
+
+        var attempts = 0
+        assertEquals(saved, DesktopLocalWorkspaceConfig.load(file) { if (++attempts < 3) throw IOException("busy") else it.readText() })
     }
 
     @Test fun serverIdsAreUsableAsToolPrefixesAndUnique() {
