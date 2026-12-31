@@ -106,4 +106,5 @@
     <string name="call_task_busy">The task is starting or changing hands. Try again in a moment.</string>
     <string name="call_worktree_unmerged">The worktree has work that is not merged yet.</string>
     <string name="call_merge_conflict">The branch does not merge cleanly. Nothing was changed.</string>
+    <string name="call_command_running">A command is still running in the worktree: %1$s. Stop it or wait for it.</string>
 </resources>

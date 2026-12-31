@@ -1825,6 +1825,11 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
                 "dirty" => false,
                 "commits" => arr![obj! { "hash" => "def5678", "subject" => "feat: work" }],
             },
+            "merge" if calls_cb.lock().unwrap().iter().filter(|(op, _)| op == "merge").count() == 1 => obj! {
+                "merged" => false,
+                "reason" => "busy",
+                "message" => "npm run watch",
+            },
             "merge" => obj! {
                 "merged" => true,
                 "into" => "main",
@@ -1957,7 +1962,10 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
     assert_eq!(task_binding.skills, Some(vec!["shader".to_string()]));
 
     // 3. Merging the worktree routes `merge` to the desktop peer.
-    p.handle("projects/taskWorktree", &obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "action" => "merge" }).unwrap();
+    let merge = || p.handle("projects/taskWorktree", &obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "action" => "merge" });
+    let refused = merge().unwrap_err().problem.expect("a kind");
+    assert_eq!((refused.kind, refused.command.as_deref()), (CallFailure::CommandRunning, Some("npm run watch")), "a command still runs there");
+    merge().unwrap();
     let recorded: Vec<String> = peer_calls.lock().unwrap().iter().map(|(op, _)| op.clone()).collect();
     assert!(recorded.contains(&"create".to_string()), "expected worktree create on peer: {:?}", recorded);
     assert!(recorded.contains(&"merge".to_string()), "expected worktree merge on peer: {:?}", recorded);

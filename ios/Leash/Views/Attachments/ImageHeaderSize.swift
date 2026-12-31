@@ -276,7 +276,7 @@ extension AppModel {
                     let mb = max(1, Int((Double(maxBytes) / 1_048_576.0).rounded()))
                     let problem = CallProblem(
                         kind: .fileTooLarge, agent: nil, agentProblem: nil, holder: nil, feature: nil, rewind: nil,
-                        size: totalSize, limit: maxBytes, path: resolvedPath, io: nil
+                        size: totalSize, limit: maxBytes, path: resolvedPath, io: nil, command: nil
                     )
                     throw BridgeError(code: AppModel.fileTooLarge, message: "file too large (limit \(mb) MB)", problem: problem)
                 }
@@ -291,7 +291,7 @@ extension AppModel {
                     let mb = max(1, Int((Double(maxBytes) / 1_048_576.0).rounded()))
                     let problem = CallProblem(
                         kind: .fileTooLarge, agent: nil, agentProblem: nil, holder: nil, feature: nil, rewind: nil,
-                        size: buffer.count, limit: maxBytes, path: resolvedPath, io: nil
+                        size: buffer.count, limit: maxBytes, path: resolvedPath, io: nil, command: nil
                     )
                     throw BridgeError(code: AppModel.fileTooLarge, message: "file too large (limit \(mb) MB)", problem: problem)
                 }

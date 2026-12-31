@@ -13,6 +13,12 @@ use std::sync::{Arc, Mutex};
 
 const GIT_TIMEOUT_MS: u64 = 120_000;
 
+/// The computer refused to touch a worktree while a command in the background still writes to it.
+fn command_running(command: &str) -> RpcError {
+    let problem = CallProblem { command: Some(command.to_string()), ..CallFailure::CommandRunning.into() };
+    RpcError::of(-32057, problem, format!("a command the task started in the background still runs in the worktree: {}. Wait for its end, or have the task stop it with KillShell", command))
+}
+
 /// "leash/fix-the-login" (a title without letters git takes: the task's id).
 pub fn branch_name(title: &str, id: &str) -> String {
     let mut s = String::new();
@@ -127,6 +133,7 @@ impl Projects {
                 let text = r.get("message").as_str().unwrap_or("").to_string();
                 match r.get("reason").as_str() {
                     _ if r.get("merged").truthy() => Ok(r),
+                    Some("busy") => Err(command_running(&text)),
                     Some("dirty") => Err(RpcError::of(-32058, CallFailure::WorktreeUnmerged, "the worktree has changes that are not committed")),
                     Some("conflict") => Err(RpcError::of(-32059, CallFailure::MergeConflict, format!("{} cannot be merged as it is: {}", w.branch, text))),
                     _ => Err(RpcError::internal(format!("git did not merge {}: {}", w.branch, text))),
@@ -138,6 +145,7 @@ impl Projects {
                 self.git(&h, tree.peer_id.as_deref(), Some(&tree.root), &args).and_then(|r| {
                     if r.get("removed").truthy() { return Ok(r); }
                     Err(match r.get("reason").as_str() {
+                        Some("busy") => command_running(r.get("message").as_str().unwrap_or("")),
                         Some("unmerged") => RpcError::of(-32058, CallFailure::WorktreeUnmerged, "the worktree has work that is not merged"),
                         _ => RpcError::internal(format!("git did not remove {}: {}", w.path, r.get("message").str_or_empty())),
                     })

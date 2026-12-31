@@ -55,7 +55,7 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
                 file.delete()
                 throw e
             }
-            Command(id, conversation, file, folder, process, args.timeoutMs, OutputFile(out)).also { all += it }
+            Command(id, conversation, args.command, file, folder, process, args.timeoutMs, OutputFile(out)).also { all += it }
         }
         command.follow()
         return command.state(0)
@@ -93,6 +93,10 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
         chosen.forEach { it.stop() }
     }
 
+    /** One that runs and was started in `dir` or below it, by its text. */
+    fun runningIn(dir: Path): String? =
+        synchronized(all) { all.filter { it.running } }.firstOrNull { it.folder.startsWith(dir) }?.text
+
     private fun find(conversation: String?, id: String): Command =
         synchronized(all) { all.firstOrNull { it.id == id && it.conversation == conversation } }
             ?: error("No command $id in the background of this conversation. Commands end when Leash quits on this computer, and old ones are forgotten.")
@@ -118,6 +122,7 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
     private class Command(
         val id: String,
         val conversation: String,
+        val text: String,
         val file: File,
         val folder: Path,
         private val process: Process,

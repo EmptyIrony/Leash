@@ -1733,6 +1733,9 @@ enum CallFailure: String, Codable, Hashable, Sendable {
     /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
     /// changed.
     case mergeConflict
+    /// Projects: a command the task started still runs in its worktree (`command`): stop it or wait for it. Nothing was
+    /// changed.
+    case commandRunning
     /// Desktop workspace peer is offline or disconnected.
     case workspaceOffline
 }
@@ -1803,8 +1806,10 @@ struct CallProblem: Codable, Hashable, Sendable {
     let path: String?
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
     let io: String?
+    /// `commandRunning`: the command, its first 200 characters.
+    let command: String?
 
-    init(kind: CallFailure, agent: String?, agentProblem: AgentProblem?, holder: LockHolder?, feature: AgentFeature?, rewind: RewindRefusal?, size: Int?, limit: Int?, path: String?, io: String?) {
+    init(kind: CallFailure, agent: String?, agentProblem: AgentProblem?, holder: LockHolder?, feature: AgentFeature?, rewind: RewindRefusal?, size: Int?, limit: Int?, path: String?, io: String?, command: String?) {
         self.kind = kind
         self.agent = agent
         self.agentProblem = agentProblem
@@ -1815,6 +1820,7 @@ struct CallProblem: Codable, Hashable, Sendable {
         self.limit = limit
         self.path = path
         self.io = io
+        self.command = command
     }
 }
 

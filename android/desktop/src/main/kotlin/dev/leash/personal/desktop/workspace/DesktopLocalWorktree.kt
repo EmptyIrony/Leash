@@ -15,7 +15,11 @@ import kotlinx.serialization.json.put
  * Runs Leash's project task git worktree operations (`create`, `status`, `merge`, `remove`) locally on this desktop
  * computer, matching the exact JSON contract and safety invariants of `bridge/remote/helper.mjs`.
  */
-internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()) {
+internal class DesktopLocalWorktree(
+    private val baseDir: File = defaultBaseDir(),
+    /** A command that still runs in a folder. */
+    private val runningIn: (Path) -> String? = { null },
+) {
     companion object {
         private const val GIT_TIMEOUT_MS = 120_000L
         private val ID_RE = Regex("^[\\w-]+$")
@@ -204,6 +208,7 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
 
     internal fun merge(root: File, wtDir: File, branch: String): JsonObject {
         val dir = verifyOwnWorktree(root, wtDir)
+        busy(dir, "merged")?.let { return it }
         val head = gitOut(dir, listOf("rev-parse", "--verify", "HEAD"))
             ?: return buildJsonObject { put("merged", false); put("reason", "failed"); put("message", "the worktree has no commit") }
         if (isDirty(dir)) return buildJsonObject { put("merged", false); put("reason", "dirty") }
@@ -242,6 +247,7 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
 
     internal fun remove(root: File, wtDir: File, branch: String, base: String, baseHead: String, force: Boolean): JsonObject {
         val dir = verifyOwnWorktree(root, wtDir)
+        busy(dir, "removed")?.let { return it }
         val exists = dir.exists()
         val dirty = exists && isDirty(dir)
         val ref = "refs/heads/$branch"
@@ -271,6 +277,11 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
             put("branchGone", branchGone)
             msg?.let { put("message", it) }
         }
+    }
+
+    /** The refusal while a command in the background still writes to the worktree, whether or not work may be lost. */
+    private fun busy(dir: File, what: String): JsonObject? = runningIn(dir.toPath())?.let { command ->
+        buildJsonObject { put(what, false); put("reason", "busy"); put("message", command.lineSequence().joinToString(" ").take(200)) }
     }
 
     private fun verifyOwnWorktree(root: File, wtDir: File): File {

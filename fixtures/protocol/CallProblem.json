@@ -15,5 +15,6 @@
   "size": 40000000,
   "limit": 33554432,
   "path": "/Users/me/game/build",
-  "io": "EACCES"
+  "io": "EACCES",
+  "command": "npm run watch"
 }

@@ -49,7 +49,7 @@ class DesktopLocalWorkspaceExecutor(
     private val commands: DesktopLocalCommands = DesktopLocalCommands(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val worktrees = DesktopLocalWorktree(worktreesBase)
+    private val worktrees = DesktopLocalWorktree(worktreesBase, commands::runningIn)
     private val jobs = DesktopLocalJobs()
     private val pathLocks = ConcurrentHashMap<Path, Any>()
 

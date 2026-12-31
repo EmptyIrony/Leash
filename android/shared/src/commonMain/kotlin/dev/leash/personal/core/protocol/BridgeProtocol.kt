@@ -1386,6 +1386,10 @@ enum class CallFailure(val string: String) {
     /// changed.
     @SerialName("mergeConflict")
     MergeConflict("mergeConflict"),
+    /// Projects: a command the task started still runs in its worktree (`command`): stop it or wait for it. Nothing was
+    /// changed.
+    @SerialName("commandRunning")
+    CommandRunning("commandRunning"),
     /// Desktop workspace peer is offline or disconnected.
     @SerialName("workspaceOffline")
     WorkspaceOffline("workspaceOffline"),
@@ -1469,7 +1473,9 @@ data class CallProblem (
     /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far).
     val path: String? = null,
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
-    val io: String? = null
+    val io: String? = null,
+    /// `commandRunning`: the command, its first 200 characters.
+    val command: String? = null
 )
 
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.

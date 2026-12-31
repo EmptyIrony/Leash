@@ -43,6 +43,7 @@ import dev.leash.personal.ui.res.call_cannot_resume
 import dev.leash.personal.ui.res.call_changed_elsewhere
 import dev.leash.personal.ui.res.call_file_not_found
 import dev.leash.personal.ui.res.call_file_too_large
+import dev.leash.personal.ui.res.call_command_running
 import dev.leash.personal.ui.res.call_file_unreadable
 import dev.leash.personal.ui.res.call_hand_over_underway
 import dev.leash.personal.ui.res.call_holder_cli
@@ -280,6 +281,7 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             CallFailure.TaskBusy -> s(Res.string.call_task_busy)
             CallFailure.WorktreeUnmerged -> s(Res.string.call_worktree_unmerged)
             CallFailure.MergeConflict -> s(Res.string.call_merge_conflict)
+            CallFailure.CommandRunning -> s(Res.string.call_command_running, p.command.orEmpty())
             CallFailure.WorkspaceOffline -> s(Res.string.call_workspace_offline)
         }
     }
@@ -403,6 +405,7 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             Res.string.call_task_busy,
             Res.string.call_worktree_unmerged,
             Res.string.call_merge_conflict,
+            Res.string.call_command_running,
         )
     }
 }
