@@ -15,7 +15,7 @@ import SwiftUI
 //    - Tail: lag = 0.12 s, after = 0.20 s (end = T + 0.20 s)
 //      over = clamp((t - T) / 0.20), tail = mix(head((t - 0.12) / T), 1, smooth01(over))
 //    - Width: w = 1.35 pt, grow = smooth01(t / 0.09), profile(q) = q^1.05 (q = 0 tail..1 head)
-//    - Opacity: peak = 0.46 (* 0.8 portrait), alpha = peak * smooth01(t / 0.07) * (1 - smooth01(over * 1.05))
+//    - Opacity: peak = 0.46 (* 0.95 portrait = 0.437), alpha = peak * smooth01(t / 0.07) * (1 - smooth01(over * 1.05))
 //    - Wave: swing = 6 pt (* 0.8 portrait), turns = 0.9, decay = 3.2
 //      side = (index % 2 == 1 ? -1 : 1), k = index - (count - 1) / 2
 //      amp = swing * side * exp(-3.2 * t / T) * (1 + 0.12 * k), ph = 2.2 * t / T + k * 0.9
@@ -31,7 +31,7 @@ import SwiftUI
 //    - Tail: let_go = bezier(0.50, 0.0, 0.35, 1.0), hold = 0.29, after = 0.16 (end = T + 0.16 s)
 //      tail = let_go((t - 0.29 * T) / (T + 0.16 - 0.29 * T)), over = clamp((t - T) / 0.16)
 //    - Width: w = 1.25 pt, width(q) = 1.25 * smooth01(t / 0.09) * (0.30 + 0.70 * sin(pi * clamp(0.08 + 0.86 * q))^0.8)
-//    - Opacity: peak = 0.42 (* 0.8 portrait), alpha = peak * smooth01(t / 0.08) * (1 - smooth01(over))
+//    - Opacity: peak = 0.42 (* 0.95 portrait = 0.399), alpha = peak * smooth01(t / 0.08) * (1 - smooth01(over))
 //    - Sag: slack = 0.16, twang = 0, sag = min(92, chord * 0.16), dir = portrait ? 1 : (normal(0.5).y >= 0 ? 1 : -1)
 //      tight = smooth01((u - 0.18) / 0.62), off(s) = dir * sag * (1 - tight) * sin(pi * s)^1.15
 //    - Control points:
@@ -109,7 +109,10 @@ enum MacProjectThreadSpec {
         static let anchorWaitLimit: Double = 0.14
     }
 
-    static let portraitScale: Double = 0.8
+    static let portraitWaveScale: Double = 0.8
+    /// Slightly gentler reduction than 0.8 for Variant A's hair-thin ribbon so portrait threads match mock B-portrait
+    /// readability behind chat text (~0.44 out / ~0.40 back) without becoming loud.
+    static let portraitAlphaScale: Double = 0.95
     static let ribbonSegments: Int = 44
     static let arcSamples: Int = 240
     static let keyframeFPS: Double = 60.0

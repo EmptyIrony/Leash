@@ -149,11 +149,12 @@ struct MacProjectThreadFlight: Sendable {
 
         let k = Double(index) - Double(count - 1) / 2.0
         let side: Double = (index % 2 == 1) ? -1.0 : 1.0
-        let portraitMul = portrait ? MacProjectThreadSpec.portraitScale : 1.0
-        let swing = Double(o.swing) * portraitMul * side * exp(-o.decay * t / landingTime) * (1.0 + 0.12 * k)
+        let waveMul = portrait ? MacProjectThreadSpec.portraitWaveScale : 1.0
+        let alphaMul = portrait ? MacProjectThreadSpec.portraitAlphaScale : 1.0
+        let swing = Double(o.swing) * waveMul * side * exp(-o.decay * t / landingTime) * (1.0 + 0.12 * k)
         let phase = 2.2 * t / landingTime + k * 0.9
         let grow = Self.smooth01(t / o.growDuration)
-        let alpha = o.peakAlpha * portraitMul * Self.smooth01(t / o.fadeInDuration) * (1.0 - Self.smooth01(over * 1.05))
+        let alpha = o.peakAlpha * alphaMul * Self.smooth01(t / o.fadeInDuration) * (1.0 - Self.smooth01(over * 1.05))
 
         return Self.buildRibbon(
             curve: curve,
@@ -182,9 +183,9 @@ struct MacProjectThreadFlight: Sendable {
         let over = Self.clamp((t - landingTime) / r.after)
 
         let tight = Self.smooth01((u - 0.18) / 0.62)
-        let portraitMul = portrait ? MacProjectThreadSpec.portraitScale : 1.0
+        let alphaMul = portrait ? MacProjectThreadSpec.portraitAlphaScale : 1.0
         let grow = Self.smooth01(t / r.growDuration)
-        let alpha = r.peakAlpha * portraitMul * Self.smooth01(t / r.fadeInDuration) * (1.0 - Self.smooth01(over))
+        let alpha = r.peakAlpha * alphaMul * Self.smooth01(t / r.fadeInDuration) * (1.0 - Self.smooth01(over))
 
         return Self.buildRibbon(
             curve: curve,

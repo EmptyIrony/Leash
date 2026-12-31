@@ -174,9 +174,9 @@ final class MacProjectThreadTests: XCTestCase {
             XCTAssertLessThan(maxSpan, 0.98, "\(name) spanned full path (\(maxSpan))")
             // Smooth curve without kinks
             XCTAssertLessThan(maxKinkDeg, 20.0, "\(name) kinked at \(maxKinkDeg) deg")
-            // Portrait uses 0.8x opacity cap
+            // Portrait uses portraitAlphaScale opacity cap
             let expectedCap = (flight.direction == .outgoing ? MacProjectThreadSpec.Outgoing.peakAlpha : MacProjectThreadSpec.Returning.peakAlpha)
-                * (flight.portrait ? 0.8 : 1.0)
+                * (flight.portrait ? MacProjectThreadSpec.portraitAlphaScale : 1.0)
             XCTAssertLessThanOrEqual(maxAlpha, expectedCap + 0.001, "\(name) alpha exceeded cap")
 
             // Fixed vertex topology across every keyframe for smooth Core Animation path morphing
@@ -536,5 +536,65 @@ final class MacProjectThreadTests: XCTestCase {
         XCTAssertEqual(MacProjectThreadSpec.returnColor(event: okEvent, task: agyTask), AgentAura.color(for: "agy"))
         XCTAssertEqual(MacProjectThreadSpec.returnColor(event: failEvent, task: agyTask), Theme.danger)
         XCTAssertEqual(MacProjectThreadSpec.returnColor(event: waitEvent, task: agyTask), Theme.attention)
+    }
+
+    func testInitialMountOrderPreservesCapsuleAndRowAnchorsAcrossInitialUpdateContext() {
+        // Real SwiftUI mount order: child views report capsule & row geometry BEFORE `MacProjectColumns.onAppear`
+        // transitions `context.projectId` from "" -> "proj-1" and `coordinatorSessionId` from nil -> "coord-1".
+        let e1 = makeTask(id: "e1", agent: "claude", statusAt: 100)
+        let n1 = makeTask(id: "n1", agent: "claude", statusAt: 200)
+        let project = makeProject(id: "proj-1", coordinatorSession: "coord-1", tasks: [n1, e1])
+        let host = MacProjectThreadHostView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
+        let coord = MacProjectThreadCoordinator()
+        coord.attach(hostView: host)
+
+        let capsuleRect = CGRect(x: 340, y: 740, width: 220, height: 28)
+        let existingRowGeo = MacProjectThreadCoordinator.RowGeometry(
+            slotFrame: CGRect(x: 860, y: 310, width: 320, height: 68),
+            naturalHeight: 68,
+            iconOffset: MacProjectTaskRow.iconCenterOffset
+        )
+        // Step 1: Child geometry arrives while context still has initial defaults (projectId == "", coordinatorSessionId == nil)
+        coord.reportCapsuleFrame(capsuleRect, for: "coord-1")
+        coord.reportRowGeometry(existingRowGeo, for: "e1")
+        coord.reportPaneViewport(CGRect(x: 840, y: 40, width: 360, height: 760))
+
+        // Step 2: Parent `onAppear` populates context for the open project
+        coord.updateProject(project)
+        coord.updateContext(.init(
+            projectId: project.id,
+            coordinatorSessionId: "coord-1",
+            isOpen: true,
+            isWindowVisible: true,
+            layoutKind: .side,
+            paneMode: .split,
+            tab: .tasks,
+            taskId: nil,
+            transcriptPinned: true,
+            reduceMotion: false,
+            stageSize: CGSize(width: 1200, height: 800),
+            isDraggingDivider: false,
+            sideMargin: 24,
+            liveRowIDs: []
+        ))
+
+        // Step 3: New task arrives live; capsule anchor must still be present (not wiped by updateContext!)
+        let newRowGeo = MacProjectThreadCoordinator.RowGeometry(
+            slotFrame: CGRect(x: 860, y: 240, width: 320, height: 0),
+            naturalHeight: 68,
+            iconOffset: MacProjectTaskRow.iconCenterOffset
+        )
+        coord.reportRowGeometry(newRowGeo, for: "n1")
+
+        var launched: [MacProjectThreadFlight] = []
+        coord.onFlightLaunched = { f, _, _ in launched.append(f) }
+        coord.handleLiveBoardTasks(projectId: project.id, taskIds: ["n1"], project: project)
+
+        XCTAssertEqual(launched.count, 1)
+        let expectedOrigin = MacProjectThreadSpec.capsuleOrigin(from: capsuleRect, portrait: false)
+        XCTAssertEqual(launched[0].curve.p0.x, expectedOrigin.x, accuracy: 0.5, "Outgoing flight must start at capsule right edge")
+        XCTAssertEqual(launched[0].curve.p0.y, expectedOrigin.y, accuracy: 0.5, "Outgoing flight must start at capsule midY")
+        XCTAssertNotNil(coord.rowGeometries["e1"], "Existing row geometry reported before updateContext must be preserved")
+        coord.interrupt()
     }
 }

@@ -263,10 +263,9 @@ final class MacProjectThreadCoordinator {
         let resized = prev.stageSize != .zero
             && next.stageSize != .zero
             && (abs(prev.stageSize.width - next.stageSize.width) > 2 || abs(prev.stageSize.height - next.stageSize.height) > 2)
-        if switchedProject || switchedSession {
-            rowGeometries.removeAll()
-            capsuleFrames.removeAll()
-        }
+        // Do NOT clear `capsuleFrames` (keyed by sessionId) or `rowGeometries` (keyed by taskId) here:
+        // child views report their initial geometry before `MacProjectColumns.onAppear` calls `updateContext`,
+        // and each view cleans up its own entry in `onDisappear`.
         if isBusy && (!next.canPlay || switchedProject || switchedSession || switchedLayout || resized) {
             interrupt()
         }

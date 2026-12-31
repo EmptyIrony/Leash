@@ -36,6 +36,17 @@ enum MacProjectThreadStory {
             let content: JSON = ["type": "text", "text": "四个任务都派出去了。做完我先检查一遍，再告诉你结果。"]
             let upd: JSON = ["sessionUpdate": "agent_message_chunk", "messageId": "fin-answer", "content": content]
             coordStore.ingest(seq: seqBox.seq, update: upd, live: true)
+            seqBox.seq += 1
+            let stats: JSON = [
+                "sessionUpdate": "leash_turn_stats",
+                "durationMs": 41200,
+                "outputTokens": 3000,
+                "inputTokens": 8,
+                "cachedReadTokens": 19000,
+                "costUsd": 0.22,
+                "tokensPerSecond": 73.0,
+            ]
+            coordStore.ingest(seq: seqBox.seq, update: stats, live: true)
             coordStore.running = false
             coordStore.lastStopReason = "end_turn"
         }

@@ -34,6 +34,11 @@ final class MacProjectThreadFilmTests: XCTestCase {
         S.pump(hosted, seconds: 0.18)
 
         XCTAssertEqual(launchedFlights.count, 1, "Real MacProjectWorkspace must launch 1 outgoing flight for live n1")
+        let capsuleRect = try XCTUnwrap(coordinator.capsuleFrames["coord-leash"], "Live capsule anchor must be registered after initial mount")
+        let expectedOrigin = MacProjectThreadSpec.capsuleOrigin(from: capsuleRect, portrait: false)
+        XCTAssertEqual(launchedFlights[0].0.curve.p0.x, expectedOrigin.x, accuracy: 2.0, "Outgoing path must start at live capsule right edge")
+        XCTAssertEqual(launchedFlights[0].0.curve.p0.y, expectedOrigin.y, accuracy: 2.0, "Outgoing path must start at live capsule midY")
+        XCTAssertGreaterThan(launchedFlights[0].0.curve.p0.y, size.height * 0.72, "Outgoing path must originate at bottom capsule, not transcript row")
         XCTAssertEqual(hostView.activeFlightCount, 1, "Host layer must hold 1 active CAShapeLayer in flight")
         XCTAssertNil(hostView.hitTest(NSPoint(x: 600, y: 400)), "Host must remain click-through")
 
@@ -112,6 +117,11 @@ final class MacProjectThreadFilmTests: XCTestCase {
         var virtualTime: Double = 0
         var scheduled: [ScheduledEvent] = []
         var flightTimings: [String: Double] = [:]
+        var out1Origin: CGPoint?
+        var out1Target: CGPoint?
+        var out1CapsuleRect: CGRect?
+        var back1Origin: CGPoint?
+        var back1Target: CGPoint?
         var outCount = 0
         var backCount = 0
 
@@ -126,12 +136,17 @@ final class MacProjectThreadFilmTests: XCTestCase {
                 if outCount == 1 {
                     flightTimings["T_out1"] = flight.landingTime
                     flightTimings["out1_start"] = virtualTime + delay
+                    out1Origin = flight.curve.p0
+                    out1Target = flight.curve.p3
+                    out1CapsuleRect = coordinator.capsuleFrames["coord-leash"]
                 }
             } else {
                 backCount += 1
                 if backCount == 1 {
                     flightTimings["T_back"] = flight.landingTime
                     flightTimings["back_start"] = virtualTime + delay
+                    back1Origin = flight.curve.p0
+                    back1Target = flight.curve.p3
                 }
             }
         }
@@ -302,10 +317,23 @@ final class MacProjectThreadFilmTests: XCTestCase {
         ffmpeg.waitUntilExit()
         XCTAssertEqual(ffmpeg.terminationStatus, 0, "ffmpeg failed encoding \(name)")
 
+        let capsuleRect = try XCTUnwrap(out1CapsuleRect, "\(name): live capsule anchor missing at flight 1 launch")
+        let p0 = try XCTUnwrap(out1Origin, "\(name): first outgoing flight did not launch")
+        let expectedP0 = MacProjectThreadSpec.capsuleOrigin(from: capsuleRect, portrait: portrait)
+        XCTAssertEqual(p0.x, expectedP0.x, accuracy: 2.0, "\(name): outgoing path must start at capsule X")
+        XCTAssertEqual(p0.y, expectedP0.y, accuracy: 2.0, "\(name): outgoing path must start at capsule Y")
+        XCTAssertGreaterThan(p0.y, size.height * 0.72, "\(name): outgoing path must start at bottom dock capsule")
+        XCTAssertEqual(outCount, 4, "\(name): expected 4 outgoing flights")
+        XCTAssertEqual(backCount, 1, "\(name): expected 1 return flight")
+
         return [
             "name": name, "width": pw, "height": ph,
             "outFlights": outCount, "backFlights": backCount,
             "T_out1": flightTimings["T_out1"] ?? 0, "T_back": flightTimings["T_back"] ?? 0,
+            "out1_p0": [Double(p0.x), Double(p0.y)],
+            "out1_p3": [Double(out1Target?.x ?? 0), Double(out1Target?.y ?? 0)],
+            "back1_p0": [Double(back1Origin?.x ?? 0), Double(back1Origin?.y ?? 0)],
+            "back1_p3": [Double(back1Target?.x ?? 0), Double(back1Target?.y ?? 0)],
             "capturedOutStills": capturedOut.count, "capturedBackStills": capturedBack.count,
             "slowFrames": slowFrames.count,
         ]
@@ -349,13 +377,8 @@ final class MacProjectThreadFilmTests: XCTestCase {
         let coordinator = try XCTUnwrap(MacProjectThreadEvents.shared.activeCoordinators.last)
         let hostView = try XCTUnwrap(coordinator.hostView)
         hostView.preservesFlightsWhenDetached = true
-
         env.coordStore.running = true
-        let b1 = S.makeTask(id: "pb1", title: "iPhone 选文件后点「完成」没反应", agent: "agy", status: .working, step: "", minutes: 0, files: 0, adds: 0, dels: 0, nowMs: env.nowMs, createdOffsetMin: 0.1)
-        let b2 = S.makeTask(id: "pb2", title: "协调者空闲 60 分钟再关闭", agent: "claude", status: .working, step: "", minutes: 0, files: 0, adds: 0, dels: 0, nowMs: env.nowMs, createdOffsetMin: 0.08)
-        let b3 = S.makeTask(id: "pb3", title: "协议 fixture 补齐", agent: "codex", status: .working, step: "", minutes: 0, files: 0, adds: 0, dels: 0, nowMs: env.nowMs, createdOffsetMin: 0.05)
-        env.pushBoard(tasks: [b1, b2, b3] + env.baseTasks)
-        S.pump(hosted, seconds: 0.05)
+        S.pump(hosted, seconds: 0.1)
 
         let pw = Int(size.width), ph = Int(size.height)
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: pw, height: ph, mipmapped: false)
@@ -373,50 +396,79 @@ final class MacProjectThreadFilmTests: XCTestCase {
 
         let hostLayer = try XCTUnwrap(hosted.layer)
         let containerLayer = try XCTUnwrap(hosted.superview?.layer)
-        var frameMs: [Double] = []
         let baseT = CACurrentMediaTime()
-        for f in 0..<60 {
-            if f % 2 == 0 {
-                env.streamAnswerChunk("正在检查第 \(f) 步改动，确保主线程和渲染线程保持流畅。")
+
+        func runStreamingBench(withThreeFlights: Bool) throws -> (mainAvg: Double, mainP95: Double, mainMax: Double, gpuAvg: Double, gpuP95: Double, gpuMax: Double) {
+            if withThreeFlights {
+                let b1 = S.makeTask(id: "pb1", title: "iPhone 选文件后点「完成」没反应", agent: "agy", status: .working, step: "", minutes: 0, files: 0, adds: 0, dels: 0, nowMs: env.nowMs, createdOffsetMin: 0.1)
+                let b2 = S.makeTask(id: "pb2", title: "协调者空闲 60 分钟再关闭", agent: "claude", status: .working, step: "", minutes: 0, files: 0, adds: 0, dels: 0, nowMs: env.nowMs, createdOffsetMin: 0.08)
+                let b3 = S.makeTask(id: "pb3", title: "协议 fixture 补齐", agent: "codex", status: .working, step: "", minutes: 0, files: 0, adds: 0, dels: 0, nowMs: env.nowMs, createdOffsetMin: 0.05)
+                env.pushBoard(tasks: [b1, b2, b3] + env.baseTasks)
+                S.pump(hosted, seconds: 0.05)
             }
-            let t0 = CACurrentMediaTime()
-            hosted.layoutSubtreeIfNeeded()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            hostLayer.removeFromSuperlayer()
-            hostLayer.anchorPoint = .zero
-            hostLayer.position = .zero
-            rootLayer.addSublayer(hostLayer)
-            CATransaction.commit()
-            CATransaction.flush()
+            var mainMs: [Double] = []
+            var gpuMs: [Double] = []
+            for f in 0..<60 {
+                let tMain0 = CACurrentMediaTime()
+                if f % 2 == 0 {
+                    env.streamAnswerChunk("正在检查第 \(f) 步改动，确保主线程和渲染线程保持流畅。")
+                }
+                hosted.layoutSubtreeIfNeeded()
+                let tMain1 = CACurrentMediaTime()
+                mainMs.append((tMain1 - tMain0) * 1000.0)
 
-            renderer.beginFrame(atTime: baseT + Double(f) / 60.0, timeStamp: nil)
-            renderer.addUpdate(renderer.bounds)
-            renderer.render()
-            renderer.endFrame()
-            let cb = try XCTUnwrap(queue.makeCommandBuffer())
-            cb.commit()
-            cb.waitUntilCompleted()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                hostLayer.removeFromSuperlayer()
+                hostLayer.anchorPoint = .zero
+                hostLayer.position = .zero
+                rootLayer.addSublayer(hostLayer)
+                CATransaction.commit()
+                CATransaction.flush()
 
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            hostLayer.removeFromSuperlayer()
-            containerLayer.addSublayer(hostLayer)
-            CATransaction.commit()
-            frameMs.append((CACurrentMediaTime() - t0) * 1000.0)
+                renderer.beginFrame(atTime: baseT + Double(f) / 60.0, timeStamp: nil)
+                renderer.addUpdate(renderer.bounds)
+                renderer.render()
+                renderer.endFrame()
+                let cb = try XCTUnwrap(queue.makeCommandBuffer())
+                cb.commit()
+                cb.waitUntilCompleted()
+
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                hostLayer.removeFromSuperlayer()
+                containerLayer.addSublayer(hostLayer)
+                CATransaction.commit()
+                gpuMs.append((CACurrentMediaTime() - tMain1) * 1000.0)
+            }
+            func stats(_ arr: [Double]) -> (Double, Double, Double) {
+                let s = arr.sorted()
+                let avg = arr.reduce(0, +) / Double(max(1, arr.count))
+                let p95 = s[min(s.count - 1, Int(Double(s.count) * 0.95))]
+                return ((avg * 100).rounded() / 100, (p95 * 100).rounded() / 100, ((s.last ?? 0) * 100).rounded() / 100)
+            }
+            let m = stats(mainMs), g = stats(gpuMs)
+            return (m.0, m.1, m.2, g.0, g.1, g.2)
         }
-        let sorted = frameMs.sorted()
-        let avg = frameMs.reduce(0, +) / Double(max(1, frameMs.count))
-        let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
-        let maxMs = sorted.last ?? 0
+
+        let baseBench = try runStreamingBench(withThreeFlights: false)
+        let flightBench = try runStreamingBench(withThreeFlights: true)
 
         return [
             "idleCPUPercent": (idleCPUPercent * 100).rounded() / 100,
             "idleChatBodyEvaluations": idleBodyEvals,
             "activeFlightsAtRest": 0,
-            "threeFlightsStreamingAvgMs": (avg * 100).rounded() / 100,
-            "threeFlightsStreamingP95Ms": (p95 * 100).rounded() / 100,
-            "threeFlightsStreamingMaxMs": (maxMs * 100).rounded() / 100,
+            "streamingOnlyMainAvgMs": baseBench.mainAvg,
+            "streamingOnlyMainP95Ms": baseBench.mainP95,
+            "streamingOnlyMainMaxMs": baseBench.mainMax,
+            "streamingOnlyGpuReadbackAvgMs": baseBench.gpuAvg,
+            "streamingOnlyGpuReadbackMaxMs": baseBench.gpuMax,
+            "threeFlightsMainAvgMs": flightBench.mainAvg,
+            "threeFlightsMainP95Ms": flightBench.mainP95,
+            "threeFlightsMainMaxMs": flightBench.mainMax,
+            "threeFlightsGpuReadbackAvgMs": flightBench.gpuAvg,
+            "threeFlightsGpuReadbackP95Ms": flightBench.gpuP95,
+            "threeFlightsGpuReadbackMaxMs": flightBench.gpuMax,
         ]
     }
 }
