@@ -1,0 +1,46 @@
+{
+  "tool": "bash",
+  "read": {
+    "filePath": "README.md",
+    "offset": 1,
+    "limit": 2000,
+    "maxBytes": 100000
+  },
+  "write": {
+    "filePath": "notes/a.txt",
+    "content": "hello\n"
+  },
+  "edit": {
+    "filePath": "D:\\Projects\\Leash\\a.rs",
+    "oldString": "old",
+    "newString": "new",
+    "replaceAll": true
+  },
+  "glob": {
+    "pattern": "**/*.kt",
+    "path": "android",
+    "limit": 100
+  },
+  "grep": {
+    "pattern": "fun \\w+",
+    "path": "android",
+    "globs": [
+      "*.kt",
+      "!build/**"
+    ],
+    "mode": "content",
+    "ignoreCase": true,
+    "multiline": false,
+    "onlyMatching": false,
+    "before": 1,
+    "after": 2,
+    "skip": 0,
+    "limit": 250,
+    "maxBytes": 100000
+  },
+  "bash": {
+    "command": "gradlew test",
+    "timeoutMs": 120000,
+    "maxBytes": 30000
+  }
+}

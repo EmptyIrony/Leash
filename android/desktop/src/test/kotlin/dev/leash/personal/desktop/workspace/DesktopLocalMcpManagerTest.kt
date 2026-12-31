@@ -141,7 +141,7 @@ class DesktopLocalMcpManagerTest {
         fun request(id: String, payload: String) = WorkspaceRequestPush(id = id, kind = WorkspaceRequestKind.WorkspaceTool, root = root.path, payload = payload, timeoutMs = 60_000L)
 
         // Before the work began.
-        val early = request("early", """{"tool":"Write","arguments":{"path":"a.txt","content":"x"}}""")
+        val early = request("early", ToolCalls.write("a.txt", "x"))
         val job = executor.open(early)
         executor.cancel("early")
         assertFalse(executor.execute(early, config, DesktopLocalMcpManager(), job).ok)
@@ -149,7 +149,7 @@ class DesktopLocalMcpManagerTest {
 
         // In the middle of a command (`sleep` works in every shell this may pick).
         val outcome = CompletableFuture<Boolean>()
-        thread(isDaemon = true) { outcome.complete(executor.execute(request("late", """{"tool":"Bash","arguments":{"command":"sleep 60"}}"""), config, DesktopLocalMcpManager()).ok) }
+        thread(isDaemon = true) { outcome.complete(executor.execute(request("late", ToolCalls.bash("sleep 60")), config, DesktopLocalMcpManager()).ok) }
         eventually(what = "the command starts") { executor.running().isNotEmpty() }
         Thread.sleep(1_000)
         executor.running().forEach { it.cancel() }

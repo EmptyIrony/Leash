@@ -1,0 +1,19 @@
+{
+  "lines": [
+    {
+      "file": "src/Main.kt",
+      "line": 12,
+      "text": "fun main() {",
+      "matched": true
+    }
+  ],
+  "files": [
+    {
+      "file": "src/Main.kt",
+      "count": 1
+    }
+  ],
+  "more": false,
+  "tooLarge": 1,
+  "unfinished": false
+}

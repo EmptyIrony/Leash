@@ -10,7 +10,7 @@ use crate::json::Value;
 use crate::platform::{self, Platform};
 
 /// The paragraph every agent gets (the reference appendix in docs/remote-workspace.md).
-pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `leash_workspace` MCP server. Your local working directory on the bridge host does NOT contain the user's remote workspace files. Always use the `leash_workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
+pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace on another computer. Your file and shell tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) are served by the `leash_workspace` MCP server and act on that computer. Your local working directory on the bridge host does NOT contain the user's remote workspace files; use these tools for every file and command of the workspace.";
 
 /// Claude Code's built-in tools that would act on the local machine instead of the remote workspace.
 pub const CLAUDE_CONFLICTING_TOOLS: [&str; 10] = [
@@ -19,6 +19,30 @@ pub const CLAUDE_CONFLICTING_TOOLS: [&str; 10] = [
 
 /// The `disallowedTools` list for a Claude Code session attached to a remote workspace.
 pub fn claude_disallowed_tools() -> Vec<String> { CLAUDE_CONFLICTING_TOOLS.iter().map(|s| s.to_string()).collect() }
+
+/// Claude Code's names for tools the workspace serves too. The SDK option `toolAliases` sends a call of one of them to the
+/// MCP tool, so Claude, its skills, its subagents and the user's prompts go on naming the tools they know. The call is an
+/// MCP call in every other way: it asks for permission under its MCP name.
+pub const CLAUDE_ALIASED_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
+
+/// `{"Read": "mcp__leash_workspace__Read", …}`
+pub fn claude_tool_aliases() -> Value {
+    let mut out = Value::object();
+    for t in CLAUDE_ALIASED_TOOLS { out.set(t, format!("mcp__{}__{}", WORKSPACE_SERVER, t)); }
+    out
+}
+
+/// A Claude session's `_meta` with the user's own subagents that name aliased tools added (subagents.rs). Nothing changes
+/// for a session without the aliases, or when config.json sets `agents` of the same name itself.
+pub fn with_claude_subagents(meta: Value, claude_dir: &str) -> Value {
+    let mut meta = meta;
+    if !meta.at(&["claudeCode", "options", "toolAliases"]).is_object() { return meta; }
+    let mut agents = super::subagents::rewritten(claude_dir);
+    if let Some(own) = meta.at(&["claudeCode", "options", "agents"]).as_object() { agents.extend(own); }
+    if agents.is_empty() { return meta; }
+    if let Some(o) = meta.get_mut("claudeCode").and_then(|c| c.get_mut("options")) { o.set("agents", agents); }
+    meta
+}
 
 /// Claude Code's MCP permission rules for the remote workspace server: allow only the read-only tools so Claude's
 /// own Auto mode classifier still evaluates mutating tools (`Write`, `Edit`, `Bash`).
@@ -77,7 +101,7 @@ pub fn guidance_for(agent_id: &str) -> Value {
             "agentFields" => antigravity_agent_fields()
         }
     } else {
-        obj! { "agent" => agent_id, "promptAppendix" => appendix, "disallowedTools" => claude_disallowed_tools(), "settings" => claude_settings_fragment() }
+        obj! { "agent" => agent_id, "promptAppendix" => appendix, "disallowedTools" => claude_disallowed_tools(), "toolAliases" => claude_tool_aliases(), "settings" => claude_settings_fragment() }
     }
 }
 
@@ -103,7 +127,7 @@ pub fn family_of(agent_id: &str, agent_label: &str, kind: &str, is_agy: bool) ->
 }
 
 /// `base` (a hub's config.json `sessionMeta`) with the remote-workspace `disallowedTools` merged into
-/// `claudeCode.options.disallowedTools` (SDK option, not `settings`) and read-only workspace allow rules merged into
+/// `claudeCode.options.disallowedTools` (SDK option, not `settings`), the `toolAliases` beside it, and read-only workspace allow rules merged into
 /// `claudeCode.options.settings.permissions.allow`, keeping every other key (for example the `env` a `--code-mode`
 /// Claude entry carries).
 pub fn claude_session_meta_with_workspace(base: Option<&Value>) -> Value {
@@ -115,6 +139,9 @@ pub fn claude_session_meta_with_workspace(base: Option<&Value>) -> Value {
         if !tools.iter().any(|v| v.as_str() == Some(t.as_str())) { tools.push(Value::from(t)); }
     }
     opts.set("disallowedTools", Value::Array(tools));
+    let mut aliases = match opts.get("toolAliases") { Value::Object(_) => opts.get("toolAliases").clone(), _ => Value::object() };
+    if let Some(ours) = claude_tool_aliases().as_object() { aliases.obj_mut().extend(ours); }
+    opts.set("toolAliases", aliases);
     let mut settings = match opts.get("settings") { Value::Object(_) => opts.get("settings").clone(), _ => Value::object() };
     let mut perms = match settings.get("permissions") { Value::Object(_) => settings.get("permissions").clone(), _ => Value::object() };
     let mut allow: Vec<Value> = perms.get("allow").items().to_vec();
@@ -173,7 +200,7 @@ pub fn launch_plan(
             args: args.to_vec(),
             session_meta: Some(claude_session_meta_with_workspace(existing_session_meta)),
             agent_file: None,
-            notes: vec![format!("sessionMeta disallowedTools: {} local tools disabled; the workspace MCP tools stay available", CLAUDE_CONFLICTING_TOOLS.join(", "))],
+            notes: vec![format!("sessionMeta disallowedTools: {} local tools disabled; {} run in the workspace", CLAUDE_CONFLICTING_TOOLS.join(", "), CLAUDE_ALIASED_TOOLS.join(", "))],
         },
         AgentFamily::Antigravity => {
             if !antigravity_agent_enabled {

@@ -1,0 +1,7 @@
+{
+  "output": "start",
+  "tail": "end",
+  "leftOut": 4096,
+  "exitCode": -1,
+  "timedOut": false
+}

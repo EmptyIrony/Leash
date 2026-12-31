@@ -17,7 +17,7 @@ use crate::client::ClientRef;
 use crate::ext::{AttachCtx, CallCtx, Extension, PermissionAsk, PermissionDecision};
 use crate::json::{self, Value};
 use crate::protocol::{
-    self, CallFailure, CallProblem, SessionWorkspaceRef, WorkspaceAnnounceFrame, WorkspaceCancelPush,
+    self, CallFailure, CallProblem, SessionWorkspaceRef, WorkspaceAbility, WorkspaceAnnounceFrame, WorkspaceCancelPush,
     WorkspaceMcpServerInfo, WorkspacePeerSummary, WorkspaceRequestKind, WorkspaceRequestPush,
     WorkspaceResponseFrame, WorkspaceSkillInfo, WorkspacesPush,
 };
@@ -84,6 +84,8 @@ struct State {
     peers: HashMap<String, PeerConn>,
     /// Last announced summary per peer id (retained across temporary disconnects so reloads keep tool schemas).
     known_peers: HashMap<String, WorkspacePeerSummary>,
+    /// What each peer announced it can do; kept with `known_peers`, so an offline computer is not mistaken for an old one.
+    abilities: HashMap<String, Vec<WorkspaceAbility>>,
     /// Latest known `readOnlyHint` per `(peer_id, prefixed_tool_name)` from peer announces and live `tools/list`.
     local_mcp_read_only: HashMap<(String, String), bool>,
     waits: HashMap<String, PendingCall>,
@@ -190,6 +192,7 @@ impl WorkspacePeers {
                         }
                     }
                 }
+                st.abilities.insert(peer_id.clone(), frame.abilities.unwrap_or_default());
                 st.known_peers.insert(peer_id.clone(), next.clone());
                 st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
                 let dropped = displaced_client.map(|old_id| drain_client_waits(&mut st, old_id)).unwrap_or_default();
@@ -270,6 +273,12 @@ impl WorkspacePeers {
         let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
         st.peers.get(peer_id).map(|p| p.info.clone())
             .or_else(|| st.known_peers.get(peer_id).cloned())
+    }
+
+    /// True when this computer has announced itself without `ability`. An unknown (offline) computer lacks nothing: asking
+    /// it says that it is offline.
+    pub fn lacks(&self, peer_id: &str, ability: WorkspaceAbility) -> bool {
+        self.st.lock().unwrap_or_else(|p| p.into_inner()).abilities.get(peer_id).is_some_and(|a| !a.contains(&ability))
     }
 
     pub fn set_local_mcp_read_only(&self, peer_id: &str, prefixed_tool: &str, read_only: bool) {
@@ -493,7 +502,9 @@ pub fn read_skill_tool_schema() -> Value {
             "required" => arr!["name"],
             "additionalProperties" => false
         },
-        "annotations" => obj! { "readOnlyHint" => true }
+        "annotations" => obj! { "readOnlyHint" => true },
+        // Claude Code hides MCP tools behind a search otherwise
+        "_meta" => obj! { "anthropic/alwaysLoad" => true }
     }
 }
 
@@ -507,8 +518,8 @@ pub fn peer_workspace_instructions(
     let mut s = format!(
         "This conversation is attached to the user's local desktop workspace on \"{}\" ({}) at root directory `{}`.\n\
          All project files, git repositories, builds, and tests live on that computer — NOT on the bridge/container host.\n\
-         Always use the `{}` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) for file operations and commands. \
-         Paths are resolved relative to `{}` (or absolute paths within it). Do not attempt to access the bridge host's local filesystem for project files.",
+         Your file and shell tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) are served by the `{}` MCP server and act on that computer: use them for every file and command. \
+         Paths are relative to `{}` or absolute within it; every command starts there. Another folder or system you are told about as your working directory belongs to the bridge's computer, not to this project.",
         peer_name, platform, root, super::WORKSPACE_SERVER, root
     );
     if !skills.is_empty() {
@@ -773,7 +784,19 @@ mod tests {
                 path: "C:\\Users\\me\\.claude\\skills\\win-build\\SKILL.md".into(),
                 source: "claude".into(),
             }],
+            abilities: Some(vec![WorkspaceAbility::Tools]),
         }
+    }
+
+    #[test]
+    fn what_a_computer_can_do_is_remembered() {
+        let peers = WorkspacePeers::new(None);
+        assert!(!peers.lacks("win-1", WorkspaceAbility::Tools), "nothing is known about it yet");
+        let c = fake_client(1, Arc::new(Mutex::new(Vec::new())));
+        peers.announce(&c, announce_frame("win-1", "PC", true));
+        assert!(!peers.lacks("win-1", WorkspaceAbility::Tools));
+        peers.announce(&c, WorkspaceAnnounceFrame { abilities: None, ..announce_frame("win-1", "PC", true) });
+        assert!(peers.lacks("win-1", WorkspaceAbility::Tools));
     }
 
     #[test]
@@ -796,6 +819,76 @@ mod tests {
         // Disconnecting c2 removes the peer.
         assert!(peers.on_disconnect(2));
         assert!(peers.peers().is_empty());
+    }
+
+    /// A desktop app that answers each tool request with `answer`, and the requests it saw.
+    fn answering_app(peers: &Arc<WorkspacePeers>, answer: Result<&'static str, &'static str>) -> (ClientRef, Arc<Mutex<Vec<Value>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (s2, p2) = (seen.clone(), Arc::downgrade(peers));
+        let c = Client::new(5, Box::new(move |msg| {
+            if msg.get("op").as_str() != Some("workspace_request") { return; }
+            s2.lock().unwrap().push(msg.clone());
+            let (id, p2) = (msg.get("id").str_or_empty().to_string(), p2.clone());
+            crate::rt::spawn("app-answer", move || {
+                let frame = match answer {
+                    Ok(j) => WorkspaceResponseFrame { id, ok: true, payload: Some(j.into()), error: None },
+                    Err(e) => WorkspaceResponseFrame { id, ok: false, payload: None, error: Some(e.into()) },
+                };
+                if let Some(p) = p2.upgrade() { p.on_response(5, frame); }
+            });
+        }), Map::new());
+        (c, seen)
+    }
+
+    fn call_tool(peers: &Arc<WorkspacePeers>, tool: &str, args: Value, asks: &Arc<Mutex<Vec<PermissionAsk>>>) -> Result<Value, String> {
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        let binding = obj! { "mode" => "peer", "agent" => "claude", "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+        let a2 = asks.clone();
+        let cx = CallCtx {
+            hub_id: "claude", agent_id: "claude", session_id: Some("s-1"), cwd: "/stub", binding: &binding,
+            permission: Some(Arc::new(move |ask| { a2.lock().unwrap().push(ask); Ok(PermissionDecision::Allow) })),
+        };
+        ext.call(tool, &args, &cx, &Cancel::new())
+    }
+
+    #[test]
+    fn a_tool_call_reaches_the_app_typed_and_comes_back_in_words() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok(r#"{"created":false,"replaced":1}"#));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let asks = Arc::new(Mutex::new(Vec::new()));
+        let r = call_tool(&peers, "Edit", obj! { "file_path" => "a.txt", "old_string" => "x", "new_string" => "y" }, &asks).unwrap();
+        assert_eq!(r.get("content").idx(0).get("text").as_str(), Some("The file a.txt has been updated successfully."));
+        let sent = json::parse(seen.lock().unwrap()[0].get("payload").str_or_empty()).unwrap();
+        assert_eq!(sent.to_json(), r#"{"tool":"edit","edit":{"filePath":"a.txt","oldString":"x","newString":"y","replaceAll":false}}"#);
+        let card = asks.lock().unwrap()[0].tool_call.clone();
+        assert_eq!(card.get("title").as_str(), Some("Edit a.txt"));
+        assert_eq!(card.get("content").to_json(), r#"[{"type":"diff","path":"a.txt","oldText":"x","newText":"y"}]"#);
+
+        // what cannot work is refused before the user is asked about it, and never sent
+        let r = call_tool(&peers, "Bash", obj! { "command" => "" }, &asks).unwrap();
+        assert_eq!(r.get("isError").as_bool(), Some(true));
+        assert_eq!((asks.lock().unwrap().len(), seen.lock().unwrap().len()), (1, 1));
+    }
+
+    #[test]
+    fn what_the_app_refuses_is_the_tools_answer() {
+        let peers = WorkspacePeers::new(None);
+        let (app, _seen) = answering_app(&peers, Err("path escapes the workspace"));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let r = call_tool(&peers, "Read", obj! { "file_path" => "..\\x" }, &Arc::new(Mutex::new(Vec::new()))).unwrap();
+        assert_eq!((r.get("isError").as_bool(), r.get("content").idx(0).get("text").as_str()), (Some(true), Some("path escapes the workspace")));
+    }
+
+    #[test]
+    fn an_app_without_the_tools_is_named_and_not_asked() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok("{}"));
+        peers.announce(&app, WorkspaceAnnounceFrame { abilities: None, ..announce_frame("win-1", "MacBook", true) });
+        let asks = Arc::new(Mutex::new(Vec::new()));
+        let e = call_tool(&peers, "Write", obj! { "file_path" => "a", "content" => "b" }, &asks).unwrap_err();
+        assert!(e.contains("MacBook") && e.contains("update Leash"), "{}", e);
+        assert!(seen.lock().unwrap().is_empty() && asks.lock().unwrap().is_empty());
     }
 
     #[test]

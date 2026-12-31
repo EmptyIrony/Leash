@@ -1857,6 +1857,7 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
         roots: vec![r"D:\Projects\Demo".into()],
         mcp_servers: vec![],
         skills: vec![],
+        abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
     }));
 
     let proj_ext = Arc::new(ProjectExtension::new());
@@ -2009,6 +2010,7 @@ fn peer_project_spawn_task_folder_is_confined_to_project_root() {
     peers.announce(&peer_client, WorkspaceAnnounceFrame {
         peer_id: "mac-desk".into(), name: "Mac".into(), platform: WorkspacePeerPlatform::Macos,
         enabled: true, home: "/Users/me".into(), roots: vec![], mcp_servers: vec![], skills: vec![],
+        abilities: None,
     });
     let proj_ext = Arc::new(ProjectExtension::new());
     let ws_host = ExtensionHost::new(HostOptions {

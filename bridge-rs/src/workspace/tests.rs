@@ -1,4 +1,4 @@
-use super::{finish_reader, parse_cli_args, read_capped, CliParse, Workspace, WorkspaceServer};
+use super::{finish_reader, parse_cli_args, read_captured, CliParse, Workspace, WorkspaceServer};
 use super::agentcfg::{self, AgentFamily};
 use super::client::RemoteWorkspaceClient;
 use super::ext::WorkspaceExtension;
@@ -56,6 +56,12 @@ fn path_confinement_rejects_escapes_and_symlinks() {
     assert!(ws.resolve("../outside").is_err());
     assert!(ws.resolve("a/../../outside").is_err());
     assert!(ws.resolve("/etc/passwd").is_err());
+    let inside = ws.root().join("sub/a.txt");
+    assert_eq!(ws.resolve(&inside.to_string_lossy()).unwrap(), inside, "an absolute path in the root is as good as a relative one");
+    assert!(ws.resolve(&ws.root().join("../outside").to_string_lossy()).is_err());
+    assert_eq!(super::native_drive("/d/work/a").as_deref(), Some("d:/work/a"));
+    assert_eq!(super::native_drive("/cygdrive/c").as_deref(), Some("c:/"));
+    assert_eq!(super::native_drive("/dev/null"), None);
     assert!(ws.resolve("a/../b.txt").is_ok());
     assert_eq!(ws.resolve("a/../b.txt").unwrap(), ws.root().join("b.txt"));
     assert_eq!(ws.resolve(".").unwrap(), ws.root());
@@ -74,7 +80,7 @@ fn path_confinement_rejects_escapes_and_symlinks() {
         assert!(ws.resolve("link_dir/secret.txt").is_err());
         assert!(ws.resolve("link_file").is_err());
         assert!(ws.resolve("dangling").is_err());
-        let write_error = tool(&ws, "Write", obj! { "path" => "link_dir/new.txt", "content" => "nope" }).unwrap_err();
+        let write_error = tool(&ws, "Write", obj! { "file_path" => "link_dir/new.txt", "content" => "nope" }).unwrap_err();
         assert!(write_error.contains("escapes workspace root"), "{}", write_error);
         assert!(!outside.path.join("new.txt").exists());
     }
@@ -84,37 +90,49 @@ fn path_confinement_rejects_escapes_and_symlinks() {
 fn read_write_and_edit_work_and_enforce_limits() {
     let dir = TempDir::new("files");
     let ws = workspace(&dir);
-    let wrote = tool(&ws, "Write", obj! { "path" => "notes/hello.txt", "content" => "first\nsecond\nthird\n" }).unwrap();
-    assert!(wrote.contains("Wrote 19 bytes to notes/hello.txt"), "{}", wrote);
+    let wrote = tool(&ws, "Write", obj! { "file_path" => "notes/hello.txt", "content" => "first\nsecond\nthird\n" }).unwrap();
+    assert!(wrote == "File created successfully at: notes/hello.txt", "{}", wrote);
     assert_eq!(fs::read_to_string(ws.root().join("notes/hello.txt")).unwrap(), "first\nsecond\nthird\n");
 
-    let read = tool(&ws, "Read", obj! { "path" => "notes/hello.txt", "offset" => 2, "limit" => 2 }).unwrap();
+    let read = tool(&ws, "Read", obj! { "file_path" => "notes/hello.txt", "offset" => 2, "limit" => 2 }).unwrap();
     assert!(read.contains("2\tsecond"), "{}", read);
     assert!(read.contains("3\tthird"), "{}", read);
     assert!(!read.contains("1\tfirst"), "{}", read);
 
-    assert!(tool(&ws, "Read", obj! { "path" => "../secret" }).is_err());
-    assert!(tool(&ws, "Read", obj! { "path" => "notes" }).unwrap_err().contains("directory"));
+    assert!(tool(&ws, "Read", obj! { "file_path" => "../secret" }).is_err());
+    assert!(tool(&ws, "Read", obj! { "file_path" => "notes" }).unwrap_err().contains("directory"));
 
-    let edited = tool(&ws, "Edit", obj! { "path" => "notes/hello.txt", "old_string" => "second", "new_string" => "SECOND" }).unwrap();
-    assert!(edited.contains("Edited notes/hello.txt"), "{}", edited);
+    let edited = tool(&ws, "Edit", obj! { "file_path" => "notes/hello.txt", "old_string" => "second", "new_string" => "SECOND" }).unwrap();
+    assert!(edited == "The file notes/hello.txt has been updated successfully.", "{}", edited);
     assert_eq!(fs::read_to_string(ws.root().join("notes/hello.txt")).unwrap(), "first\nSECOND\nthird\n");
 
-    let missing = tool(&ws, "Edit", obj! { "path" => "notes/hello.txt", "old_string" => "absent", "new_string" => "x" }).unwrap_err();
-    assert!(missing.contains("not found"), "{}", missing);
+    let missing = tool(&ws, "Edit", obj! { "file_path" => "notes/hello.txt", "old_string" => "absent", "new_string" => "x" }).unwrap_err();
+    assert!(missing.contains("String to replace not found in file"), "{}", missing);
 
     fs::write(ws.root().join("dup.txt"), "dup dup").unwrap();
-    let duplicated = tool(&ws, "Edit", obj! { "path" => "dup.txt", "old_string" => "dup", "new_string" => "x" }).unwrap_err();
-    assert!(duplicated.contains("matched 2 times"), "{}", duplicated);
+    let duplicated = tool(&ws, "Edit", obj! { "file_path" => "dup.txt", "old_string" => "dup", "new_string" => "x" }).unwrap_err();
+    assert!(duplicated.contains("Found 2 matches"), "{}", duplicated);
+    let all = tool(&ws, "Edit", obj! { "file_path" => "dup.txt", "old_string" => "dup", "new_string" => "x", "replace_all" => true }).unwrap();
+    assert!(all.contains("All 2 occurrences"), "{}", all);
+    assert_eq!(fs::read_to_string(ws.root().join("dup.txt")).unwrap(), "x x");
+
+    // an empty old_string creates a file, and only creates
+    tool(&ws, "Edit", obj! { "file_path" => "new/made.txt", "old_string" => "", "new_string" => "hi" }).unwrap();
+    assert_eq!(fs::read_to_string(ws.root().join("new/made.txt")).unwrap(), "hi");
+    assert!(tool(&ws, "Edit", obj! { "file_path" => "new/made.txt", "old_string" => "", "new_string" => "again" }).unwrap_err().contains("already exists"));
+
+    // the absolute path Claude Code would write is the same file
+    let absolute = ws.root().join("new/made.txt").to_string_lossy().into_owned();
+    assert_eq!(tool(&ws, "Read", obj! { "file_path" => absolute }).unwrap(), "1\thi");
 
     fs::write(ws.root().join("binary.bin"), [0u8, 1, 2, 3]).unwrap();
-    let binary = tool(&ws, "Read", obj! { "path" => "binary.bin" }).unwrap_err();
+    let binary = tool(&ws, "Read", obj! { "file_path" => "binary.bin" }).unwrap_err();
     assert!(binary.contains("binary"), "{}", binary);
 
     let many = (1..=30).map(|i| format!("line {}", i)).collect::<Vec<_>>().join("\n");
-    tool(&ws, "Write", obj! { "path" => "many.txt", "content" => many }).unwrap();
-    let truncated = tool(&ws, "Read", obj! { "path" => "many.txt", "limit" => 10 }).unwrap();
-    assert!(truncated.contains("[truncated: showed lines 1-10; more lines follow]"), "{}", truncated);
+    tool(&ws, "Write", obj! { "file_path" => "many.txt", "content" => many }).unwrap();
+    let truncated = tool(&ws, "Read", obj! { "file_path" => "many.txt", "limit" => 10 }).unwrap();
+    assert!(truncated.contains("[Lines 1-10 are shown and the file goes on: read further with offset 11]"), "{}", truncated);
 }
 
 #[test]
@@ -127,17 +145,24 @@ fn glob_finds_files_and_skips_default_dirs() {
         fs::write(full, "x").unwrap();
     }
     let found = tool(&ws, "Glob", obj! { "pattern" => "**/*.rs" }).unwrap();
-    assert_eq!(found, "src/a.rs\nsrc/nested/b.rs");
+    let mut found: Vec<&str> = found.lines().collect();
+    found.sort(); // newest first, and these are of one moment
+    assert_eq!(found, ["src/a.rs", "src/nested/b.rs"]);
 
     let root_glob = tool(&ws, "Glob", obj! { "pattern" => "*.md" }).unwrap();
     assert_eq!(root_glob, "README.md");
 
     let from_src = tool(&ws, "Glob", obj! { "pattern" => "*.rs", "path" => "src" }).unwrap();
-    assert_eq!(from_src, "src/a.rs");
+    assert_eq!(from_src.lines().count(), 2, "a pattern without / is about the name, at any depth: {}", from_src);
+    assert_eq!(tool(&ws, "Glob", obj! { "pattern" => "src/*.rs" }).unwrap(), "src/a.rs");
 
-    let limited = tool(&ws, "Glob", obj! { "pattern" => "**/*.rs", "limit" => 1 }).unwrap();
-    assert!(limited.starts_with("src/a.rs"), "{}", limited);
-    assert!(limited.contains("[truncated: showed 1 of 2 matches]"), "{}", limited);
+    let named = tool(&ws, "Glob", obj! { "pattern" => "node_modules/**/*.js" }).unwrap();
+    assert_eq!(named, "node_modules/pkg/index.js", "a folder left out by default is searched when it is named");
+    assert_eq!(tool(&ws, "Glob", obj! { "pattern" => "*.zig" }).unwrap(), "No files found");
+
+    for i in 0..101 { fs::write(ws.root().join(format!("src/n{}.log", i)), "x").unwrap(); }
+    let limited = tool(&ws, "Glob", obj! { "pattern" => "**/*.log" }).unwrap();
+    assert!(limited.contains("Results are truncated") && limited.lines().count() == 101, "{}", limited);
 }
 
 #[test]
@@ -155,19 +180,29 @@ fn grep_supports_regex_filters_and_skips_default_dirs() {
         fs::create_dir_all(full.parent().unwrap()).unwrap();
         fs::write(full, content).unwrap();
     }
-    let rs = tool(&ws, "Grep", obj! { "pattern" => "fn\\s+main", "glob" => "*.rs" }).unwrap();
+    let rs = tool(&ws, "Grep", obj! { "pattern" => "fn\\s+main", "glob" => "*.rs", "output_mode" => "content" }).unwrap();
     assert_eq!(rs, "src/a.rs:1:fn main() {");
 
-    let ci = tool(&ws, "Grep", obj! { "pattern" => "hello", "case_insensitive" => true, "glob" => "*.ts" }).unwrap();
+    let ci = tool(&ws, "Grep", obj! { "pattern" => "hello", "-i" => true, "glob" => "*.ts", "output_mode" => "content" }).unwrap();
     assert_eq!(ci, "src/b.ts:1:function hello() {}");
 
-    let from_src = tool(&ws, "Grep", obj! { "pattern" => "hello", "path" => "src", "case_insensitive" => true }).unwrap();
+    let from_src = tool(&ws, "Grep", obj! { "pattern" => "hello", "path" => "src", "-i" => true, "output_mode" => "content" }).unwrap();
     assert!(from_src.contains("src/a.rs:2:    println!(\"hello world\");"), "{}", from_src);
     assert!(from_src.contains("src/b.ts:1:function hello() {}"), "{}", from_src);
     assert!(!from_src.contains("target/") && !from_src.contains("node_modules/"), "{}", from_src);
 
-    let limit = tool(&ws, "Grep", obj! { "pattern" => "hello", "case_insensitive" => true, "limit" => 1 }).unwrap();
-    assert!(limit.contains("[truncated: showed 1 lines]"), "{}", limit);
+    let limit = tool(&ws, "Grep", obj! { "pattern" => "hello", "-i" => true, "head_limit" => 1, "output_mode" => "content" }).unwrap();
+    assert!(limit.starts_with("README.md:1:Hello World\n") && limit.contains("[There is more: 1 shown."), "{}", limit);
+    let next = tool(&ws, "Grep", obj! { "pattern" => "hello", "-i" => true, "head_limit" => 1, "offset" => 1, "output_mode" => "content" }).unwrap();
+    assert!(next.starts_with("src/a.rs:2:"), "{}", next);
+
+    let files = tool(&ws, "Grep", obj! { "pattern" => "hello", "path" => "src" }).unwrap();
+    assert!(files.starts_with("Found 2 files\n") && files.contains("src/a.rs") && files.contains("src/b.ts"), "{}", files);
+    let count = tool(&ws, "Grep", obj! { "pattern" => "hello|main", "output_mode" => "count", "type" => "rust" }).unwrap();
+    assert_eq!(count, "src/a.rs:2\n\nFound 2 total occurrences across 1 file.");
+    let around = tool(&ws, "Grep", obj! { "pattern" => "println", "output_mode" => "content", "-C" => 1 }).unwrap();
+    assert_eq!(around, "src/a.rs-1-fn main() {\nsrc/a.rs:2:    println!(\"hello world\");\nsrc/a.rs-3-}");
+    assert!(tool(&ws, "Grep", obj! { "pattern" => "a", "multiline" => true }).unwrap_err().contains("multiline"));
 
     let invalid = tool(&ws, "Grep", obj! { "pattern" => "(" }).unwrap_err();
     assert!(invalid.contains("invalid regex"), "{}", invalid);
@@ -179,17 +214,16 @@ fn bash_runs_reports_exit_codes_timeouts_and_truncation() {
     let ws = workspace(&dir);
 
     let ok = bash_text(&ws, obj! { "command" => "echo hello" });
-    assert!(ok.contains("exitCode: 0"), "{}", ok);
-    assert!(ok.contains("hello"), "{}", ok);
+    assert_eq!(ok, "hello");
 
     let failing = if cfg!(windows) { "exit /b 3" } else { "exit 3" };
     let failed = bash_text(&ws, obj! { "command" => failing });
-    assert!(failed.contains("exitCode: 3"), "{}", failed);
+    assert!(failed.starts_with("Exit code 3"), "{}", failed);
 
     let slow = if cfg!(windows) { "ping -n 10 127.0.0.1 > nul" } else { "sleep 5" };
     let started = Instant::now();
-    let timed_out = bash_text(&ws, obj! { "command" => slow, "timeout_ms" => 150 });
-    assert!(timed_out.contains("timedOut: true"), "{}", timed_out);
+    let timed_out = bash_text(&ws, obj! { "command" => slow, "timeout" => 150 });
+    assert!(timed_out.starts_with("Command timed out after 1s"), "{}", timed_out);
     assert!(started.elapsed() < Duration::from_secs(4), "timeout took {:?}", started.elapsed());
 
     let big = if cfg!(windows) {
@@ -197,25 +231,34 @@ fn bash_runs_reports_exit_codes_timeouts_and_truncation() {
     } else {
         "yes a | head -c 140000".to_string()
     };
-    let truncated = bash_text(&ws, obj! { "command" => big, "timeout_ms" => 20000 });
-    assert!(truncated.contains("[stdout truncated]"), "{}", truncated);
-    assert!(truncated.contains("exitCode: 0"), "{}", truncated);
+    let truncated = bash_text(&ws, obj! { "command" => big, "timeout" => 20000 });
+    assert!(truncated.contains("bytes left out]") && truncated.len() < 31_000, "{}", truncated.len());
+    assert!(!truncated.starts_with("Exit code"), "{}", &truncated[..100]);
 }
 
 #[test]
-fn read_capped_truncates_streams_and_keeps_draining() {
-    let data = vec![b'x'; 50_000];
-    let (shared, handle) = read_capped(std::io::Cursor::new(data), 1024);
-    let capped = finish_reader(&shared, handle, 5000);
-    assert_eq!(capped.bytes.len(), 1024);
-    assert!(capped.truncated);
+fn a_captured_stream_keeps_its_start_and_its_end_and_is_drained() {
+    let mut data = vec![b'a'; 25_000];
+    data.extend(vec![b'z'; 25_000]);
+    let (shared, handle) = read_captured(std::io::Cursor::new(data), 1024);
+    let r = finish_reader(&shared, handle, 5000).into_result(Some(0), false);
+    assert_eq!((r.output.as_str(), r.tail.as_deref(), r.left_out), ("a".repeat(512).as_str(), Some("z".repeat(512).as_str()), 50_000 - 1024));
+
+    // what fits is whole, and a character is never cut in two
+    let (shared, handle) = read_captured(std::io::Cursor::new("中文".as_bytes().to_vec()), 1024);
+    let r = finish_reader(&shared, handle, 5000).into_result(Some(0), false);
+    assert_eq!((r.output.as_str(), r.tail, r.left_out), ("中文", None, 0));
+    let (shared, handle) = read_captured(std::io::Cursor::new("中".repeat(100).into_bytes()), 20);
+    let r = finish_reader(&shared, handle, 5000).into_result(Some(0), false);
+    assert_eq!((r.output.as_str(), r.tail.as_deref(), r.left_out), ("中中中", Some("中中中"), 300 - 18));
+
     // a reader that never ends (a background process still holding the pipe) does not hang the caller
     let (pipe_read, pipe_write) = std::io::pipe().unwrap();
-    let (shared, handle) = read_capped(pipe_read, 1024);
+    let (shared, handle) = read_captured(pipe_read, 1024);
     let started = Instant::now();
-    let capped = finish_reader(&shared, handle, 150);
+    let r = finish_reader(&shared, handle, 150).into_result(None, true);
     assert!(started.elapsed() < Duration::from_secs(2));
-    assert!(capped.bytes.is_empty() && capped.truncated);
+    assert!(r.output.is_empty() && r.timed_out);
     drop(pipe_write);
 }
 
@@ -268,15 +311,15 @@ fn http_mcp_enforces_auth_and_serves_initialize_list_and_call() {
     let names: Vec<String> = parsed.at(&["result", "tools"]).items().iter().filter_map(|t| t.get("name").as_str().map(String::from)).collect();
     assert_eq!(names, vec!["Read".to_string(), "Write".to_string(), "Edit".to_string(), "Glob".to_string(), "Grep".to_string(), "Bash".to_string()]);
 
-    let write = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Write","arguments":{"path":"mcp/hello.txt","content":"from mcp\n"}}}"#;
+    let write = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Write","arguments":{"file_path":"mcp/hello.txt","content":"from mcp\n"}}}"#;
     let (status, body) = http_post(server.addr(), Some("secret-token"), write);
     assert_eq!(status, 200, "{}", body);
     let parsed = crate::json::parse(&body).unwrap();
     assert_eq!(parsed.at(&["result", "isError"]).as_bool(), Some(false));
-    assert!(parsed.at(&["result", "content"]).idx(0).get("text").as_str().unwrap_or("").contains("Wrote 9 bytes to mcp/hello.txt"));
+    assert!(parsed.at(&["result", "content"]).idx(0).get("text").as_str().unwrap_or("").contains("File created successfully at: mcp/hello.txt"));
     assert_eq!(fs::read_to_string(server.root().join("mcp/hello.txt")).unwrap(), "from mcp\n");
 
-    let read = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"Read","arguments":{"path":"mcp/hello.txt"}}}"#;
+    let read = r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"Read","arguments":{"file_path":"mcp/hello.txt"}}}"#;
     let (_, body) = http_post(server.addr(), Some("secret-token"), read);
     assert!(body.contains("1\\tfrom mcp"), "{}", body);
 
@@ -455,7 +498,7 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     assert!(!declared.to_json().contains("workspace-secret-token"), "the token is not in what the agent is given");
     assert!(!declared.to_json().contains(server.url()), "nor the remote URL");
     let prompts = declared.get("prompts").items().iter().map(|p| p.to_js_string()).collect::<Vec<_>>().join("\n");
-    assert!(prompts.contains(&format!("remote workspace via the `{}` MCP server", srv)), "{}", prompts);
+    assert!(prompts.contains(&format!("served by the `{}` MCP server", srv)), "{}", prompts);
     let server_id = servers.idx(0).get("serverId").to_js_string();
     assert!(seen.lock().unwrap().is_empty(), "declaring a conversation makes no remote call");
     host.bind(&declared.get("ids"), "s1");
@@ -469,13 +512,13 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     assert_eq!(seen.lock().unwrap().len(), 3);
 
     // tools/call: forwarded; the file is written on the remote workspace, not locally
-    let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "path" => "hello.txt", "content" => "hi from remote\n" } } };
+    let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "file_path" => "hello.txt", "content" => "hi from remote\n" } } };
     let wrote = host.handle("claude", write, Cancel::new()).unwrap();
     assert_eq!(wrote.at(&["result", "isError"]).as_bool(), Some(false), "{}", wrote.to_json());
-    assert!(wrote.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("Wrote 15 bytes to hello.txt"), "{}", wrote.to_json());
+    assert!(wrote.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("File created successfully at: hello.txt"), "{}", wrote.to_json());
     assert!(!wrote.to_json().contains("workspace-secret-token"));
     assert_eq!(fs::read_to_string(dir.path.join("hello.txt")).unwrap(), "hi from remote\n");
-    let read = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Read", "arguments" => obj! { "path" => "hello.txt" } } };
+    let read = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Read", "arguments" => obj! { "file_path" => "hello.txt" } } };
     let got = host.handle("claude", read, Cancel::new()).unwrap();
     assert!(got.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("1\thi from remote"), "{}", got.to_json());
     assert!(!got.to_json().contains("workspace-secret-token"));
@@ -500,7 +543,7 @@ fn a_refused_token_is_reported_without_echoing_it() {
     let err = client.list_tools().unwrap_err();
     assert!(err.contains("HTTP 401"), "{}", err);
     assert!(!err.contains("wrong-secret-token"), "{}", err);
-    let err = client.call_tool("Read", &obj! { "path" => "x" }, &Cancel::new()).unwrap_err();
+    let err = client.call_tool("Read", &obj! { "file_path" => "x" }, &Cancel::new()).unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token"), "{}", err);
     // through ExtensionHost the agent gets an empty tool list and the log names the reason (still no token)
     let ext = Arc::new(WorkspaceExtension::new(Arc::new(client), Some(vec!["claude".to_string()])));
@@ -556,15 +599,15 @@ fn oversized_files_are_refused_or_skipped_and_paths_reject_nul() {
     let f = fs::File::create(&big).unwrap();
     f.set_len((super::MAX_FILE_BYTES + 1) as u64).unwrap();
     drop(f);
-    let err = tool(&ws, "Read", obj! { "path" => "big.log" }).unwrap_err();
+    let err = tool(&ws, "Read", obj! { "file_path" => "big.log" }).unwrap_err();
     assert!(err.contains("too large"), "{}", err);
-    let err = tool(&ws, "Edit", obj! { "path" => "big.log", "old_string" => "a", "new_string" => "b" }).unwrap_err();
+    let err = tool(&ws, "Edit", obj! { "file_path" => "big.log", "old_string" => "a", "new_string" => "b" }).unwrap_err();
     assert!(err.contains("too large"), "{}", err);
     let grep = tool(&ws, "Grep", obj! { "pattern" => "anything" }).unwrap();
-    assert!(grep.contains("skipped 1 file(s) larger than 16 MiB"), "{}", grep);
+    assert!(grep.contains("1 file was too large to search"), "{}", grep);
     fs::write(ws.root().join("small.txt"), "anything here\n").unwrap();
     let grep = tool(&ws, "Grep", obj! { "pattern" => "anything" }).unwrap();
-    assert!(grep.contains("small.txt:1:anything here") && grep.contains("skipped 1 file(s)"), "{}", grep);
+    assert!(grep.starts_with("Found 1 file\nsmall.txt") && grep.contains("1 file was too large"), "{}", grep);
 }
 
 // ---------------------------------------------------------------- bug fixes (PR #6 review)
@@ -642,10 +685,9 @@ fn bash_timeout_is_bounded_and_reports_cleanup_problems() {
     let ws = workspace(&dir);
     let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
     let started = Instant::now();
-    let out = bash_text(&ws, obj! { "command" => slow, "timeout_ms" => 120 });
+    let out = bash_text(&ws, obj! { "command" => slow, "timeout" => 120 });
     let elapsed = started.elapsed();
-    assert!(out.contains("timedOut: true"), "{}", out);
-    assert!(out.contains("exitCode: null"), "{}", out);
+    assert!(out.starts_with("Command timed out"), "{}", out);
     assert!(elapsed < Duration::from_secs(5), "a timed-out shell must not hang: took {:?}", elapsed);
 }
 
@@ -654,7 +696,7 @@ fn concurrent_edits_on_the_same_file_are_all_preserved() {
     let dir = TempDir::new("concurrent-edit");
     let ws = workspace(&dir);
     let lines: Vec<String> = (0..8).map(|i| format!("line-{}", i)).collect();
-    tool(&ws, "Write", obj! { "path" => "shared.txt", "content" => lines.join("\n") + "\n" }).unwrap();
+    tool(&ws, "Write", obj! { "file_path" => "shared.txt", "content" => lines.join("\n") + "\n" }).unwrap();
     let threads = 4usize;
     let barrier = Arc::new(Barrier::new(threads));
     let mut handles = Vec::new();
@@ -665,7 +707,7 @@ fn concurrent_edits_on_the_same_file_are_all_preserved() {
             barrier.wait();
             let from = format!("line-{}", t);
             let to = format!("LINE-{}", t);
-            tool(&ws, "Edit", obj! { "path" => "shared.txt", "old_string" => from, "new_string" => to })
+            tool(&ws, "Edit", obj! { "file_path" => "shared.txt", "old_string" => from, "new_string" => to })
         }));
     }
     for h in handles {
@@ -684,25 +726,25 @@ fn read_and_grep_stream_files_without_loading_them_whole() {
     // limit stops early; the note says more lines follow (no need to read the rest of the file)
     let many: String = (1..=5000).map(|i| format!("row {}\n", i)).collect();
     fs::write(ws.root().join("many.txt"), &many).unwrap();
-    let head = tool(&ws, "Read", obj! { "path" => "many.txt", "limit" => 3 }).unwrap();
-    assert_eq!(head, "1\trow 1\n2\trow 2\n3\trow 3\n[truncated: showed lines 1-3; more lines follow]");
-    let tail = tool(&ws, "Read", obj! { "path" => "many.txt", "offset" => 4999 }).unwrap();
+    let head = tool(&ws, "Read", obj! { "file_path" => "many.txt", "limit" => 3 }).unwrap();
+    assert!(head.starts_with("1\trow 1\n2\trow 2\n3\trow 3\n\n[Lines 1-3 are shown"), "{}", head);
+    let tail = tool(&ws, "Read", obj! { "file_path" => "many.txt", "offset" => 4999 }).unwrap();
     assert_eq!(tail, "4999\trow 4999\n5000\trow 5000");
 
     // a single gigantic line (no newline at all) is handled without buffering it whole
     let huge_line = "x".repeat(3 * 1024 * 1024);
     fs::write(ws.root().join("one-line.txt"), &huge_line).unwrap();
     let started = Instant::now();
-    let out = tool(&ws, "Read", obj! { "path" => "one-line.txt" }).unwrap();
-    assert_eq!(out, "[truncated: output byte cap reached before line 1]");
+    let out = tool(&ws, "Read", obj! { "file_path" => "one-line.txt" }).unwrap();
+    assert!(out.starts_with("Line 1 alone is longer"), "{}", out);
     assert!(started.elapsed() < Duration::from_secs(5));
 
-    // the 128 KiB output cap stops in the middle of a file with many medium lines
+    // the output cap stops in the middle of a file with many medium lines
     let medium: String = (0..2000).map(|_| format!("{}\n", "y".repeat(1000))).collect();
     fs::write(ws.root().join("medium.txt"), &medium).unwrap();
-    let capped = tool(&ws, "Read", obj! { "path" => "medium.txt", "limit" => 2000 }).unwrap();
-    assert!(capped.contains("[truncated: showed lines 1-"), "{}", &capped[capped.len().saturating_sub(120)..]);
-    assert!(capped.len() < 129 * 1024, "output stays within the cap: {}", capped.len());
+    let capped = tool(&ws, "Read", obj! { "file_path" => "medium.txt", "limit" => 2000 }).unwrap();
+    assert!(capped.contains("[Lines 1-"), "{}", &capped[capped.len().saturating_sub(120)..]);
+    assert!(capped.len() < 102 * 1024, "output stays within the cap: {}", capped.len());
 
     // Grep streams lines too: binary files are skipped from the first bytes, long lines are bounded
     let mut binary = vec![0u8, 1, 2, 3];
@@ -711,7 +753,7 @@ fn read_and_grep_stream_files_without_loading_them_whole() {
     let long_line = format!("needle {}\n", "z".repeat(100 * 1024));
     fs::write(ws.root().join("long.txt"), long_line).unwrap();
     fs::write(ws.root().join("plain.txt"), "first line\nneedle here\nlast needle\n").unwrap();
-    let hits = tool(&ws, "Grep", obj! { "pattern" => "needle" }).unwrap();
+    let hits = tool(&ws, "Grep", obj! { "pattern" => "needle", "output_mode" => "content" }).unwrap();
     assert!(hits.contains("plain.txt:2:needle here"), "{}", hits);
     assert!(hits.contains("plain.txt:3:last needle"), "{}", hits);
     assert!(!hits.contains("binary.dat"), "binary files are skipped: {}", hits);
@@ -726,29 +768,29 @@ fn edit_with_lf_old_string_matches_a_crlf_file_and_keeps_crlf() {
     fs::write(&path, "first\r\nsecond\r\nthird\r\nfourth\r\n").unwrap();
 
     // Read shows lines without the \r, so an agent builds a multi-line old_string with \n
-    let read = tool(&ws, "Read", obj! { "path" => "windows.txt" }).unwrap();
+    let read = tool(&ws, "Read", obj! { "file_path" => "windows.txt" }).unwrap();
     assert_eq!(read, "1\tfirst\n2\tsecond\n3\tthird\n4\tfourth");
 
-    let edited = tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "second\nthird", "new_string" => "SECOND\nTHIRD" }).unwrap();
-    assert!(edited.starts_with("Edited windows.txt (line 2)"), "{}", edited);
+    let edited = tool(&ws, "Edit", obj! { "file_path" => "windows.txt", "old_string" => "second\nthird", "new_string" => "SECOND\nTHIRD" }).unwrap();
+    assert!(edited == "The file windows.txt has been updated successfully.", "{}", edited);
     let bytes = fs::read(&path).unwrap();
     let text = String::from_utf8(bytes).unwrap();
     assert_eq!(text, "first\r\nSECOND\r\nTHIRD\r\nfourth\r\n", "the edit applies and every CRLF is preserved");
     assert!(!text.contains("\r\r\n"), "no doubled CR is introduced");
 
     // an exact CRLF old_string still matches first
-    tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "THIRD\r\nfourth", "new_string" => "THIRD\r\nFOURTH" }).unwrap();
+    tool(&ws, "Edit", obj! { "file_path" => "windows.txt", "old_string" => "THIRD\r\nfourth", "new_string" => "THIRD\r\nFOURTH" }).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "first\r\nSECOND\r\nTHIRD\r\nFOURTH\r\n");
 
     // ambiguous after normalization: strictly refused like the exact path
     fs::write(&path, "a\r\nb\r\na\r\nb\r\n").unwrap();
-    let err = tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "a\nb", "new_string" => "x" }).unwrap_err();
-    assert!(err.contains("matched 2 times"), "{}", err);
+    let err = tool(&ws, "Edit", obj! { "file_path" => "windows.txt", "old_string" => "a\nb", "new_string" => "x" }).unwrap_err();
+    assert!(err.contains("Found 2 matches"), "{}", err);
     assert_eq!(fs::read_to_string(&path).unwrap(), "a\r\nb\r\na\r\nb\r\n", "a refused edit leaves the file untouched");
 
     // not found even after normalization
     fs::write(&path, "only\r\nlines\r\n").unwrap();
-    let err = tool(&ws, "Edit", obj! { "path" => "windows.txt", "old_string" => "missing\nline", "new_string" => "x" }).unwrap_err();
+    let err = tool(&ws, "Edit", obj! { "file_path" => "windows.txt", "old_string" => "missing\nline", "new_string" => "x" }).unwrap_err();
     assert!(err.contains("not found"), "{}", err);
 }
 
@@ -903,13 +945,13 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
     assert!(!listed.to_json().contains(token));
     assert!(registry.completed_requests() >= 3, "initialize, initialized and tools/list all went through the tunnel");
 
-    let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "path" => "tunnel/hello.txt", "content" => "tunnel hi\n" } } };
+    let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "file_path" => "tunnel/hello.txt", "content" => "tunnel hi\n" } } };
     let wrote = host.handle("claude", write, Cancel::new()).unwrap();
     assert_eq!(wrote.at(&["result", "isError"]).as_bool(), Some(false), "{}", wrote.to_json());
-    assert!(wrote.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("Wrote 10 bytes to tunnel/hello.txt"), "{}", wrote.to_json());
+    assert!(wrote.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("File created successfully at: tunnel/hello.txt"), "{}", wrote.to_json());
     assert_eq!(fs::read_to_string(dir.path.join("tunnel/hello.txt")).unwrap(), "tunnel hi\n");
 
-    let read = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Read", "arguments" => obj! { "path" => "tunnel/hello.txt" } } };
+    let read = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Read", "arguments" => obj! { "file_path" => "tunnel/hello.txt" } } };
     let got = host.handle("claude", read, Cancel::new()).unwrap();
     assert!(got.at(&["result", "content"]).idx(0).get("text").str_or_empty().contains("1\ttunnel hi"), "{}", got.to_json());
     assert!(!got.to_json().contains(token));
@@ -918,14 +960,14 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
     let ran = host.handle("claude", bash, Cancel::new()).unwrap();
     let bash_text = ran.at(&["result", "content"]).idx(0).get("text").str_or_empty().to_string();
     assert_eq!(ran.at(&["result", "isError"]).as_bool(), Some(false), "{}", bash_text);
-    assert!(bash_text.contains("exitCode: 0") && bash_text.contains("tunnel-bash"), "{}", bash_text);
+    assert_eq!(bash_text.trim(), "tunnel-bash");
     assert!(registry.completed_requests() >= 6, "each MCP call crossed the tunnel");
 
     // a wrong token is refused at the bridge's tunnel seam (HTTP 401) without echoing it
     let bad = RemoteWorkspaceClient::new("tunnel://windows/mcp", "wrong-secret-token-abc", registry.fetch_fn());
     let err = bad.list_tools().unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token-abc"), "{}", err);
-    let err = bad.call_tool("Read", &obj! { "path" => "x" }, &Cancel::new()).unwrap_err();
+    let err = bad.call_tool("Read", &obj! { "file_path" => "x" }, &Cancel::new()).unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token-abc"), "{}", err);
 
     // a peer that is not connected fails cleanly too
@@ -1094,6 +1136,13 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     assert!(plan.agent_file.is_none());
     let fresh = agentcfg::launch_plan(AgentFamily::Claude, &claude_args, None, None, true, false);
     let fresh_meta = fresh.session_meta.unwrap();
+    let aliases = fresh_meta.at(&["claudeCode", "options", "toolAliases"]);
+    assert_eq!(aliases.as_object().unwrap().len(), 6);
+    assert_eq!(aliases.get("Bash").as_str(), Some(format!("mcp__{}__Bash", srv).as_str()));
+    for t in agentcfg::CLAUDE_ALIASED_TOOLS {
+        assert!(agentcfg::CLAUDE_CONFLICTING_TOOLS.contains(&t), "{} is switched off on the bridge, or the alias never gets a call", t);
+        assert!(super::args::kind_of(t).is_some(), "{} is served by the workspace", t);
+    }
     assert_eq!(fresh_meta.at(&["claudeCode", "options", "disallowedTools"]).items().len(), 10);
     assert_eq!(
         fresh_meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(),
@@ -1228,7 +1277,7 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
     let (host, server_id, seen, _logs) = gated_host(&server, token, Some(permission));
 
     // Read / Glob / Grep never ask, even with a deny-by-default gate
-    for (tool, args) in [("Read", obj! { "path" => "notes.txt" }), ("Glob", obj! { "pattern" => "*.txt" }), ("Grep", obj! { "pattern" => "hello" })] {
+    for (tool, args) in [("Read", obj! { "file_path" => "notes.txt" }), ("Glob", obj! { "pattern" => "*.txt" }), ("Grep", obj! { "pattern" => "hello" })] {
         let r = host.handle("claude", tool_call_msg(&server_id, tool, args), Cancel::new()).unwrap();
         assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}: {}", tool, r.to_json());
         assert!(!r.to_json().contains(token));
@@ -1237,7 +1286,7 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
     assert_eq!(remote_tool_calls(&seen).len(), 3);
 
     // Write denied -> never reaches the remote machine, the file does not exist
-    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "path" => "denied.txt", "content" => "no" }), Cancel::new()).unwrap();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "file_path" => "denied.txt", "content" => "no" }), Cancel::new()).unwrap();
     assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
     assert!(call_text(&r).contains("was not run") && call_text(&r).contains("denied"), "{}", call_text(&r));
     assert!(!dir.path.join("denied.txt").exists());
@@ -1249,11 +1298,11 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
     assert_eq!(ask.session_id.as_deref(), Some("s1"));
     assert_eq!(ask.tool_call.get("title").as_str(), Some("Write denied.txt"));
     assert_eq!(ask.tool_call.get("kind").as_str(), Some("edit"));
-    assert_eq!(ask.tool_call.at(&["rawInput", "path"]).as_str(), Some("denied.txt"));
+    assert_eq!(ask.tool_call.at(&["rawInput", "file_path"]).as_str(), Some("denied.txt"));
     assert_eq!(ask.tool_call.get("locations").idx(0).get("path").as_str(), Some("denied.txt"));
 
     // Edit denied -> the file stays as it was, nothing reached the remote machine
-    let r = host.handle("claude", tool_call_msg(&server_id, "Edit", obj! { "path" => "notes.txt", "old_string" => "hello", "new_string" => "changed" }), Cancel::new()).unwrap();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Edit", obj! { "file_path" => "notes.txt", "old_string" => "hello", "new_string" => "changed" }), Cancel::new()).unwrap();
     assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
     assert_eq!(fs::read_to_string(dir.path.join("notes.txt")).unwrap(), "hello\n");
     assert_eq!(remote_tool_calls(&seen).len(), 3);
@@ -1270,7 +1319,7 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
 
     // a gate error (cancel / disconnect / closed) fails closed too: remote not called
     *decision.lock().unwrap() = Err("the approval request was closed before it was answered".into());
-    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "path" => "errored.txt", "content" => "no" }), Cancel::new()).unwrap();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "file_path" => "errored.txt", "content" => "no" }), Cancel::new()).unwrap();
     assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(true), "{}", r.to_json());
     assert!(call_text(&r).contains("was not run") && call_text(&r).contains("closed before"), "{}", call_text(&r));
     assert!(!dir.path.join("errored.txt").exists());
@@ -1295,11 +1344,11 @@ fn workspace_mutation_without_a_gate_fails_closed_while_read_still_works() {
     let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some(token.into())).unwrap();
     fs::write(dir.path.join("readme.txt"), "hi\n").unwrap();
     let (host, server_id, seen, _logs) = gated_host(&server, token, None);
-    let read = host.handle("claude", tool_call_msg(&server_id, "Read", obj! { "path" => "readme.txt" }), Cancel::new()).unwrap();
+    let read = host.handle("claude", tool_call_msg(&server_id, "Read", obj! { "file_path" => "readme.txt" }), Cancel::new()).unwrap();
     assert_eq!(read.at(&["result", "isError"]).as_bool(), Some(false), "{}", read.to_json());
     for (tool, args) in [
-        ("Write", obj! { "path" => "ungated.txt", "content" => "no" }),
-        ("Edit", obj! { "path" => "readme.txt", "old_string" => "hi", "new_string" => "bye" }),
+        ("Write", obj! { "file_path" => "ungated.txt", "content" => "no" }),
+        ("Edit", obj! { "file_path" => "readme.txt", "old_string" => "hi", "new_string" => "bye" }),
         ("Bash", obj! { "command" => "echo ungated > ungated-bash.txt" }),
     ] {
         let r = host.handle("claude", tool_call_msg(&server_id, tool, args), Cancel::new()).unwrap();
@@ -1325,17 +1374,18 @@ fn workspace_permission_payload_redacts_the_token_and_is_bounded() {
     });
     let (host, server_id, _seen, logs) = gated_host(&server, token, Some(permission));
 
-    let big = format!("{} {}", "x".repeat(5000), token);
+    let big = format!("{} {}", token, "x".repeat(50_000));
     let path = format!("tok-{}.txt", token);
-    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "path" => path.clone(), "content" => big.clone() }), Cancel::new()).unwrap();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Write", obj! { "file_path" => path.clone(), "content" => big.clone() }), Cancel::new()).unwrap();
     assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
     let ask = asks.lock().unwrap()[0].clone();
     let payload = ask.tool_call.to_json();
     assert!(!payload.contains(token), "the workspace token must never appear in the permission card: {}", payload);
     assert!(payload.contains("[redacted]"), "{}", payload);
-    assert!(payload.chars().count() < 6000, "a giant Write is bounded in the card: {} chars", payload.chars().count());
+    assert_eq!(ask.tool_call.get("content").idx(0).get("type").as_str(), Some("diff"), "the card shows the change");
+    assert!(payload.chars().count() < 20_000, "a giant Write is bounded in the card: {} chars", payload.chars().count());
     assert!(payload.contains("truncated"), "{}", payload);
-    assert_eq!(ask.tool_call.at(&["rawInput", "path"]).as_str(), Some("tok-[redacted].txt"));
+    assert_eq!(ask.tool_call.at(&["rawInput", "file_path"]).as_str(), Some("tok-[redacted].txt"));
     assert_eq!(ask.tool_call.get("title").as_str(), Some("Write tok-[redacted].txt"));
     // the actual tool call got the original arguments: redaction is only for the approval card
     assert_eq!(fs::read_to_string(dir.path.join(&path)).unwrap(), big);
@@ -1420,7 +1470,7 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
 
     // 1) default mode: Write raises ONE native session/request_permission card; allow_once runs it once
     let n = request_count();
-    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "path" => "e2e1.txt", "content" => "one" }));
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "file_path" => "e2e1.txt", "content" => "one" }));
     let req = wait_request(n);
     assert_eq!(req.get("method").as_str(), Some("session/request_permission"));
     assert_eq!(req.get("agentId").as_str(), Some("claude"));
@@ -1437,7 +1487,7 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
 
     // 2) another Write asks again (allow_once was one call only); allow_always now remembers Write for this session
     let n = request_count();
-    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "path" => "e2e2.txt", "content" => "two" }));
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "file_path" => "e2e2.txt", "content" => "two" }));
     let req = wait_request(n);
     reply(req.get("key").str_or_empty(), "allow_always");
     let r = rx.recv_timeout(Duration::from_secs(10)).expect("write result").unwrap();
@@ -1446,7 +1496,7 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
 
     // 3) the next Write runs with NO new card
     let n = request_count();
-    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "path" => "e2e3.txt", "content" => "three" }));
+    let rx = spawn_call(host.clone(), tool_call_msg(&server_id, "Write", obj! { "file_path" => "e2e3.txt", "content" => "three" }));
     let r = rx.recv_timeout(Duration::from_secs(10)).expect("write result").unwrap();
     assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
     assert_eq!(request_count(), n, "allow_always Write asked no card");
@@ -1455,7 +1505,7 @@ fn workspace_extension_uses_the_hubs_native_permission_card_end_to_end() {
     // 4) accept-edits: Edit/Write proceed with no card, but Bash still asks (and a deny runs nothing)
     hub.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "accept-edits" }).unwrap();
     let n = request_count();
-    let r = host.handle("claude", tool_call_msg(&server_id, "Edit", obj! { "path" => "e2e3.txt", "old_string" => "three", "new_string" => "FOUR" }), Cancel::new()).unwrap();
+    let r = host.handle("claude", tool_call_msg(&server_id, "Edit", obj! { "file_path" => "e2e3.txt", "old_string" => "three", "new_string" => "FOUR" }), Cancel::new()).unwrap();
     assert_eq!(r.at(&["result", "isError"]).as_bool(), Some(false), "{}", r.to_json());
     assert_eq!(request_count(), n, "accept-edits does not ask for Edit");
     assert_eq!(fs::read_to_string(dir.path.join("e2e3.txt")).unwrap(), "FOUR");
@@ -1513,7 +1563,7 @@ fn registered_tunnel_peer_survives_past_register_timeout_while_unregistered_clos
     crate::rt::sleep_ms(350);
     assert!(registry.is_connected("win"), "registered peer must not be killed by register_timeout: {:?}", logs.lock().unwrap());
     let mcp = RemoteWorkspaceClient::new("tunnel://win/mcp", token, registry.fetch_fn());
-    let res = mcp.call_tool("Read", &obj! { "path" => "alive.txt" }, &Cancel::new()).unwrap();
+    let res = mcp.call_tool("Read", &obj! { "file_path" => "alive.txt" }, &Cancel::new()).unwrap();
     assert!(res.to_json().contains("still connected"), "{}", res.to_json());
 
     // An upgraded peer that never sends workspace_register IS closed once register_timeout elapses.
@@ -1566,22 +1616,22 @@ fn tunnel_handshake_timeout_token_crlf_and_loopback_wake_addr() {
 #[test]
 fn read_multibyte_utf8_truncation_offset_past_eof_and_crlf_single_to_multiline_edit() {
     let dir = TempDir::new("utf8-crlf");
-    // 1) A single line > MAX_READ_BYTES made of 3-byte UTF-8 chars ('中') so the byte cap lands mid-character:
+    // 1) A single line longer than a Read shows, made of 3-byte UTF-8 chars ('中') so the byte cap lands mid-character:
     // Read must report output-cap truncation, NOT "not valid UTF-8 text".
-    let long_utf8 = "中".repeat(super::MAX_READ_BYTES / 3 + 100);
+    let long_utf8 = "中".repeat(100_000 / 3 + 100);
     fs::write(dir.path.join("utf8_long.txt"), &long_utf8).unwrap();
     let ws = workspace(&dir);
-    let out = tool(&ws, "Read", obj! { "path" => "utf8_long.txt" }).expect("valid UTF-8 long line must not error as invalid UTF-8");
-    assert!(out.contains("[truncated: output byte cap reached before line 1]"), "{}", out);
+    let out = tool(&ws, "Read", obj! { "file_path" => "utf8_long.txt" }).expect("valid UTF-8 long line must not error as invalid UTF-8");
+    assert!(out.starts_with("Line 1 alone is longer"), "{}", out);
 
     // 2) offset past the last line emits an explicit truncation/EOF note instead of an empty string.
     fs::write(dir.path.join("short.txt"), "one\ntwo\n").unwrap();
-    let past = tool(&ws, "Read", obj! { "path" => "short.txt", "offset" => 50 }).unwrap();
-    assert!(past.contains("offset 50 is past the last line (2)"), "{}", past);
+    let past = tool(&ws, "Read", obj! { "file_path" => "short.txt", "offset" => 50 }).unwrap();
+    assert!(past.contains("shorter than the given offset (50): it has 2 lines"), "{}", past);
 
     // 3) Single-line old_string -> multi-line LF new_string on a CRLF file preserves CRLF throughout.
     fs::write(dir.path.join("win.txt"), "alpha\r\nbeta\r\ngamma\r\n").unwrap();
-    tool(&ws, "Edit", obj! { "path" => "win.txt", "old_string" => "beta", "new_string" => "beta1\nbeta2" }).unwrap();
+    tool(&ws, "Edit", obj! { "file_path" => "win.txt", "old_string" => "beta", "new_string" => "beta1\nbeta2" }).unwrap();
     let raw = fs::read_to_string(dir.path.join("win.txt")).unwrap();
     assert_eq!(raw, "alpha\r\nbeta1\r\nbeta2\r\ngamma\r\n", "single-line to multiline edit must keep CRLF");
 }
@@ -1594,7 +1644,7 @@ fn notifications_cancelled_aborts_running_bash_promptly() {
     let slow = if cfg!(windows) { "ping -n 30 127.0.0.1 > nul" } else { "sleep 30" };
     let call_body = obj! {
         "jsonrpc" => "2.0", "id" => 77, "method" => "tools/call",
-        "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => slow, "timeout_ms" => 30000 } }
+        "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => slow, "timeout" => 30000 } }
     }.to_json();
     let started = Instant::now();
     let call_handle = std::thread::spawn(move || http_post(addr, Some("cancel-tok"), &call_body));
@@ -1607,7 +1657,7 @@ fn notifications_cancelled_aborts_running_bash_promptly() {
     assert_eq!(c_status, 202);
     let (status, body) = call_handle.join().unwrap();
     assert_eq!(status, 200);
-    assert!(body.contains("cancelled: true"), "expected cancelled Bash result, got: {}", body);
+    assert!(body.contains("cancelled"), "expected cancelled Bash result, got: {}", body);
     assert!(started.elapsed() < Duration::from_secs(5), "cancelled Bash took too long: {:?}", started.elapsed());
     server.close();
 }
@@ -1644,11 +1694,12 @@ fn bash_strips_leash_workspace_env_vars() {
     } else {
         "echo TOK=$LEASH_WORKSPACE_TOKEN URL=$LEASH_WORKSPACE_URL KEEP=$LEASH_KEEP_ME"
     };
-    let run = super::run_shell_with_extra_env(cmd, &dir.path, 5000, &Cancel::new(), &extra).unwrap();
+    let run = super::run_shell_with_extra_env(cmd, &dir.path, 5000, 10_000, &Cancel::new(), &extra).unwrap();
     assert_eq!(run.exit_code, Some(0));
-    assert!(!run.stdout.contains("super-secret-tok"), "{}", run.stdout);
-    assert!(!run.stdout.contains("http://secret/mcp"), "{}", run.stdout);
-    assert!(run.stdout.contains("KEEP=still-here"), "{}", run.stdout);
+    let out = run.output.into_result(Some(0), false).output;
+    assert!(!out.contains("super-secret-tok"), "{}", out);
+    assert!(!out.contains("http://secret/mcp"), "{}", out);
+    assert!(out.contains("KEEP=still-here"), "{}", out);
 }
 
 #[test]
@@ -1673,10 +1724,14 @@ fn empty_group_regex_repeat_does_not_hang_and_search_respects_cancel_and_deadlin
     let ws = workspace(&dir);
     let cancelled = Cancel::new();
     cancelled.cancel();
-    assert!(ws.invoke_with_cancel("Glob", &obj! { "pattern" => "**/*" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
-    assert!(ws.invoke_with_cancel("Grep", &obj! { "pattern" => "a" }, &cancelled).unwrap().unwrap_err().contains("cancelled"));
-    assert!(ws.glob(&obj! { "pattern" => "**/*" }, &Cancel::new(), Duration::from_nanos(0)).unwrap_err().contains("timed out"));
-    assert!(ws.grep(&obj! { "pattern" => "a.{0,500}b" }, &Cancel::new(), Duration::from_millis(1)).unwrap_err().contains("timed out"));
+    for (tool, args) in [("Glob", obj! { "pattern" => "**/*" }), ("Grep", obj! { "pattern" => "a" })] {
+        let r = ws.invoke_with_cancel(tool, &args, &cancelled).unwrap();
+        assert!(r.get("isError").as_bool() == Some(true) && r.to_json().contains("cancelled"), "{}", r.to_json());
+    }
+    let glob = super::args::parse("Glob", &obj! { "pattern" => "**/*" }).unwrap().payload.glob.unwrap();
+    assert!(ws.glob(&glob, &Cancel::new(), Duration::from_nanos(0)).unwrap_err().contains("timed out"));
+    let grep = super::args::parse("Grep", &obj! { "pattern" => "a.{0,500}b" }).unwrap().payload.grep.unwrap();
+    assert!(ws.grep(&grep, &Cancel::new(), Duration::from_millis(1)).unwrap_err().contains("timed out"));
 }
 
 #[cfg(unix)]
@@ -1692,8 +1747,8 @@ fn atomic_write_and_edit_preserve_unix_file_mode() {
     fs::write(&secret, "k1\n").unwrap();
     fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
 
-    tool(&ws, "Edit", obj! { "path" => "run.sh", "old_string" => "old", "new_string" => "new" }).unwrap();
-    tool(&ws, "Write", obj! { "path" => "secret.key", "content" => "k2\n" }).unwrap();
+    tool(&ws, "Edit", obj! { "file_path" => "run.sh", "old_string" => "old", "new_string" => "new" }).unwrap();
+    tool(&ws, "Write", obj! { "file_path" => "secret.key", "content" => "k2\n" }).unwrap();
     assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
     assert_eq!(fs::metadata(&secret).unwrap().permissions().mode() & 0o777, 0o600);
 }
@@ -1738,7 +1793,7 @@ fn dropped_tunnel_cancels_running_bash_command() {
     let fetch = registry.fetch_fn();
     let body = obj! {
         "jsonrpc" => "2.0", "id" => 99, "method" => "tools/call",
-        "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => cmd, "timeout_ms" => 15000 } }
+        "params" => obj! { "name" => "Bash", "arguments" => obj! { "command" => cmd, "timeout" => 15000 } }
     }.to_json();
     let handle = std::thread::spawn(move || {
         let req = HttpRequest::post("tunnel://win/mcp", body).header("authorization", format!("Bearer {}", token)).timeout(15000);
@@ -1790,8 +1845,10 @@ fn brace_globs_work_in_glob_and_grep() {
         fs::write(full, c).unwrap();
     }
     let found = tool(&ws, "Glob", obj! { "pattern" => "**/*.{ts,tsx}" }).unwrap();
-    assert_eq!(found, "src/a.ts\nsrc/b.tsx");
-    let grep = tool(&ws, "Grep", obj! { "pattern" => "hit", "glob" => "*.{ts,tsx}" }).unwrap();
+    let mut found: Vec<&str> = found.lines().collect();
+    found.sort();
+    assert_eq!(found, ["src/a.ts", "src/b.tsx"]);
+    let grep = tool(&ws, "Grep", obj! { "pattern" => "hit", "glob" => "*.{ts,tsx}", "output_mode" => "content" }).unwrap();
     assert!(grep.contains("src/a.ts:1:hit") && grep.contains("src/b.tsx:1:hit") && !grep.contains("src/c.js"), "{}", grep);
 }
 

@@ -2916,6 +2916,15 @@ data class UsageReport (
     val pricing: UsagePricingStatus
 )
 
+/// What a computer that hosts a workspace can do beyond the oldest requests (`WorkspaceAnnounceFrame.abilities`). The
+/// bridge asks only for what was announced and tells the agent plainly when something is missing.
+@Serializable
+enum class WorkspaceAbility(val string: String) {
+    /// Takes a [`WorkspaceToolPayload`] and answers with the result types of this file.
+    @SerialName("tools")
+    Tools("tools"),
+}
+
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
 /// WebSocket connection.
 @Serializable
@@ -2927,7 +2936,30 @@ data class WorkspaceAnnounceFrame (
     val home: String,
     val roots: List<String>,
     val mcpServers: List<WorkspaceMcpServerInfo>,
-    val skills: List<WorkspaceSkillInfo>
+    val skills: List<WorkspaceSkillInfo>,
+    /// What this computer can do for a conversation; absent: none of it, and the bridge says so instead of asking.
+    val abilities: List<WorkspaceAbility>? = null
+)
+
+@Serializable
+data class WorkspaceBashArgs (
+    val command: String,
+    val timeoutMs: Long,
+    /// How many bytes of output to send at most: the start and the end of it.
+    val maxBytes: Long
+)
+
+@Serializable
+data class WorkspaceBashResult (
+    /// What the command wrote to stdout and stderr, in the order it came.
+    val output: String,
+    /// The end of what it wrote, when that was more than `maxBytes`: `output` is only the start then.
+    val tail: String? = null,
+    /// The bytes missing between `output` and `tail`.
+    val leftOut: Long,
+    /// Absent when the command was stopped.
+    val exitCode: Int? = null,
+    val timedOut: Boolean
 )
 
 /// The `workspace_cancel` push, to one desktop peer: abort an in-flight [`WorkspaceRequestPush`] (such as a running shell command).
@@ -2936,10 +2968,150 @@ data class WorkspaceCancelPush (
     val id: String
 )
 
+/// What Write and Edit did.
+@Serializable
+data class WorkspaceChangeResult (
+    /// The file did not exist before.
+    val created: Boolean,
+    /// Edit: how many places were replaced.
+    val replaced: Long,
+    /// Something that went wrong beside the change, such as a backup file that stayed behind.
+    val warning: String? = null
+)
+
+@Serializable
+data class WorkspaceEditArgs (
+    val filePath: String,
+    /// Empty: create the file, which must not exist or be empty.
+    val oldString: String,
+    val newString: String,
+    val replaceAll: Boolean
+)
+
+@Serializable
+data class WorkspaceGlobArgs (
+    val pattern: String,
+    /// The folder to look in; absent: the root.
+    val path: String? = null,
+    val limit: Long
+)
+
+/// Files are named relative to the root, with `/`.
+@Serializable
+data class WorkspaceGlobResult (
+    /// Newest first.
+    val files: List<String>,
+    /// There are more than `limit`.
+    val more: Boolean,
+    /// The folder is too large: not every file was looked at.
+    val unfinished: Boolean
+)
+
+/// What a Grep answers with.
+@Serializable
+enum class WorkspaceGrepMode(val string: String) {
+    /// The matching lines (`WorkspaceGrepResult.lines`).
+    @SerialName("content")
+    Content("content"),
+    /// The files with a match, newest first (`WorkspaceGrepResult.files`).
+    @SerialName("files")
+    Files("files"),
+    /// The files with the number of their matching lines (`WorkspaceGrepResult.files`).
+    @SerialName("count")
+    Count("count"),
+}
+
+@Serializable
+data class WorkspaceGrepArgs (
+    /// A regular expression.
+    val pattern: String,
+    /// The file or folder to search; absent: the root.
+    val path: String? = null,
+    /// Only files that match one of these; empty: every file. One that starts with `!` leaves files out.
+    val globs: List<String>,
+    val mode: WorkspaceGrepMode,
+    val ignoreCase: Boolean,
+    /// Match across lines, with `.` for a line break too.
+    val multiline: Boolean,
+    /// `content`: the matched parts only, one per line.
+    val onlyMatching: Boolean,
+    /// `content`: lines to show before and after a match.
+    val before: Long,
+    val after: Long,
+    /// Entries (lines or files) to leave out at the start.
+    val skip: Long,
+    /// Entries at most; 0: as many as `maxBytes` holds.
+    val limit: Long,
+    val maxBytes: Long
+)
+
+@Serializable
+data class WorkspaceGrepFile (
+    val file: String,
+    val count: Long
+)
+
+@Serializable
+data class WorkspaceGrepLine (
+    val file: String,
+    val line: Long,
+    val text: String,
+    /// False for a line around a match.
+    val matched: Boolean
+)
+
+@Serializable
+data class WorkspaceGrepResult (
+    val lines: List<WorkspaceGrepLine>,
+    val files: List<WorkspaceGrepFile>,
+    /// There are more entries than `limit` or `maxBytes` allow.
+    val more: Boolean,
+    /// Files left out because they are too large to search.
+    val tooLarge: Long,
+    /// The folder is too large: not every file was looked at.
+    val unfinished: Boolean
+)
+
+/// An image a Read found.
+@Serializable
+data class WorkspaceImage (
+    val mimeType: String,
+    /// Base64.
+    val data: String
+)
+
+/// Every path in these arguments is as the agent wrote it, relative to the root or absolute. The computer resolves it and
+/// refuses what lies outside the root.
+@Serializable
+data class WorkspaceReadArgs (
+    val filePath: String,
+    /// The first line to read, from 1.
+    val offset: Long,
+    /// How many lines at most.
+    val limit: Long,
+    /// How many bytes of text at most; whole lines are left out beyond it.
+    val maxBytes: Long
+)
+
+@Serializable
+data class WorkspaceReadResult (
+    /// The lines from `offset` on, joined with `\n` and without numbers.
+    val text: String,
+    /// How many lines `text` holds.
+    val lines: Long,
+    /// How many lines the file has, when the reading got to its end.
+    val totalLines: Long? = null,
+    /// The file goes on after `text`.
+    val more: Boolean,
+    /// The file is an image; `text` is empty.
+    val image: WorkspaceImage? = null
+)
+
 /// What a [`WorkspaceRequestPush`] asks a desktop peer to execute.
 @Serializable
 enum class WorkspaceRequestKind(val string: String) {
-    /// Core confined workspace tool (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`).
+    /// One of the workspace's file and shell tools: a `WorkspaceToolPayload`, answered
+    /// with the result type of its tool.
     @SerialName("workspaceTool")
     WorkspaceTool("workspaceTool"),
     /// Return full MCP `tools/list` definitions for the requested local MCP server(s).
@@ -2989,6 +3161,47 @@ data class WorkspaceResponseFrame (
     val payload: String? = null,
     /// Error detail when `ok` is false.
     val error: String? = null
+)
+
+/// The tool a [`WorkspaceToolPayload`] asks for.
+@Serializable
+enum class WorkspaceToolKind(val string: String) {
+    /// `read`, answered with [`WorkspaceReadResult`].
+    @SerialName("read")
+    Read("read"),
+    /// `write`, answered with [`WorkspaceChangeResult`].
+    @SerialName("write")
+    Write("write"),
+    /// `edit`, answered with [`WorkspaceChangeResult`].
+    @SerialName("edit")
+    Edit("edit"),
+    /// `glob`, answered with [`WorkspaceGlobResult`].
+    @SerialName("glob")
+    Glob("glob"),
+    /// `grep`, answered with [`WorkspaceGrepResult`].
+    @SerialName("grep")
+    Grep("grep"),
+    /// `bash`, answered with [`WorkspaceBashResult`].
+    @SerialName("bash")
+    Bash("bash"),
+}
+
+@Serializable
+data class WorkspaceWriteArgs (
+    val filePath: String,
+    val content: String
+)
+
+/// The payload of a `workspaceTool` request: `tool` and the one field of the same name.
+@Serializable
+data class WorkspaceToolPayload (
+    val tool: WorkspaceToolKind,
+    val read: WorkspaceReadArgs? = null,
+    val write: WorkspaceWriteArgs? = null,
+    val edit: WorkspaceEditArgs? = null,
+    val glob: WorkspaceGlobArgs? = null,
+    val grep: WorkspaceGrepArgs? = null,
+    val bash: WorkspaceBashArgs? = null
 )
 
 /// The `workspaces` push: current online desktop workspace peers connected to this bridge.

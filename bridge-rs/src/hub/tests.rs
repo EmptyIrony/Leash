@@ -1693,7 +1693,7 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     let peer_client = Phone::new(77);
     peers.announce(&peer_client.client, WorkspaceAnnounceFrame {
         peer_id: "win-pc".into(), name: "WinPC".into(), platform: WorkspacePeerPlatform::Windows,
-        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![],
+        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![], abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
         mcp_servers: vec![WorkspaceMcpServerInfo {
             id: "db".into(), name: "DB".into(), transport: "stdio".into(),
             tool_count: 3, error: None,
@@ -1737,6 +1737,8 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     assert_eq!(with.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
     assert!(with.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).is_null());
     let disallowed = with.at(&["_meta", "claudeCode", "options", "disallowedTools"]).items();
+    assert_eq!(with.at(&["_meta", "claudeCode", "options", "toolAliases", "Edit"]).as_str(), Some(format!("mcp__{}__Edit", ws_srv).as_str()));
+    assert!(without.at(&["_meta", "claudeCode", "options", "toolAliases"]).is_null(), "a conversation of the bridge's own folders keeps its tools");
     for t in ["Bash", "Read", "Write", "Edit", "PowerShell", "Monitor"] {
         assert!(disallowed.iter().any(|v| v.as_str() == Some(t)), "missing {} in {:?}", t, disallowed);
     }
@@ -1778,7 +1780,7 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
     let peer_client = Phone::new(88);
     peers.announce(&peer_client.client, WorkspaceAnnounceFrame {
         peer_id: "win-1".into(), name: "WinPC".into(), platform: WorkspacePeerPlatform::Windows,
-        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![],
+        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![], abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
         mcp_servers: vec![WorkspaceMcpServerInfo {
             id: "db".into(), name: "DB".into(), transport: "stdio".into(), tool_count: 2, error: None,
             tools: Some(vec![
@@ -2008,6 +2010,25 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
         ],
     });
     assert_eq!(p.ops("request").len(), seen, "known unattributed workspace tool in default mode defers to bridge gate");
+
+    // 10) the cards: a call the harness reports under the MCP name is drawn as the ordinary tool, and so is the approval
+    // that Claude's own classifier asks for in Auto mode. "Always allow" there still counts for the bridge's gate.
+    h.on_agent_notification("session/update", obj! { "sessionId" => sid.as_str(), "update" => obj! {
+        "sessionUpdate" => "tool_call", "toolCallId" => "card-1", "name" => ws_write_mcp.as_str(), "title" => "leash_workspace: Write", "kind" => "other",
+        "status" => "pending", "rawInput" => obj! { "file_path" => "a.txt", "content" => "x" },
+    } });
+    let shown = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("card-1"));
+    assert_eq!((shown.at(&["update", "name"]).as_str(), shown.at(&["update", "title"]).as_str()), (Some("Write"), Some("Write a.txt")));
+    assert_eq!(shown.at(&["update", "content"]).idx(0).get("type").as_str(), Some("diff"));
+
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
+    harness_req(401, ws_srv, &ws_write_mcp);
+    let card = wait_new_request(&p, &mut seen);
+    assert_eq!(card.at(&["params", "toolCall", "name"]).as_str(), Some("Write"));
+    h.reply(Some(&p.client), card.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "always" } }, Value::Null).unwrap();
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
+    let tc = obj! { "toolCallId" => "after-always", "name" => "Write", "title" => "Write b.txt", "kind" => "edit", "status" => "pending" };
+    assert_eq!(h.request_tool_permission(&sid, &ws_write_key, tc, &Cancel::new()), Ok(PermissionDecision::Allow));
 
     h.stop();
     let _ = std::fs::remove_dir_all(&tmp);

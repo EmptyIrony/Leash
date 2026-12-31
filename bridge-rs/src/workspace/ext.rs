@@ -13,12 +13,16 @@
 //! machine; read-only tools (`Read`, `Glob`, `Grep`, `ReadSkill`) run directly.
 
 use super::agentcfg::prompt_appendix_for;
+use super::args::{self, ToolCall};
+use super::cards;
 use super::client::RemoteWorkspaceClient;
-use super::peer::{filter_skills, peer_workspace_instructions, read_skill_tool_schema, WorkspacePeers};
+use super::peer::{filter_skills, peer_workspace_instructions, read_skill_tool_schema, PeerCallError, WorkspacePeers};
+use super::render;
+use super::schema::tool_definitions;
 use super::WORKSPACE_SERVER;
-use crate::ext::{AttachCtx, CallCtx, Extension, PermissionAsk, PermissionDecision};
+use crate::ext::{text_result, AttachCtx, CallCtx, Extension, PermissionAsk, PermissionDecision};
 use crate::json::Value;
-use crate::protocol::WorkspaceRequestKind;
+use crate::protocol::{self, WorkspaceAbility, WorkspaceRequestKind};
 use crate::rt::Cancel;
 use std::sync::Arc;
 
@@ -27,10 +31,13 @@ const MAX_PERMISSION_STRING: usize = 2000;
 /// Maximum Bash command length accepted for an approval card: commands are never clipped in the card so a tail
 /// action cannot be hidden, and oversized commands are refused before asking.
 const MAX_BASH_APPROVAL_CHARS: usize = 65_536;
+/// Longest side of the diff a card shows; a longer one says how much is missing.
+const MAX_CARD_DIFF_CHARS: usize = 16_000;
 /// Longest command/path preview in a permission request's `title`.
 const MAX_TITLE_CHARS: usize = 120;
 const PEER_TOOL_TIMEOUT_MS: u64 = 120_000;
-const PEER_BASH_MAX_TIMEOUT_MS: u64 = 610_000;
+/// On top of a command's own time: the way to the computer and back, and stopping what it started.
+const PEER_BASH_SLACK_MS: u64 = 10_000;
 
 pub struct WorkspaceExtension {
     client: Option<Arc<RemoteWorkspaceClient>>,
@@ -52,6 +59,14 @@ fn clip_chars(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     out.push('…');
     out
+}
+
+/// `Tools` of the CLI before it took Claude Code's argument names: its Read asks for `path`.
+fn is_old_cli(tools: &[Value]) -> bool {
+    tools.iter().find(|t| t.get("name").as_str() == Some("Read")).is_some_and(|t| {
+        let p = t.at(&["inputSchema", "properties"]);
+        p.has("path") && !p.has("file_path")
+    })
 }
 
 fn command_preview(command: &str) -> String {
@@ -100,7 +115,7 @@ impl WorkspaceExtension {
     /// arguments redacted of any static workspace token and bounded in size.
     fn permission_tool_call(&self, tool: &str, args: &Value) -> Value {
         let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
-        let path = args.get("path").as_str().map(str::trim).filter(|p| !p.is_empty())
+        let path = args.get("file_path").as_str().map(str::trim).filter(|p| !p.is_empty())
             .map(|p| clip_chars(&self.redact(p), MAX_TITLE_CHARS));
         let title = match tool {
             "Write" | "Edit" => format!("{} {}", tool, path.as_deref().unwrap_or("(unknown path)")),
@@ -122,6 +137,16 @@ impl WorkspaceExtension {
         };
         if let (Some(p), true) = (path, matches!(tool, "Write" | "Edit")) {
             tc.set("locations", arr![obj! { "path" => p }]);
+        }
+        if let Some(mut d) = cards::diff_of(tool, args) {
+            for k in ["path", "oldText", "newText"] {
+                if let Some(t) = d.get(k).as_str().map(|t| self.redact(t)) {
+                    let total = t.chars().count();
+                    let t = if total > MAX_CARD_DIFF_CHARS { format!("{}\n… [{} characters in all]", clip_chars(&t, MAX_CARD_DIFF_CHARS), total) } else { t };
+                    d.set(k, t);
+                }
+            }
+            tc.set("content", arr![d]);
         }
         tc
     }
@@ -201,6 +226,34 @@ impl WorkspaceExtension {
         }
     }
 
+    /// One call on the desktop computer of this conversation. What it refuses or fails at is the tool's answer, in its own
+    /// words; `Err` is for a call that did not get there.
+    fn call_peer(&self, call: &ToolCall, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
+        let peers = self.peers.as_ref().ok_or("workspace peer relay is not wired on this bridge")?;
+        let peer_id = cx.binding.get("peerId").str_or_empty();
+        let timeout_ms = call.payload.bash.as_ref().map(|b| b.timeout_ms + PEER_BASH_SLACK_MS).unwrap_or(PEER_TOOL_TIMEOUT_MS);
+        let r = peers.call_peer_typed(
+            peer_id, WorkspaceRequestKind::WorkspaceTool, cx.binding.get("root").as_str(), protocol::to_value(&call.payload), timeout_ms, Some(cancel),
+        );
+        match r {
+            Ok(v) => render::answer(call, &v),
+            Err(PeerCallError::Other(said)) => Ok(text_result(&said, true)),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Why this conversation's computer cannot take a call at all, before anyone is asked to approve one.
+    fn too_old(&self, cx: &CallCtx) -> Option<String> {
+        if Self::is_peer_binding(cx.binding) {
+            let id = cx.binding.get("peerId").str_or_empty();
+            let peers = self.peers.as_ref().filter(|p| p.lacks(id, WorkspaceAbility::Tools))?;
+            let name = peers.peer_or_cached(id).map(|p| p.name).unwrap_or_else(|| id.to_string());
+            return Some(format!("the Leash app on {} does not have the workspace tools of this bridge. Tell the user to update Leash on that computer; nothing here can be done until then.", name));
+        }
+        let old = self.client.as_ref().and_then(|c| c.known_tools()).is_some_and(|t| is_old_cli(&t));
+        old.then(|| "the `leash-bridge workspace` program on the workspace computer is older than this bridge. Tell the user to update it and start it again; nothing here can be done until then.".into())
+    }
+
     fn is_peer_binding(binding: &Value) -> bool {
         binding.get("mode").as_str() == Some("peer")
     }
@@ -249,7 +302,7 @@ impl Extension for WorkspaceExtension {
 
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String> {
         if Self::is_peer_binding(binding) {
-            let mut tools = super::default_tool_definitions();
+            let mut tools = tool_definitions();
             let peer_id = binding.get("peerId").str_or_empty();
             let has_skills = self.peers.as_ref()
                 .and_then(|p| p.peer_or_cached(peer_id))
@@ -262,36 +315,33 @@ impl Extension for WorkspaceExtension {
         }
         let Some(ref client) = self.client else { return Ok(vec![]); };
         match client.list_tools() {
-            Ok(tools) if !tools.is_empty() => Ok(tools),
+            Ok(tools) if !tools.is_empty() && !is_old_cli(&tools) => Ok(tools),
             // Auth rejections fail closed so ExtensionHost logs the misconfiguration and exposes no tools.
             Err(e) if e.contains("refused the bridge's token") || e.contains("HTTP 401") || e.contains("HTTP 403") => Err(e),
             // Transient cold-start unreachability (Windows asleep / tunnel peer not yet connected) falls back
             // to the built-in schemas so the agent does not cache an empty tool list; tools/call still reports
             // the live error until the peer connects.
-            Ok(_) | Err(_) => Ok(super::default_tool_definitions()),
+            Ok(_) | Err(_) => Ok(tool_definitions()),
         }
     }
 
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
+        let peer = Self::is_peer_binding(cx.binding);
+        if tool == "ReadSkill" && peer {
+            let peers = self.peers.as_ref().ok_or("workspace peer relay is not wired on this bridge")?;
+            let (peer_id, root) = (cx.binding.get("peerId").str_or_empty(), cx.binding.get("root").as_str());
+            return peers.call_peer(peer_id, WorkspaceRequestKind::ReadSkill, root, args.clone(), 30_000, Some(cancel));
+        }
+        if let Some(e) = self.too_old(cx) { return Err(e); }
+        // a call that cannot work is refused before the user is asked about it
+        let call = match args::kind_of(tool).map(|_| args::parse(tool, args)) {
+            Some(Err(e)) => return Ok(text_result(&e, true)),
+            Some(Ok(c)) => Some(c),
+            None => None,
+        };
         self.approve(tool, args, cx, cancel)?;
-        if Self::is_peer_binding(cx.binding) {
-            let Some(ref peers) = self.peers else {
-                return Err("workspace peer relay is not wired on this bridge".into());
-            };
-            let peer_id = cx.binding.get("peerId").str_or_empty();
-            let root = cx.binding.get("root").as_str();
-            if tool == "ReadSkill" {
-                return peers.call_peer(peer_id, WorkspaceRequestKind::ReadSkill, root, args.clone(), 30_000, Some(cancel));
-            }
-            let timeout_ms = if tool == "Bash" {
-                args.get("timeout_ms").as_u64()
-                    .map(|t| t.saturating_add(10_000).clamp(15_000, PEER_BASH_MAX_TIMEOUT_MS))
-                    .unwrap_or(130_000)
-            } else {
-                PEER_TOOL_TIMEOUT_MS
-            };
-            let payload = obj! { "tool" => tool, "arguments" => args.clone() };
-            return peers.call_peer(peer_id, WorkspaceRequestKind::WorkspaceTool, root, payload, timeout_ms, Some(cancel));
+        if peer {
+            return match &call { Some(c) => self.call_peer(c, cx, cancel), None => Err(format!("unknown workspace tool: {}", tool)) };
         }
         let Some(ref client) = self.client else {
             return Err("static remote workspace is not configured".into());

@@ -321,6 +321,10 @@ impl Hub {
                 }
             }
         }
+        if has_workspace {
+            let dir = std::env::var("CLAUDE_CONFIG_DIR").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| format!("{}/.claude", self.home));
+            meta = crate::workspace::agentcfg::with_claude_subagents(meta, &dir);
+        }
         if meta.as_object().is_some_and(|m| !m.is_empty()) { params.set("_meta", meta); }
         params
     }

@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.protocol.WorkspaceAbility
 import dev.leash.personal.core.protocol.WorkspaceAnnounceFrame
 import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
@@ -163,6 +164,7 @@ class DesktopLocalWorkspaceController(
             roots = cfg.permittedRoots.map(DesktopLocalWorkspaceConfig::expandHome),
             mcpServers = if (cfg.enabled) st.mcpSummaries else emptyList(),
             skills = if (cfg.enabled) st.enabledSkills.map { it.toWire() } else emptyList(),
+            abilities = listOf(WorkspaceAbility.Tools),
         )
         model.sendWorkspaceAnnounce(frame)
     }
