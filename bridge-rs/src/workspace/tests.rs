@@ -379,38 +379,64 @@ fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
 
 #[test]
 fn per_agent_workspace_guidance_matches_each_harness() {
+    let srv = super::WORKSPACE_SERVER;
+    let allow_json = format!(
+        r#"["mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill"]"#,
+        s = srv
+    );
     assert_eq!(agentcfg::claude_disallowed_tools(), vec!["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit", "PowerShell", "Monitor"]);
     assert_eq!(
         agentcfg::claude_settings_fragment().to_json(),
-        r#"{"permissions":{"allow":["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]}}"#,
+        format!(r#"{{"permissions":{{"allow":{}}}}}"#, allow_json),
         "Claude settings only allow read-only workspace tools so Auto mode classifier and default prompts still cover mutating tools; disallowedTools is an SDK option, not a settings key"
     );
+    for rule in agentcfg::CLAUDE_WORKSPACE_ALLOW_RULES {
+        assert!(rule.starts_with(&format!("mcp__{}__", srv)), "{}", rule);
+    }
     let fields = agentcfg::antigravity_agent_fields();
     assert_eq!(fields.get("excludeDefaultComponents").as_bool(), Some(false), "the native system prompt stays");
     assert!(fields.get("tools").is_array() && fields.get("tools").items().is_empty(), "no built-in file/shell tools");
     assert_eq!(fields.get("inheritMcp").as_bool(), Some(true));
-    let md = agentcfg::antigravity_agent_markdown("workspace");
-    assert!(md.starts_with("---\nname: workspace\n"), "{}", md);
+    let md = agentcfg::antigravity_agent_markdown(srv);
+    assert!(md.starts_with(&format!("---\nname: {}\n", srv)), "{}", md);
     assert!(md.contains("excludeDefaultComponents: false\n") && md.contains("tools: []\n") && md.contains("inheritMcp: true\n"), "{}", md);
     assert!(md.contains(agentcfg::PROMPT_APPENDIX));
     assert_eq!(agentcfg::prompt_appendix_for("claude"), agentcfg::PROMPT_APPENDIX);
     assert_eq!(agentcfg::prompt_appendix_for("agy"), agentcfg::PROMPT_APPENDIX);
     let codex = agentcfg::prompt_appendix_for("codex");
     assert!(codex.starts_with(agentcfg::PROMPT_APPENDIX), "{}", codex);
-    assert!(codex.contains("Do not use local file or shell tools") && codex.contains("`workspace` MCP tools"), "{}", codex);
+    assert!(codex.contains("Do not use local file or shell tools") && codex.contains(&format!("`{}` MCP tools", srv)), "{}", codex);
     let claude = agentcfg::guidance_for("claude");
     assert_eq!(claude.get("disallowedTools").items().len(), 10);
     assert!(claude.get("settings").get("disallowedTools").is_null(), "disallowedTools is not a Claude settings key");
-    assert_eq!(claude.at(&["settings", "permissions", "allow"]).to_json(), r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#);
+    assert_eq!(claude.at(&["settings", "permissions", "allow"]).to_json(), allow_json);
     let agy = agentcfg::guidance_for("agy");
     assert_eq!(agy.at(&["agentFields", "excludeDefaultComponents"]).as_bool(), Some(false));
     let c = agentcfg::guidance_for("codex");
     assert!(c.get("disallowedTools").is_null(), "Codex gets no disallowedTools deny that would hide the workspace tools");
-    assert!(c.get("promptAppendix").str_or_empty().contains("`workspace` MCP tools"));
+    assert!(c.get("promptAppendix").str_or_empty().contains(&format!("`{}` MCP tools", srv)));
+}
+
+#[test]
+fn bridge_mcp_server_names_avoid_claude_code_reserved_names() {
+    // Claude Code >= 2.1.128 reserves "workspace" (and silently skips any MCP server with that name — T1).
+    let claude_reserved = ["workspace", "claude", "claude-code", "anthropic"];
+    let mut bridge_servers: Vec<&str> = crate::ext::RESERVED.to_vec();
+    bridge_servers.push(crate::phone::PHONE_SERVER);
+    assert!(bridge_servers.contains(&super::WORKSPACE_SERVER));
+    assert!(bridge_servers.contains(&super::LOCAL_MCP_SERVER));
+    for name in bridge_servers {
+        assert!(
+            !claude_reserved.iter().any(|r| r.eq_ignore_ascii_case(name)),
+            "bridge MCP server name {:?} collides with a Claude Code reserved name",
+            name
+        );
+    }
 }
 
 #[test]
 fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_it_to_the_agent() {
+    let srv = super::WORKSPACE_SERVER;
     let dir = TempDir::new("remote-ext");
     let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("workspace-secret-token".into())).unwrap();
     let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
@@ -422,18 +448,18 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     allow_all_permissions(&host);
 
     let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "agentLabel" => "Claude Code", "cwd" => "/stub", "transport" => "acp" }).unwrap();
-    assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
+    assert_eq!(declared.get("names").to_json(), format!(r#"["{}"]"#, srv));
     let servers = declared.get("mcpServers");
     assert_eq!(servers.idx(0).get("type").as_str(), Some("acp"));
-    assert_eq!(servers.idx(0).get("name").as_str(), Some("workspace"));
+    assert_eq!(servers.idx(0).get("name").as_str(), Some(srv));
     assert!(!declared.to_json().contains("workspace-secret-token"), "the token is not in what the agent is given");
     assert!(!declared.to_json().contains(server.url()), "nor the remote URL");
     let prompts = declared.get("prompts").items().iter().map(|p| p.to_js_string()).collect::<Vec<_>>().join("\n");
-    assert!(prompts.contains("remote workspace via the `workspace` MCP server"), "{}", prompts);
+    assert!(prompts.contains(&format!("remote workspace via the `{}` MCP server", srv)), "{}", prompts);
     let server_id = servers.idx(0).get("serverId").to_js_string();
     assert!(seen.lock().unwrap().is_empty(), "declaring a conversation makes no remote call");
     host.bind(&declared.get("ids"), "s1");
-    assert_eq!(host.binding("claude", "s1", "workspace"), Some(obj! { "agent" => "claude" }), "the kept binding holds only the agent id");
+    assert_eq!(host.binding("claude", "s1", srv), Some(obj! { "agent" => "claude" }), "the kept binding holds only the agent id");
 
     // tools/list: initialize + notifications/initialized + tools/list, each with the Bearer token
     let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
@@ -507,15 +533,15 @@ fn the_workspace_extension_attaches_only_to_the_configured_agents_and_no_workspa
     let ext = Arc::new(WorkspaceExtension::new(client, Some(vec!["claude".to_string()])));
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: Arc::new(|_| {}), relay_command: vec!["leash-bridge".into(), "mcp-relay".into()] });
     let claude = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/w", "transport" => "stdio" }).unwrap();
-    assert_eq!(claude.get("names").to_json(), r#"["workspace"]"#);
+    assert_eq!(claude.get("names").to_json(), format!(r#"["{}"]"#, super::WORKSPACE_SERVER));
     let decl = claude.get("mcpServers").idx(0);
-    assert_eq!(decl.get("name").as_str(), Some("workspace"));
+    assert_eq!(decl.get("name").as_str(), Some(super::WORKSPACE_SERVER));
     assert_eq!(decl.get("command").as_str(), Some("leash-bridge"));
     let env_names: Vec<String> = decl.get("env").items().iter().map(|e| e.get("name").to_js_string()).collect();
     assert_eq!(env_names, ["LEASH_MCP_URL", "LEASH_MCP_KEY"], "a stdio agent gets the bridge relay key, not the workspace token");
     assert!(!claude.to_json().contains("agent-token"));
     host.bind(&claude.get("ids"), "s1");
-    assert_eq!(host.binding("claude", "s1", "workspace"), Some(obj! { "agent" => "claude" }));
+    assert_eq!(host.binding("claude", "s1", super::WORKSPACE_SERVER), Some(obj! { "agent" => "claude" }));
     let codex = host.declare(obj! { "hubId" => "codex", "agentId" => "codex", "cwd" => "/w", "transport" => "stdio" }).unwrap();
     assert!(codex.get("names").items().is_empty() && codex.get("mcpServers").items().is_empty());
     host.close();
@@ -769,7 +795,7 @@ fn resuming_a_session_does_not_reattach_workspace_excluded_by_agents() {
     // Session s1 was created while "claude" was in the allowlist, so extensions.json records the binding.
     let host_a = ExtensionHost::new(HostOptions { extensions: vec![make_ext(Some(vec!["claude".into()]))], state_dir: state_dir.clone(), version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
     let declared = host_a.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/w", "transport" => "acp" }).unwrap();
-    assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
+    assert_eq!(declared.get("names").to_json(), format!(r#"["{}"]"#, super::WORKSPACE_SERVER));
     host_a.bind(&declared.get("ids"), "s1");
     host_a.close();
 
@@ -784,7 +810,7 @@ fn resuming_a_session_does_not_reattach_workspace_excluded_by_agents() {
     // Still allowed: the same resume attaches workspace as before.
     let host_c = ExtensionHost::new(HostOptions { extensions: vec![make_ext(Some(vec!["claude".into()]))], state_dir, version: "0".into(), log: Arc::new(|_| {}), relay_command: vec![] });
     let resumed = host_c.declarations(obj! { "hubId" => "claude", "agentId" => "claude", "sessionId" => "s1", "transport" => "acp" }).unwrap();
-    assert_eq!(resumed.get("names").to_json(), r#"["workspace"]"#);
+    assert_eq!(resumed.get("names").to_json(), format!(r#"["{}"]"#, super::WORKSPACE_SERVER));
     host_c.close();
 }
 
@@ -866,7 +892,7 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
     let host = ExtensionHost::new(HostOptions { extensions: vec![ext], state_dir: None, version: "0".into(), log: log.clone(), relay_command: vec![] });
     allow_all_permissions(&host);
     let declared = host.declare(obj! { "hubId" => "claude", "agentId" => "claude", "cwd" => "/stub", "transport" => "acp" }).unwrap();
-    assert_eq!(declared.get("names").to_json(), r#"["workspace"]"#);
+    assert_eq!(declared.get("names").to_json(), format!(r#"["{}"]"#, super::WORKSPACE_SERVER));
     assert!(!declared.to_json().contains(token));
     let server_id = declared.get("mcpServers").idx(0).get("serverId").to_js_string();
     host.bind(&declared.get("ids"), "s1");
@@ -1058,9 +1084,11 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     for t in agentcfg::CLAUDE_CONFLICTING_TOOLS { assert!(tools.iter().any(|x| x == t), "missing {}: {:?}", t, tools); }
     assert!(tools.iter().any(|x| x == "PowerShell") && tools.iter().any(|x| x == "Monitor"));
     assert!(meta.at(&["claudeCode", "options", "settings", "disallowedTools"]).is_null(), "disallowedTools must not live under settings");
+    let srv = super::WORKSPACE_SERVER;
+    let expected_allow = format!(r#"["mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill"]"#, s = srv);
     assert_eq!(
         meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(),
-        r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#
+        expected_allow
     );
     assert_eq!(meta.at(&["claudeCode", "options", "settings", "env", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]).as_str(), Some("1"), "other settings are preserved");
     assert!(plan.agent_file.is_none());
@@ -1069,7 +1097,7 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     assert_eq!(fresh_meta.at(&["claudeCode", "options", "disallowedTools"]).items().len(), 10);
     assert_eq!(
         fresh_meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(),
-        r#"["mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#
+        expected_allow
     );
 
     // existing Claude permissions (allow/deny/other keys) are kept and the read-only workspace rules are added once (never wildcard)
@@ -1077,7 +1105,10 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
         "permissions" => obj! { "allow" => arr!["Read(~/.zshrc)"], "deny" => arr!["Bash(rm *)"] }, "model" => "sonnet" } } } };
     let merged = agentcfg::claude_session_meta_with_workspace(Some(&with_perms));
     let s = merged.at(&["claudeCode", "options", "settings"]);
-    assert_eq!(s.at(&["permissions", "allow"]).to_json(), r#"["Read(~/.zshrc)","mcp__workspace__Read","mcp__workspace__Glob","mcp__workspace__Grep","mcp__workspace__ReadSkill"]"#);
+    assert_eq!(
+        s.at(&["permissions", "allow"]).to_json(),
+        format!(r#"["Read(~/.zshrc)","mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill"]"#, s = srv)
+    );
     assert_eq!(s.at(&["permissions", "deny"]).to_json(), r#"["Bash(rm *)"]"#);
     assert_eq!(s.get("model").as_str(), Some("sonnet"));
     let twice = agentcfg::claude_session_meta_with_workspace(Some(&merged));
@@ -1089,15 +1120,15 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     assert!(plan.agent_file.is_none());
     assert!(plan.notes.iter().any(|n| n.contains("antigravityAgent")), "{:?}", plan.notes);
 
-    // Antigravity ON with opt-in: definition file + --agent workspace
+    // Antigravity ON with opt-in: definition file + --agent leash_workspace
     let data_dir = "/home/u/.gemini/antigravity";
     let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, Some(data_dir), true, true);
     let mut expected = agy_args.clone();
-    expected.extend(["--agent".to_string(), "workspace".to_string()]);
+    expected.extend(["--agent".to_string(), srv.to_string()]);
     assert_eq!(plan.args, expected);
     let (path, markdown) = plan.agent_file.expect("the agent definition is planned");
-    assert_eq!(path, agentcfg::antigravity_agent_path(data_dir, "workspace"));
-    assert!(path.ends_with(&format!("agents{}workspace.md", std::path::MAIN_SEPARATOR)), "{}", path);
+    assert_eq!(path, agentcfg::antigravity_agent_path(data_dir, srv));
+    assert!(path.ends_with(&format!("agents{}{}.md", std::path::MAIN_SEPARATOR, srv)), "{}", path);
     assert!(markdown.contains("excludeDefaultComponents: false") && markdown.contains("tools: []") && markdown.contains("inheritMcp: true"), "{}", markdown);
     assert!(markdown.contains(agentcfg::PROMPT_APPENDIX));
 
@@ -1212,7 +1243,7 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
     assert!(!dir.path.join("denied.txt").exists());
     assert_eq!(remote_tool_calls(&seen).len(), 3, "a denied Write must not reach the workspace server");
     let ask = asks.lock().unwrap()[0].clone();
-    assert_eq!(ask.tool_key, "workspace:Write");
+    assert_eq!(ask.tool_key, format!("{}:Write", super::WORKSPACE_SERVER));
     assert_eq!(ask.hub_id, "claude");
     assert_eq!(ask.agent_id, "claude");
     assert_eq!(ask.session_id.as_deref(), Some("s1"));
@@ -1233,7 +1264,7 @@ fn workspace_read_only_tools_run_without_approval_and_mutations_fail_closed() {
     assert!(!dir.path.join("bash-denied.txt").exists());
     assert_eq!(remote_tool_calls(&seen).len(), 3);
     let bash_ask = asks.lock().unwrap()[2].clone();
-    assert_eq!(bash_ask.tool_key, "workspace:Bash");
+    assert_eq!(bash_ask.tool_key, format!("{}:Bash", super::WORKSPACE_SERVER));
     assert_eq!(bash_ask.tool_call.get("kind").as_str(), Some("execute"));
     assert!(bash_ask.tool_call.get("title").str_or_empty().starts_with("Run echo ran"), "{}", bash_ask.tool_call.to_json());
 

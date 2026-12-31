@@ -385,39 +385,62 @@ impl Hub {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, own))
     }
 
-    /// If `tool_call` targets a mutating tool of a bridge-served `workspace` or `local_mcp` server attached to `sid`,
+    /// If `tool_call` targets a mutating tool of a bridge-served `leash_workspace` or `local_mcp` server attached to `sid`,
     /// returns `(tool_key, acp_kind)` (`"edit"` or `"execute"`). Read-only tools and any other tool return `None`.
     fn bridge_gated_tool(&self, sid: &str, tool_call: &Value) -> Option<(String, &'static str)> {
         let cc = tool_call.get("_meta").get("claudeCode");
-        let server = cc.get("mcpServer").get("name").as_str();
+        let mcp_server = cc.get("mcpServer");
+        // T2: when Claude Code reports `mcpServer.source`, only trust `"dynamic"` (bridge-injected via ACP).
+        if let Some(src) = mcp_server.get("source").as_str() && src != "dynamic" {
+            return None;
+        }
+        let server = mcp_server.get("name").as_str();
         let raw = tool_call.get("name").as_str().or_else(|| cc.get("toolName").as_str())?;
         let ext = self.extensions.as_ref()?;
-        if server.is_none() || server == Some(crate::workspace::WORKSPACE_SERVER) {
+
+        let ws_srv = crate::workspace::WORKSPACE_SERVER;
+        if server.is_none() || server == Some(ws_srv) {
+            let ws_double = format!("mcp__{}__", ws_srv);
+            let ws_single = format!("mcp_{}_", ws_srv);
             if let Some(tool) = raw
-                .strip_prefix("mcp__workspace__")
-                .or_else(|| raw.strip_prefix("mcp_workspace_"))
-                .or_else(|| if server == Some(crate::workspace::WORKSPACE_SERVER) { Some(raw) } else { None })
+                .strip_prefix(ws_double.as_str())
+                .or_else(|| raw.strip_prefix(ws_single.as_str()))
+                .or_else(|| if server == Some(ws_srv) { Some(raw) } else { None })
                 && !tool.is_empty()
-                && ext.serves(&self.id, sid, crate::workspace::WORKSPACE_SERVER)
+                && ext.serves(&self.id, sid, ws_srv)
             {
                 if crate::workspace::ext::is_read_only_tool(tool) { return None; }
+                // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
+                // named `<ws_srv>_x` cannot match via the single-underscore prefix.
+                if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {
+                    return None;
+                }
                 let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
-                return Some((format!("{}:{}", crate::workspace::WORKSPACE_SERVER, tool), kind));
+                return Some((format!("{}:{}", ws_srv, tool), kind));
             }
         }
-        if server.is_none() || server == Some(crate::workspace::LOCAL_MCP_SERVER) {
+
+        let lm_srv = crate::workspace::LOCAL_MCP_SERVER;
+        if server.is_none() || server == Some(lm_srv) {
+            let lm_double = format!("mcp__{}__", lm_srv);
+            let lm_single = format!("mcp_{}_", lm_srv);
             if let Some(tool) = raw
-                .strip_prefix("mcp__local_mcp__")
-                .or_else(|| raw.strip_prefix("mcp_local_mcp_"))
-                .or_else(|| if server == Some(crate::workspace::LOCAL_MCP_SERVER) { Some(raw) } else { None })
+                .strip_prefix(lm_double.as_str())
+                .or_else(|| raw.strip_prefix(lm_single.as_str()))
+                .or_else(|| if server == Some(lm_srv) { Some(raw) } else { None })
                 && !tool.is_empty()
-                && ext.serves(&self.id, sid, crate::workspace::LOCAL_MCP_SERVER)
+                && ext.serves(&self.id, sid, lm_srv)
             {
-                let is_ro = self.workspace_peers.as_ref()
-                    .and_then(|wp| wp.session_workspace(sid).map(|ws| wp.is_local_mcp_read_only(&ws.peer_id, tool)))
-                    .unwrap_or(false);
+                let peer_ws = self.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(sid).map(|ws| (wp, ws)));
+                // T3: without `mcpServer`, require the tool to be a known local_mcp tool of this peer.
+                if server.is_none()
+                    && !peer_ws.as_ref().is_some_and(|(wp, ws)| wp.is_known_local_mcp_tool(&ws.peer_id, tool))
+                {
+                    return None;
+                }
+                let is_ro = peer_ws.as_ref().is_some_and(|(wp, ws)| wp.is_local_mcp_read_only(&ws.peer_id, tool));
                 if is_ro { return None; }
-                return Some((format!("{}:{}", crate::workspace::LOCAL_MCP_SERVER, tool), "execute"));
+                return Some((format!("{}:{}", lm_srv, tool), "execute"));
             }
         }
         None

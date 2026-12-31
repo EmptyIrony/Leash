@@ -43,7 +43,8 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The MCP server name agents and the bridge's configuration use for the remote workspace.
-pub const WORKSPACE_SERVER: &str = "workspace";
+/// Must not be `"workspace"` — Claude Code >= 2.1.128 reserves `"workspace"` and silently skips it (T1).
+pub const WORKSPACE_SERVER: &str = "leash_workspace";
 
 mod server {
     use super::*;

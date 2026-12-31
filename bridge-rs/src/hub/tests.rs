@@ -1727,9 +1727,11 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     // With workspace + local_mcp attached, disallowedTools is on claudeCode.options (including PowerShell/Monitor),
     // workspace allow-list includes ReadSkill (PR6 R3), local_mcp allows ONLY read-only tools by exact name (never
     // a wildcard mcp__local_mcp__* and never mutating/unmarked tools — R1).
+    let ws_srv = crate::workspace::WORKSPACE_SERVER;
+    let lm_srv = crate::workspace::LOCAL_MCP_SERVER;
     let with = h.with_session_meta_for(
         obj! { "cwd" => "/tmp" },
-        &obj! { "names" => arr!["workspace", "local_mcp"] },
+        &obj! { "names" => arr![ws_srv, lm_srv] },
         Some(&ws_ref),
     );
     assert_eq!(with.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
@@ -1740,11 +1742,26 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     }
     let allow: Vec<&str> = with.at(&["_meta", "claudeCode", "options", "settings", "permissions", "allow"])
         .items().iter().filter_map(|v| v.as_str()).collect();
-    for r in ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep", "mcp__workspace__ReadSkill", "mcp__local_mcp__db__query"] {
-        assert!(allow.contains(&r), "missing {} in {:?}", r, allow);
+    let expected_allow = [
+        format!("mcp__{}__Read", ws_srv),
+        format!("mcp__{}__Glob", ws_srv),
+        format!("mcp__{}__Grep", ws_srv),
+        format!("mcp__{}__ReadSkill", ws_srv),
+        format!("mcp__{}__db__query", lm_srv),
+    ];
+    for r in &expected_allow {
+        assert!(allow.contains(&r.as_str()), "missing {} in {:?}", r, allow);
     }
-    for forbidden in ["mcp__workspace__*", "mcp__local_mcp__*", "mcp__local_mcp__db__drop_table", "mcp__local_mcp__db__exec", "mcp__local_mcp__db__wild*"] {
-        assert!(!allow.contains(&forbidden), "forbidden rule {} in {:?}", forbidden, allow);
+    let forbidden = [
+        format!("mcp__{}__*", ws_srv),
+        "mcp__workspace__*".to_string(),
+        format!("mcp__{}__*", lm_srv),
+        format!("mcp__{}__db__drop_table", lm_srv),
+        format!("mcp__{}__db__exec", lm_srv),
+        format!("mcp__{}__db__wild*", lm_srv),
+    ];
+    for f in &forbidden {
+        assert!(!allow.contains(&f.as_str()), "forbidden rule {} in {:?}", f, allow);
     }
 }
 
@@ -1809,7 +1826,7 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
                 "toolCallId" => format!("claude-{}", rpc_id),
                 "name" => tool_name,
                 "kind" => "execute",
-                "_meta" => obj! { "claudeCode" => obj! { "toolName" => tool_name, "mcpServer" => obj! { "name" => server } } },
+                "_meta" => obj! { "claudeCode" => obj! { "toolName" => tool_name, "mcpServer" => obj! { "name" => server, "source" => "dynamic" } } },
             },
             "options" => arr![
                 obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
@@ -1819,10 +1836,19 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
         });
     };
 
-    // Exercise both servers: `workspace` (Bash) and `local_mcp` (db__write).
+    let ws_srv = crate::workspace::WORKSPACE_SERVER;
+    let lm_srv = crate::workspace::LOCAL_MCP_SERVER;
+    let ws_bash_mcp = format!("mcp__{}__Bash", ws_srv);
+    let ws_write_mcp = format!("mcp__{}__Write", ws_srv);
+    let ws_bash_key = format!("{}:Bash", ws_srv);
+    let ws_write_key = format!("{}:Write", ws_srv);
+    let lm_write_mcp = format!("mcp__{}__db__write", lm_srv);
+    let lm_write_key = format!("{}:db__write", lm_srv);
+
+    // Exercise both servers: `leash_workspace` (Bash) and `local_mcp` (db__write).
     for (srv, mcp_name, tool_key, base_id) in [
-        ("workspace", "mcp__workspace__Bash", "workspace:Bash", 100u64),
-        ("local_mcp", "mcp__local_mcp__db__write", "local_mcp:db__write", 200u64),
+        (ws_srv, ws_bash_mcp.as_str(), ws_bash_key.as_str(), 100u64),
+        (lm_srv, lm_write_mcp.as_str(), lm_write_key.as_str(), 200u64),
     ] {
         h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
         let make_tc = |tag: &str| obj! {
@@ -1893,11 +1919,11 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
 
         // 5b) acceptEdits: edit (Write) allows at gate & shows Claude card when Claude asks; execute defers to bridge gate.
         h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "acceptEdits" }).unwrap();
-        if srv == "workspace" {
+        if srv == ws_srv {
             let write_tc = obj! { "toolCallId" => "ws-ae-w", "name" => "Write", "title" => "Write x.txt", "kind" => "edit", "status" => "pending", "rawInput" => obj! {} };
-            assert_eq!(h.request_tool_permission(&sid, "workspace:Write", write_tc, &Cancel::new()), Ok(PermissionDecision::Allow));
+            assert_eq!(h.request_tool_permission(&sid, &ws_write_key, write_tc, &Cancel::new()), Ok(PermissionDecision::Allow));
             assert_eq!(p.ops("request").len(), seen);
-            harness_req(base_id + 16, "workspace", "mcp__workspace__Write");
+            harness_req(base_id + 16, ws_srv, &ws_write_mcp);
             let req_ae = wait_new_request(&p, &mut seen);
             h.reply(Some(&p.client), req_ae.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
         }
@@ -1939,6 +1965,49 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
             assert!(matches!(h.request_tool_permission(&sid, tool_key, make_tc("always-blocked"), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
         }
     }
+
+    // 8) T2: non-"dynamic" mcpServer.source (e.g. a user's own config server sharing the name) must NOT be answered silently.
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
+    h.on_agent_request(Value::from(301u64), "session/request_permission", obj! {
+        "sessionId" => sid.as_str(),
+        "toolCall" => obj! {
+            "toolCallId" => "user-srv-1",
+            "name" => lm_write_mcp.as_str(),
+            "kind" => "execute",
+            "_meta" => obj! { "claudeCode" => obj! { "toolName" => lm_write_mcp.as_str(), "mcpServer" => obj! { "name" => lm_srv, "source" => "user" } } },
+        },
+        "options" => arr![
+            obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+            obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+        ],
+    });
+    let req_user_src = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req_user_src.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    // 9) T3: without mcpServer metadata, unknown tool names matching a prefix (e.g. a user server `leash_workspace_x`)
+    // must NOT be answered silently, while known workspace tool names still defer to the bridge gate.
+    let spoof_ws = format!("mcp_{}_x_evil", ws_srv);
+    h.on_agent_request(Value::from(302u64), "session/request_permission", obj! {
+        "sessionId" => sid.as_str(),
+        "toolCall" => obj! { "toolCallId" => "spoof-1", "name" => spoof_ws.as_str(), "kind" => "execute" },
+        "options" => arr![
+            obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+            obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+        ],
+    });
+    let req_spoof = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req_spoof.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    let known_unattributed = format!("mcp_{}_Bash", ws_srv);
+    h.on_agent_request(Value::from(303u64), "session/request_permission", obj! {
+        "sessionId" => sid.as_str(),
+        "toolCall" => obj! { "toolCallId" => "known-unattr", "name" => known_unattributed.as_str(), "kind" => "execute" },
+        "options" => arr![
+            obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+            obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+        ],
+    });
+    assert_eq!(p.ops("request").len(), seen, "known unattributed workspace tool in default mode defers to bridge gate");
 
     h.stop();
     let _ = std::fs::remove_dir_all(&tmp);

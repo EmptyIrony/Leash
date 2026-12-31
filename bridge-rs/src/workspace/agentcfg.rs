@@ -10,7 +10,7 @@ use crate::json::Value;
 use crate::platform::{self, Platform};
 
 /// The paragraph every agent gets (the reference appendix in docs/remote-workspace.md).
-pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `workspace` MCP server. Your local working directory on the bridge host does NOT contain the user's remote workspace files. Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
+pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `leash_workspace` MCP server. Your local working directory on the bridge host does NOT contain the user's remote workspace files. Always use the `leash_workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
 
 /// Claude Code's built-in tools that would act on the local machine instead of the remote workspace.
 pub const CLAUDE_CONFLICTING_TOOLS: [&str; 10] = [
@@ -23,13 +23,13 @@ pub fn claude_disallowed_tools() -> Vec<String> { CLAUDE_CONFLICTING_TOOLS.iter(
 /// Claude Code's MCP permission rules for the remote workspace server: allow only the read-only tools so Claude's
 /// own Auto mode classifier still evaluates mutating tools (`Write`, `Edit`, `Bash`).
 pub const CLAUDE_WORKSPACE_ALLOW_RULES: [&str; 4] = [
-    "mcp__workspace__Read",
-    "mcp__workspace__Glob",
-    "mcp__workspace__Grep",
-    "mcp__workspace__ReadSkill",
+    "mcp__leash_workspace__Read",
+    "mcp__leash_workspace__Glob",
+    "mcp__leash_workspace__Grep",
+    "mcp__leash_workspace__ReadSkill",
 ];
 
-/// The Claude Code settings fragment (`{"permissions": {"allow": ["mcp__workspace__Read", ...]}}`),
+/// The Claude Code settings fragment (`{"permissions": {"allow": ["mcp__leash_workspace__Read", ...]}}`),
 /// for a session's `_meta.claudeCode.options.settings`. (`disallowedTools` is an SDK option on
 /// `_meta.claudeCode.options`, not a settings key.)
 pub fn claude_settings_fragment() -> Value {
@@ -55,7 +55,7 @@ pub fn antigravity_agent_markdown(name: &str) -> String {
 /// gets an explicit sentence to route file and shell work through `workspace` (with an empty stub as its local cwd).
 pub fn prompt_appendix_for(agent_id: &str) -> String {
     if agent_id.to_ascii_lowercase().contains("codex") {
-        format!("{} Do not use local file or shell tools for the project: run every file and shell operation through the `workspace` MCP tools instead.", PROMPT_APPENDIX)
+        format!("{} Do not use local file or shell tools for the project: run every file and shell operation through the `{}` MCP tools instead.", PROMPT_APPENDIX, WORKSPACE_SERVER)
     } else {
         PROMPT_APPENDIX.to_string()
     }

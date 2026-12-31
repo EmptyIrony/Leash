@@ -282,6 +282,11 @@ impl WorkspacePeers {
             .local_mcp_read_only.get(&(peer_id.to_string(), prefixed_tool.to_string())).copied().unwrap_or(false)
     }
 
+    pub fn is_known_local_mcp_tool(&self, peer_id: &str, prefixed_tool: &str) -> bool {
+        self.st.lock().unwrap_or_else(|p| p.into_inner())
+            .local_mcp_read_only.contains_key(&(peer_id.to_string(), prefixed_tool.to_string()))
+    }
+
     /// Exact Claude `permissions.allow` rules for `local_mcp` tools marked `readOnlyHint: true` on `ws`'s peer.
     /// Never emits a wildcard (and skips any tool name containing `*` or `?`), so mutating local MCP tools always go
     /// through Claude's Auto mode classifier and the bridge gate.
@@ -502,9 +507,9 @@ pub fn peer_workspace_instructions(
     let mut s = format!(
         "This conversation is attached to the user's local desktop workspace on \"{}\" ({}) at root directory `{}`.\n\
          All project files, git repositories, builds, and tests live on that computer — NOT on the bridge/container host.\n\
-         Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) for file operations and commands. \
+         Always use the `{}` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) for file operations and commands. \
          Paths are resolved relative to `{}` (or absolute paths within it). Do not attempt to access the bridge host's local filesystem for project files.",
-        peer_name, platform, root, root
+        peer_name, platform, root, super::WORKSPACE_SERVER, root
     );
     if !skills.is_empty() {
         s.push_str("\n\nAvailable local Skills on this desktop (call `ReadSkill` with the skill `name` to load full instructions when relevant):");

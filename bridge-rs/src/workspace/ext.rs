@@ -44,6 +44,9 @@ pub struct WorkspaceExtension {
 /// is gated, so a new tool cannot slip through ungated by default.
 pub(crate) fn is_read_only_tool(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill") }
 
+/// Known mutating tools served by `WORKSPACE_SERVER` (used to validate unattributed `mcp_<server>_<tool>` names).
+pub(crate) fn is_known_mutating_tool(tool: &str) -> bool { matches!(tool, "Write" | "Edit" | "Bash") }
+
 fn clip_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max { return s.to_string(); }
     let mut out: String = s.chars().take(max).collect();

@@ -117,7 +117,7 @@ pub struct Session {
     pub unlisted: Option<Unlisted>,
     pub synth_user_text: String,
     pub auto_approve: bool,
-    /// Tool keys (`workspace:Write`, `local_mcp:db__write`, …) the user chose `allow_always` for in this conversation.
+    /// Tool keys (`leash_workspace:Write`, `local_mcp:db__write`, …) the user chose `allow_always` for in this conversation.
     pub allowed_tools: HashSet<String>,
     pub queue: Vec<QueueItem>,
     /// the queue outlived a rewind: what the user writes in place of the undone message goes before it
