@@ -13,7 +13,7 @@ use crate::protocol::{
 };
 use std::collections::HashSet;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -22,7 +22,8 @@ const MAX_FILES: usize = 100;
 /// Files that import files, as deep as Claude Code goes.
 const MAX_DEPTH: usize = 5;
 const MAX_NAME: usize = 200;
-const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
+/// Room for the index of a large repository.
+const MAX_OUTPUT: u64 = 32 * 1024 * 1024;
 
 pub(super) fn gather(root: &Path, home: &Path, a: &WorkspaceContextArgs) -> WorkspaceContext {
     let (files, omitted) = instruction_files(root, home, a);
@@ -185,14 +186,23 @@ fn system() -> String {
 
 /// What a program writes when it ends well and in time. `env` sets variables, or takes them away.
 pub(super) fn output(program: &str, args: &[&str], dir: &Path, env: &[(&str, Option<&str>)], limit: Duration) -> Option<String> {
+    answer(program, args, dir, env, None, limit)
+}
+
+/// The same for a program that is told something.
+pub(super) fn answer(program: &str, args: &[&str], dir: &Path, env: &[(&str, Option<&str>)], input: Option<String>, limit: Duration) -> Option<String> {
     let mut c = Command::new(program);
-    c.args(args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.args(args).current_dir(dir).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::null());
     for (name, value) in env {
         match value { Some(v) => c.env(name, v), None => c.env_remove(name) };
     }
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); }
     let mut child = c.spawn().ok()?;
+    if let (Some(mut to), Some(text)) = (child.stdin.take(), input) {
+        // beside the reading: a program that is not read from stops reading
+        std::thread::spawn(move || { let _ = to.write_all(text.as_bytes()); });
+    }
     let out = child.stdout.take()?;
     let reading = std::thread::spawn(move || {
         let mut bytes = Vec::new();

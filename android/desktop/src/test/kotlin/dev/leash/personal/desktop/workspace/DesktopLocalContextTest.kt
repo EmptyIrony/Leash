@@ -161,7 +161,9 @@ class DesktopLocalContextTest {
         git("init", "-q", "-b", "trunk")
         val config = Files.readString(project.resolve(".git/config"))
         assertEquals("trunk", state()?.branch)
-        for (more in listOf("[include]\n\tpath = //host.invalid/x", "[core]\n\texcludesFile = //host.invalid/x", "[core]\n\tworktree = //host.invalid/x", "[core]\n\tworktree = ../..")) {
+        for (more in listOf("[include]\n\tpath = //host.invalid/x", "[core]\n\texcludesFile = //host.invalid/x", "[core]\n\tworktree = //host.invalid/x", "[core]\n\tworktree = ../..",
+            "[diff]\n\torderFile = //host.invalid/x", "[some \"thing\"]\n\tnew = \"\\\\\\\\host.invalid\\\\x\"", "[commit]\n\ttemplate = :(optional)//host.invalid/x",
+        )) {
             put("up/proj/.git/config" to "$config$more\n")
             assertNull(more, state())
         }
@@ -174,6 +176,65 @@ class DesktopLocalContextTest {
         project.resolve(".git").toFile().deleteRecursively()
         put("up/proj/.git" to "gitdir: //host.invalid/git")
         assertNull("gitdir", state())
+    }
+
+    /** git waits for ever when it opens a pipe that nobody writes to. */
+    @Test fun aSettingOfTheRepositorySendsGitNowhere() {
+        put("up/proj/a.txt" to "a")
+        git("init", "-q", "-b", "trunk")
+        git("add", ".")
+        git("commit", "-q", "-m", "first")
+        put("up/proj/a.txt" to "changed")
+        val pipe = top.resolve("pipe")
+        if (runCatching { ProcessBuilder("mkfifo", pipe.toString()).start().waitFor() }.getOrNull() == 0) {
+            git("config", "diff.orderFile", pipe.toString())
+            assertEquals(listOf(" M a.txt"), state()?.status)
+        }
+        git("config", "remote.origin.url", "//host.invalid/share/x.git")
+        git("config", "url.//host.invalid/share/.insteadOf", "x:")
+        assertEquals("an address is only that", listOf(" M a.txt"), state()?.status)
+        git("config", "lfs.storage", top.resolve("lfs").toString())
+        assertEquals("git-lfs would write there", listOf("trunk", null), state().let { listOf(it?.branch, it?.status) })
+    }
+
+    @Test fun theGitOfANestedFolderDoesNotLeadAway() {
+        put("other/b.txt" to "b", "up/proj/a.txt" to "a", "up/proj/.gitignore" to "/ignored/\n")
+        fun inOther(vararg args: String) = ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid") + args)
+            .directory(top.resolve("other").toFile()).start().waitFor()
+        inOther("init", "-q", "-b", "trunk")
+        inOther("add", ".")
+        inOther("commit", "-q", "-m", "other")
+        git("init", "-q", "-b", "trunk")
+        git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", "../../other", "deep/sub")
+        git("add", ".")
+        git("commit", "-q", "-m", "first")
+        put("up/proj/new/x.txt" to "")
+        assertEquals("an ordinary submodule costs nothing", listOf("?? new/"), state()?.status)
+        assertEquals("too many folders to know them", emptyList<String>(), DesktopLocalGitState.read(project, top.resolve("home"), maxFolders = 1)?.status)
+
+        val away = "gitdir: //host.invalid/git"
+        put("up/proj/ignored/x/.git" to away)
+        assertEquals("git does not go there", listOf("?? new/"), state()?.status)
+        put("up/proj/new/.git" to away)
+        assertEquals(listOf("trunk", null, 1), state().let { listOf(it?.branch, it?.status, it?.commits?.size) })
+        Files.delete(project.resolve("new/.git"))
+        put("up/proj/new/.git/HEAD" to "ref: refs/heads/x", "up/proj/new/.git/commondir" to "//host.invalid/git")
+        assertNull("the folder names another one", state()!!.status)
+        project.resolve("new").toFile().deleteRecursively()
+        assertEquals(emptyList<String>(), state()?.status)
+        put("up/proj/deep/sub/.git" to away)
+        assertNull("a submodule", state()!!.status)
+        assertNull("also with too many folders", DesktopLocalGitState.read(project, top.resolve("home"), maxFolders = 1)!!.status)
+    }
+
+    @Test fun whereJavaMisreadsLinksNoneIsTakenAmongGitsFiles() {
+        put("up/proj/a.txt" to "a")
+        git("init", "-q", "-b", "trunk")
+        // so Java gives on Windows what is \??\unc\host.invalid\share
+        assumeTrue("Windows lets only some users make links", runCatching { Files.createSymbolicLink(project.resolve(".git/refs/x"), Path.of("unc/host.invalid/share")) }.isSuccess)
+        assertNull(DesktopLocalGitState.read(project, top.resolve("home"), links = false))
+        Files.delete(project.resolve(".git/refs/x"))
+        assertEquals("trunk", DesktopLocalGitState.read(project, top.resolve("home"), links = false)?.branch)
     }
 
     @Test fun theStateOfAWorktree() {
