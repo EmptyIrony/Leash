@@ -3,6 +3,7 @@ package dev.leash.personal.desktop.chat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,8 @@ import dev.leash.personal.core.protocol.UndoKind
 import dev.leash.personal.core.workspaceOf
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.projects.LocalProjectThreads
+import dev.leash.personal.desktop.projects.projectThreadCapsuleAnchor
 import dev.leash.personal.desktop.res.chatd_btw_command_hint
 import dev.leash.personal.desktop.res.chatd_btw_full
 import dev.leash.personal.desktop.res.chatd_btw_status
@@ -231,6 +234,10 @@ internal fun DesktopChatView(
     fun pickFiles() { takeFiles(DesktopAttachmentLoader.pickFiles(chooseTitle)) }
 
     var pinned by remember(sessionId) { mutableStateOf(true) }
+    val projectThreads = LocalProjectThreads.current
+    LaunchedEffect(projectThreads, pinned) {
+        projectThreads?.reportTranscriptPinned(pinned)
+    }
     var scrollToEndTick by remember(sessionId) { mutableIntStateOf(0) }
     val listState = remember(sessionId) { androidx.compose.foundation.lazy.LazyListState() }
 
@@ -396,7 +403,9 @@ internal fun DesktopChatView(
                         cs.requestFocus()
                     }
                 }
-                LiveTelemetryPill(store = store, composerFocused = cs.focused, trayVisible = trayVisible, settleTick = cs.settleTick, onTap = { telemetryOpen = true })
+                Box(Modifier.projectThreadCapsuleAnchor(sessionId)) {
+                    LiveTelemetryPill(store = store, composerFocused = cs.focused, trayVisible = trayVisible, settleTick = cs.settleTick, onTap = { telemetryOpen = true })
+                }
                 val promptSuggestion = store.promptSuggestions.firstOrNull()?.takeIf { composerEnabled && !running && !trayVisible && queued.isEmpty() }
                 DesktopComposer(
                     store = store, cs = cs, placeholder = placeholder, kind = kind, enabled = canWrite, canSend = canSend,

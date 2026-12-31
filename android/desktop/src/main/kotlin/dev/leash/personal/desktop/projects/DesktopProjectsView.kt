@@ -31,6 +31,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -306,53 +312,99 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
         ToolbarIconButton(Icons.Outlined.Archive, stringResource(Res.string.proj_archive)) { askArchive = true }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val paneWidth = (maxWidth - 460.dp).coerceIn(300.dp, 440.dp).coerceAtMost(maxWidth * 0.48f).coerceAtLeast(300.dp)
-        Row(Modifier.fillMaxSize()) {
-            // Left: Coordinator live chat
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                val sid = project.coordinator.sessionId
-                if (sid != null) {
-                    DesktopChatView(
-                        sessionId = sid,
-                        primary = false,
-                        openSession = { nav.openConversation(it) },
-                        modifier = Modifier.fillMaxSize(),
+    val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
+    val density = LocalDensity.current.density
+    val threads = remember(scope) { DesktopProjectThreads(scope) }
+
+    LaunchedEffect(project, drafts.tab, drafts.openTaskId, reduced) {
+        threads.updateWorkspaceContext(
+            project = project,
+            tab = drafts.tab,
+            openTaskId = drafts.openTaskId,
+            reduceMotion = reduced,
+        )
+    }
+
+    DisposableEffect(shell.model, threads) {
+        val prevBoard = shell.model.onLiveBoardTasksAdded
+        val prevEvents = shell.model.onLiveProjectEvents
+        shell.model.onLiveBoardTasksAdded = { pid, ids, p ->
+            prevBoard?.invoke(pid, ids, p)
+            threads.onLiveBoardTasks(pid, ids, p)
+        }
+        shell.model.onLiveProjectEvents = { sid, mid, evs ->
+            prevEvents?.invoke(sid, mid, evs)
+            threads.onLiveReturn(sid, mid, evs)
+        }
+        onDispose {
+            shell.model.onLiveBoardTasksAdded = prevBoard
+            shell.model.onLiveProjectEvents = prevEvents
+            threads.interrupt()
+        }
+    }
+
+    CompositionLocalProvider(LocalProjectThreads provides threads) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    threads.updateStageMetrics(
+                        originInRootPx = coords.positionInRoot(),
+                        widthPx = coords.size.width.toFloat(),
+                        heightPx = coords.size.height.toFloat(),
+                        density = density,
                     )
-                } else {
-                    Column(
-                        Modifier.fillMaxSize().padding(32.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        val err = project.coordinator.error?.text
-                        if (err != null) {
-                            Text(err, style = DeskType.of(13f), color = c.danger)
-                            Spacer(Modifier.height(12.dp))
-                            DeskButton(
-                                stringResource(Res.string.proj_coordinator_retry),
-                                { act { shell.model.resumeProject(project.id) } },
-                                style = DeskButtonStyle.Secondary,
-                            )
-                        } else {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = c.accent)
-                            Spacer(Modifier.height(10.dp))
-                            Text(stringResource(Res.string.proj_coordinator_starting), style = DeskType.of(13f), color = c.textSecondary)
+                },
+        ) {
+            val paneWidth = (maxWidth - 460.dp).coerceIn(300.dp, 440.dp).coerceAtMost(maxWidth * 0.48f).coerceAtLeast(300.dp)
+            Row(Modifier.fillMaxSize()) {
+                // Left: Coordinator live chat
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    val sid = project.coordinator.sessionId
+                    if (sid != null) {
+                        DesktopChatView(
+                            sessionId = sid,
+                            primary = false,
+                            openSession = { nav.openConversation(it) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxSize().padding(32.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            val err = project.coordinator.error?.text
+                            if (err != null) {
+                                Text(err, style = DeskType.of(13f), color = c.danger)
+                                Spacer(Modifier.height(12.dp))
+                                DeskButton(
+                                    stringResource(Res.string.proj_coordinator_retry),
+                                    { act { shell.model.resumeProject(project.id) } },
+                                    style = DeskButtonStyle.Secondary,
+                                )
+                            } else {
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = c.accent)
+                                Spacer(Modifier.height(10.dp))
+                                Text(stringResource(Res.string.proj_coordinator_starting), style = DeskType.of(13f), color = c.textSecondary)
+                            }
                         }
                     }
                 }
+
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Desk.colors.hairline))
+
+                // Right: Mac-style Tasks / Notes / Reports pane
+                DesktopProjectPane(
+                    project = project,
+                    drafts = drafts,
+                    actionError = actionError,
+                    onError = { actionError = it },
+                    modifier = Modifier.width(paneWidth),
+                )
             }
-
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Desk.colors.hairline))
-
-            // Right: Mac-style Tasks / Notes / Reports pane
-            DesktopProjectPane(
-                project = project,
-                drafts = drafts,
-                actionError = actionError,
-                onError = { actionError = it },
-                modifier = Modifier.width(paneWidth),
-            )
+            // Click-through Variant A flight canvas (zero redraws & zero composition when idle)
+            DesktopProjectThreadCanvas(threads = threads)
         }
     }
 

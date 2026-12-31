@@ -45,6 +45,8 @@ import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.protocol.ProjectNoteKind
+import dev.leash.personal.desktop.projects.projectThreadCardEntrance
+import dev.leash.personal.desktop.projects.projectThreadThinkingAnchor
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.chatd_continue_turn
 import dev.leash.personal.desktop.res.chatd_empty_agent
@@ -259,19 +261,25 @@ internal fun DesktopTranscript(
                 val fork: (() -> Unit)? = if (canForkBase && !liveTail && item is DisplayItem.Answer) {
                     { onForkAnswer(item.item.firstSeq, item.item.messageId) }
                 } else null
-                Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout())) {
+                val thinkingAnchor = if (liveTail && (item is DisplayItem.Activity || item is DisplayItem.Thought)) {
+                    Modifier.projectThreadThinkingAnchor()
+                } else Modifier
+                Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout()).then(thinkingAnchor)) {
                     Column {
-                        if (projectNote != null && item is DisplayItem.User) {
+                        if (projectNote != null) {
+                            val userItem = (item as DisplayItem.User).item
                             val projects = state.projectsBoard?.projects.orEmpty()
                             ProjectNoteRow(
-                                item = item.item,
+                                item = userItem,
                                 note = projectNote,
                                 canOpenTask = { tid -> projects.any { p -> p.tasks.any { it.id == tid } } },
                                 onOpenTask = { tid ->
                                     val owner = projects.firstOrNull { p -> p.tasks.any { it.id == tid } }
                                     if (owner != null) onOpenProjectTask(owner.id, tid)
                                 },
-                                modifier = Modifier.padding(top = if (idx == 0) 0.dp else 12.dp),
+                                modifier = Modifier
+                                    .padding(top = if (idx == 0) 0.dp else 12.dp)
+                                    .projectThreadCardEntrance(userItem.id),
                             )
                         } else {
                             DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
