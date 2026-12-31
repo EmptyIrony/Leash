@@ -1,7 +1,8 @@
 import Foundation
 
 /// Brings along what the app kept while it was sandboxed. Until 2026 Leash for Mac ran in the App Sandbox, and its home was
-/// `~/Library/Containers/<bundle id>/Data`; since then it lives in the user's own home folder.
+/// `~/Library/Containers/<bundle id>/Data`; since then it lives in the user's own home folder, with its files in a folder
+/// named after the bundle id (see `AppFolder`).
 ///
 /// Runs before anything else reads a preference or a file, and until it is complete. It only copies: the container stays as it is, so the
 /// old version still works. The Keychain needs nothing: both versions use the login keychain (see `Keychain`), which is
@@ -32,8 +33,7 @@ struct MacContainerMigration {
 
     /// The old home: the container's `Data`.
     let container: String
-    let home: String
-    let bundleId: String
+    let home: MacLocalHome
     let otherCopyIsOpen: () -> Bool
     /// The app's own preferences, without the system-wide ones.
     let preferences: () -> [String: Any]
@@ -94,23 +94,25 @@ struct MacContainerMigration {
         case .everything: break
         case .messages: try copyOutbox()
         case .tailscale: try copyTailscale()
-        case .files: try fill("Library/Application Support/Leash")
-        case .workspace: try fill(".leash/desktop-workspace.json")
-        case .windows: try fill("Library/Saved Application State/\(bundleId).savedState")
+        case .files: try fill(from: container + "/Library/Application Support/Leash", to: home.supportPath)
+        case .workspace: try fill(from: container + "/.leash/desktop-workspace.json", to: home.configPath)
+        case .windows:
+            let state = "Library/Saved Application State/\(home.bundleId).savedState"
+            try fill(from: "\(container)/\(state)", to: "\(home.path)/\(state)")
         case .preferences: try copyPreferences(keepsOwn: keepsOwn)
         }
     }
 
     // MARK: preferences
 
-    private var preferencesFile: String { "Library/Preferences/\(bundleId).plist" }
+    private var preferencesFile: String { "Library/Preferences/\(home.bundleId).plist" }
 
     /// Where both homes have a value, the container's wins: that is the app the user has used until now, and an unsandboxed
     /// build before this one was a developer's. Unless this home's preferences are of an app that was set up (it has a
     /// bridge address) and are the newer ones.
     private func ownPreferencesCount() -> Bool {
         let inUse = !((preferences()["host"] as? String) ?? "").isEmpty && state["developer"] == nil
-        return inUse && changed("\(home)/\(preferencesFile)") > changed("\(container)/\(preferencesFile)")
+        return inUse && changed("\(home.path)/\(preferencesFile)") > changed("\(container)/\(preferencesFile)")
     }
 
     /// What is only in the container is taken in any case.
@@ -134,7 +136,7 @@ struct MacContainerMigration {
 
     /// Before they are replaced. What an earlier run kept is the original.
     private func keep(_ values: [String: Any]) throws {
-        let folder = home + "/Library/Application Support/Leash"
+        let folder = home.supportPath
         let file = folder + "/preferences-before-migration.plist"
         let kept = MacPath.hasEntry(file) ? try dictionary(file) : [:]
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -156,9 +158,7 @@ struct MacContainerMigration {
 
     // MARK: files
 
-    /// Copies what is not there yet, at the same place in the new home. Nothing is written over, and no link is followed.
-    private func fill(_ path: String) throws { try fill(from: "\(container)/\(path)", to: "\(home)/\(path)") }
-
+    /// Copies what is not there yet. Nothing is written over, and no link is followed.
     private func fill(from: String, to: String) throws {
         var info = stat()
         guard lstat(from, &info) == 0 else { return }
@@ -185,17 +185,16 @@ struct MacContainerMigration {
 
     /// The node's folder whole or not at all: files of two nodes together are none.
     private func copyTailscale() throws {
-        let folder = "Library/Application Support/Tailnet"
-        guard MacPath.isFolder("\(container)/\(folder)") else { return }
-        rmdir("\(home)/\(folder)")   // only an empty one goes
-        guard !MacPath.hasEntry("\(home)/\(folder)") else { return }
-        try copy("\(container)/\(folder)", "\(home)/\(folder)")
+        let (from, to) = (container + "/Library/Application Support/Tailnet", home.supportPath + "/Tailnet")
+        guard MacPath.isFolder(from) else { return }
+        rmdir(to)   // only an empty one goes
+        guard !MacPath.hasEntry(to) else { return }
+        try copy(from, to)
     }
 
     /// The attachments first, then the index that names them. With messages waiting on both sides, both are kept.
     private func copyOutbox() throws {
-        let folder = "Library/Application Support/Outbox"
-        let (from, to) = ("\(container)/\(folder)", "\(home)/\(folder)")
+        let (from, to) = (container + "/Library/Application Support/Outbox", home.supportPath + "/Outbox")
         guard MacPath.isFolder(from) else { return }
         for name in try FileManager.default.contentsOfDirectory(atPath: from) where name != "outbox.json" {
             try fill(from: "\(from)/\(name)", to: "\(to)/\(name)")

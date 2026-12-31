@@ -18,6 +18,8 @@ final class MacLocalWorkspaceController {
     /// The settings file could not be read. `aside`: where it was put; nil when it is still there, and nothing is saved.
     private(set) var damagedConfig: (aside: String?, found: Bool) = (nil, false)
 
+    var configPath: String { home.configPath }
+
     @ObservationIgnored private let home: MacLocalHome
     @ObservationIgnored private let path: MacToolPath
     @ObservationIgnored private let mcp: MacLocalMcpManager

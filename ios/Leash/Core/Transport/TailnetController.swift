@@ -7,7 +7,7 @@ import Observation
 /// and AppModel stops it when Leash has no reason to run (not on screen, no Live Activity keep-alive, no work).
 ///
 /// The auth key and the control URL live in the Keychain and are never logged; the node's identity lives in
-/// Application Support/Tailnet (excluded from backups), so the key is only needed until the node is registered.
+/// `AppFolder`/Tailnet (excluded from backups), so the key is only needed until the node is registered.
 @Observable
 @MainActor
 final class TailnetController {
@@ -242,10 +242,9 @@ final class TailnetController {
         }
     }
 
-    /// Application Support/Tailnet, excluded from backups (the node's identity must not move to another device).
+    /// `AppFolder`/Tailnet, excluded from backups (the node's identity must not move to another device).
     private static func stateDirectory() throws -> URL {
-        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var url = base.appendingPathComponent("Tailnet", isDirectory: true)
+        var url = try AppFolder.support().appendingPathComponent("Tailnet", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

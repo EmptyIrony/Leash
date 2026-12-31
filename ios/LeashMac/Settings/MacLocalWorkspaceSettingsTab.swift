@@ -152,7 +152,7 @@ struct MacLocalWorkspaceSettingsTab: View {
             if let aside = workspace.damagedConfig.aside {
                 Text("These settings could not be read and start afresh. The old file is \(aside).")
             } else {
-                Text("These settings could not be read. Changes are not saved until the file ~/.leash/desktop-workspace.json is repaired or removed.")
+                Text("These settings could not be read. Changes are not saved until this file is repaired or removed: \(workspace.configPath)")
             }
         }
         .font(.caption)

@@ -9,10 +9,11 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
     /// The app is killed before it has written this many preferences more.
     private var writesLeft = Int.max
     private var container: String { home.path + "/Library/Containers/\(id)/Data" }
-    private var support: String { home.path + "/Library/Application Support" }
+    private var support: String { newHome.supportPath }
+    private var newHome: MacLocalHome { MacLocalHome(path: home.path, bundleId: id) }
 
     private var migration: MacContainerMigration {
-        MacContainerMigration(container: container, home: home.path, bundleId: id, otherCopyIsOpen: { self.otherCopyIsOpen },
+        MacContainerMigration(container: container, home: newHome, otherCopyIsOpen: { self.otherCopyIsOpen },
                               preferences: { self.preferences },
                               setPreference: { key, value in
                                   self.writesLeft -= 1
@@ -61,10 +62,12 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
         XCTAssertNotNil(preferences["NSWindow Frame main"])
         XCTAssertEqual(try text(support + "/Outbox/outbox.json"), #"[{"id":"m1","text":"unsent"}]"#)
         XCTAssertEqual(try text(support + "/Outbox/blob-1"), "picture")
-        XCTAssertEqual(try text(support + "/Leash/Models/sensevoice-small/model.int8.onnx"), "weights")
-        XCTAssertEqual(try mode(home.configPath), 0o600)
+        XCTAssertEqual(try text(support + "/Models/sensevoice-small/model.int8.onnx"), "weights")
+        XCTAssertEqual(try mode(newHome.configPath), 0o600)
         XCTAssertEqual(try text(home.path + "/Library/Saved Application State/\(id).savedState/windows.plist"), "state")
         XCTAssertFalse(MacPath.hasEntry(home.path + "/Library/Caches"))
+        XCTAssertFalse(MacPath.hasEntry(home.path + "/.leash"), "that is the bridge's")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path + "/Library/Application Support"), [id], "nothing where other copies look")
         XCTAssertEqual(try snapshot(container), before, "the old version finds everything as it was")
 
         // from now on the new home counts
@@ -90,7 +93,7 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
         XCTAssertEqual(migrate(), .moved)
         XCTAssertEqual(preferences["installId"] as? String, "old")
         XCTAssertEqual(preferences["projectsPaneWidth"] as? Int, 520)
-        let backup = support + "/Leash/preferences-before-migration.plist"
+        let backup = support + "/preferences-before-migration.plist"
         let kept = try PropertyListSerialization.propertyList(from: Data(contentsOf: URL(fileURLWithPath: backup)), format: nil) as? [String: Any]
         XCTAssertEqual(kept?["installId"] as? String, "test")
         XCTAssertEqual(kept?.count, 1)
@@ -103,17 +106,17 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
         XCTAssertEqual(migrate(), .moved)
         XCTAssertEqual(preferences["host"] as? String, "100.9.9.9")
         XCTAssertEqual(preferences["installId"] as? String, "old", "a gap is filled")
-        XCTAssertFalse(MacPath.hasEntry(support + "/Leash/preferences-before-migration.plist"))
+        XCTAssertFalse(MacPath.hasEntry(support + "/preferences-before-migration.plist"))
     }
 
     func testMessagesWaitingOnBothSidesAreKept() throws {
         try fillContainer()
         try write(#"[{"id":"m2","text":"newer"}]"#, to: support + "/Outbox/outbox.json")
-        try write("mine", to: support + "/Leash/Models/sensevoice-small/model.int8.onnx")
+        try write("mine", to: support + "/Models/sensevoice-small/model.int8.onnx")
         XCTAssertEqual(migrate(), .moved)
         let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: support + "/Outbox/outbox.json"))) as? [[String: Any]]
         XCTAssertEqual(rows?.compactMap { $0["id"] as? String }, ["m1", "m2"])
-        XCTAssertEqual(try text(support + "/Leash/Models/sensevoice-small/model.int8.onnx"), "mine")
+        XCTAssertEqual(try text(support + "/Models/sensevoice-small/model.int8.onnx"), "mine")
     }
 
     func testWhatTheOldAppSavesWhileItIsOpenComesAlongToo() throws {
@@ -178,7 +181,7 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
             XCTAssertEqual(preferences["host"] as? String, "100.1.2.3", "cut after \(cut)")
             XCTAssertEqual(preferences["port"] as? Int, 8787, "cut after \(cut)")
             XCTAssertEqual(preferences["installId"] as? String, "old", "cut after \(cut)")
-            let backup = try Data(contentsOf: URL(fileURLWithPath: support + "/Leash/preferences-before-migration.plist"))
+            let backup = try Data(contentsOf: URL(fileURLWithPath: support + "/preferences-before-migration.plist"))
             let kept = try PropertyListSerialization.propertyList(from: backup, format: nil) as? [String: Any]
             XCTAssertEqual(kept?["host"] as? String, "old test bridge", "cut after \(cut)")
             XCTAssertEqual(kept?["port"] as? Int, 1, "cut after \(cut)")

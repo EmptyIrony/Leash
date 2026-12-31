@@ -33,10 +33,10 @@ extension MacContainerMigration {
     /// This app's.
     static var own: MacContainerMigration? {
         guard let bundleId = Bundle.main.bundleIdentifier else { return nil }
-        let home = MacLocalHome.user.path
+        let home = MacLocalHome(path: MacLocalHome.user.path, bundleId: bundleId)
         let defaults = UserDefaults.standard
         return MacContainerMigration(
-            container: "\(home)/Library/Containers/\(bundleId)/Data", home: home, bundleId: bundleId,
+            container: "\(home.path)/Library/Containers/\(bundleId)/Data", home: home,
             otherCopyIsOpen: {
                 NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).contains { $0.processIdentifier != getpid() && !$0.isTerminated }
             },

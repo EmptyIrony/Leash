@@ -4,6 +4,7 @@ import Foundation
 /// its own.
 struct MacLocalHome: Hashable, Sendable {
     let path: String
+    var bundleId = AppFolder.name
 
     /// The user's home. A unit test never gets the real one, also when it forgets to bring its own.
     static let user: MacLocalHome = {
@@ -17,8 +18,10 @@ struct MacLocalHome: Hashable, Sendable {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil
     }
 
-    var configPath: String { path + "/.leash/desktop-workspace.json" }
-    /// Where the worktrees of project tasks live: `<project>/<task>`.
+    /// This app's own folder: other copies of Leash have theirs, and the bridge has ~/.leash (see `AppFolder`).
+    var supportPath: String { path + "/Library/Application Support/" + bundleId }
+    var configPath: String { supportPath + "/desktop-workspace.json" }
+    /// Where the worktrees of project tasks live, as on every computer: `<project>/<task>`.
     var worktreesPath: String { path + "/.leash/worktrees" }
 
     func expandTilde(_ raw: String) -> String {

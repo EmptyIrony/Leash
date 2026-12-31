@@ -19100,16 +19100,6 @@
         }
       }
     },
-    "These settings could not be read. Changes are not saved until the file ~/.leash/desktop-workspace.json is repaired or removed.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这些设置无法读取。修复或删除 ~/.leash/desktop-workspace.json 之前，改动不会保存。"
-          }
-        }
-      }
-    },
     "Arguments (one per line)": {
       "localizations": {
         "zh-Hans": {
@@ -19236,6 +19226,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "窗口位置"
+          }
+        }
+      }
+    },
+    "These settings could not be read. Changes are not saved until this file is repaired or removed: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些设置无法读取。修复或删除这个文件之前，改动不会保存：%@"
           }
         }
       }
