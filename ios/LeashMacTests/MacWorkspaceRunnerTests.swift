@@ -47,6 +47,27 @@ final class MacWorkspaceRunnerTests: MacWorkspaceTestCase {
         XCTAssertFalse(try isRunning(marker))
     }
 
+    /// `setsid` is no command on a Mac.
+    private func leavingTheGroup(_ command: String) -> String { "perl -e 'use POSIX; setsid(); exec @ARGV' \(command)" }
+
+    func testTheTimeLimitEndsWhatHasLeftTheGroup() throws {
+        let marker = "sleep 67.\(UInt16.random(in: 1000...9999))"
+        let stubborn = home.path + "/stubborn"
+        try write("#!/bin/sh\ntrap '' TERM\n\(marker)\n\(marker)\n", to: stubborn, mode: 0o755)
+        let done = try within(6) { try run(command("\(leavingTheGroup(stubborn)) >/dev/null 2>&1 & \(leavingTheGroup(marker)) & sleep 60", timeout: 1)) }
+        XCTAssertTrue(done.timedOut)
+        XCTAssertFalse(try isRunning(marker))
+        XCTAssertFalse(try isRunning(stubborn))
+    }
+
+    func testAnMcpServerThatIsDoneTakesWhatLeftItsGroupAlong() throws {
+        let marker = "sleep 68.\(UInt16.random(in: 1000...9999))"
+        let talk = MacProcessRunner.Talk(opening: Data()) { _ in .init(done: true) }
+        _ = try MacProcessRunner.run(command("\(leavingTheGroup(marker)) >/dev/null 2>&1 & sleep 0.3; echo answer; cat"), cancel: MacCancelToken(), talk: talk)
+        for _ in 0..<50 where try isRunning(marker) { usleep(100_000) }
+        XCTAssertFalse(try isRunning(marker))
+    }
+
     func testAChildThatIgnoresSIGTERMIsKilled() throws {
         let marker = "sleep 0.05\(UInt16.random(in: 1000...9999))"
         let done = try within(5) { try run(command("trap '' TERM; echo up; while true; do \(marker); done", timeout: 0.3)) }
@@ -96,7 +117,7 @@ final class MacWorkspaceRunnerTests: MacWorkspaceTestCase {
         let pipes = try (0..<5).map { _ in try MacChildProcess(command("sleep 5"), keepsInput: true) }
         let after = try run(command("ls /dev/fd | wc -l")).stdout.text
         XCTAssertEqual(before, after)
-        for child in pipes { child.signalGroup(SIGKILL); _ = child.reap(within: 2) }
+        for child in pipes { child.signalAll(SIGKILL); _ = child.reap(within: 2) }
     }
 
     func testBlockingWorkLeavesTheSharedThreadsAlone() async throws {

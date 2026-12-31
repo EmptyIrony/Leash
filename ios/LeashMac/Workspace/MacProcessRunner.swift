@@ -6,7 +6,8 @@ import Foundation
 /// - stdout and stderr are read at the same time and kept up to a cap; what comes after it is read and dropped, so a child
 ///   never blocks on a full pipe.
 /// - stdin is /dev/null, or a conversation (`Talk`).
-/// - The child leads a process group of its own. Time limit and cancel end the whole group: SIGTERM, then SIGKILL.
+/// - The child leads a process group of its own. Time limit and cancel end the whole group, and what the child started
+///   outside of it: SIGTERM, then SIGKILL.
 /// - Once the child itself has exited, the call returns, also when something it left in the background holds the pipes.
 ///   That process lives on, and its output is still read (and dropped).
 ///
@@ -72,7 +73,7 @@ enum MacProcessRunner {
                 if cancel.isCancelled { output.cancelled = true } else if exitedAt == nil, time >= deadline { output.timedOut = true }
                 if output.cancelled || output.timedOut {
                     stoppedAt = time
-                    child.signalGroup(SIGTERM)
+                    child.signalAll(SIGTERM)
                 }
             }
             if let stoppedAt {
@@ -103,7 +104,7 @@ enum MacProcessRunner {
         }
 
         // the child is not waited for yet, so its id still names this group and nobody else's
-        if stoppedAt != nil { child.signalGroup(SIGKILL) }
+        if stoppedAt != nil { child.signalAll(SIGKILL) }
         let status = child.reap(within: killGrace)
         if status == nil { output.notes.append("the process did not exit within \(Int(killGrace * 1000)) ms after the kill request") }
         if stoppedAt == nil, let status, status & 0x7f == 0 { output.exitCode = (status >> 8) & 0xff }

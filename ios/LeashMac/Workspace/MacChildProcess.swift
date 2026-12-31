@@ -10,6 +10,7 @@ final class MacChildProcess {
     private(set) var out: Int32?
     private(set) var err: Int32?
     private var reaped = false
+    private var tree: MacProcessTree
 
     enum Source { case out, err }
 
@@ -42,7 +43,7 @@ final class MacChildProcess {
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         for (target, fd) in theirs.enumerated() { posix_spawn_file_actions_adddup2(&actions, fd, Int32(target)) }
-        if let directory = command.directory { posix_spawn_file_actions_addchdir_np(&actions, directory) }
+        if let directory = command.directory { posix_spawn_file_actions_addchdir(&actions, directory) }
 
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -64,6 +65,7 @@ final class MacChildProcess {
         let code = posix_spawn(&child, command.executable, &actions, &attributes, &arguments, &environment)
         guard code == 0 else { throw fail("", code) }
         pid = child
+        tree = MacProcessTree(root: child)
         for fd in mine { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
         if keepsInput {
             // a child that has quit must not take the app with it
@@ -159,9 +161,15 @@ final class MacChildProcess {
         return waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_signo == SIGCHLD
     }
 
-    func signalGroup(_ signal: Int32) {
+    /// Signals its group, and what it started that is in another one.
+    func signalAll(_ signal: Int32) {
         guard !reaped else { return }
-        kill(-pid, signal)
+        // the second time for what was started during the first
+        for _ in 0..<(signal == SIGKILL ? 2 : 1) {
+            tree.look()
+            kill(-pid, signal)
+            tree.signalThoseOutsideTheGroup(signal)
+        }
     }
 
     /// Its wait status; nil when it is still there after `seconds` (then it is waited for in the background).
@@ -186,12 +194,14 @@ final class MacChildProcess {
 
     /// For a child that has said all that was wanted: closes its stdin, and ends what does not leave by itself.
     func endInBackground() {
+        // while what it started can still be told by its parent
+        tree.look()
         letGo()
         Thread.detachNewThread { [self] in
             waitForExit(1)
-            signalGroup(SIGTERM)
+            signalAll(SIGTERM)
             waitForExit(MacProcessRunner.termGrace)
-            signalGroup(SIGKILL)
+            signalAll(SIGKILL)
             _ = reap(within: MacProcessRunner.killGrace)
         }
     }
