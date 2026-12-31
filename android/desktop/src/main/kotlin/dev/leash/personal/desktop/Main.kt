@@ -31,6 +31,7 @@ import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.WindowChrome
 import dev.leash.personal.desktop.app.runShortcut
+import dev.leash.personal.desktop.notify.bringToFront
 import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.desktop.res.Res
@@ -106,10 +107,7 @@ fun main(args: Array<String>) {
         val show: () -> Unit = {
             visible = true
             windowState.isMinimized = false
-            frame[0]?.let { w ->
-                w.toFront()
-                w.requestFocus()
-            }
+            frame[0]?.let(::bringToFront)
         }
         // a notification click or a leash:// link brings the window back even from the tray, where its content does not
         // recompose; DesktopRoot then opens the conversation

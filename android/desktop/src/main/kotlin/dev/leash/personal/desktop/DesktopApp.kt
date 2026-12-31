@@ -7,6 +7,7 @@ import dev.leash.personal.core.DemoBridge
 import dev.leash.personal.core.FileOutboxStore
 import dev.leash.personal.core.InMemoryOutboxStore
 import dev.leash.personal.core.InMemorySettingsStore
+import dev.leash.personal.core.LeashLink
 import dev.leash.personal.core.OkHttpTransport
 import dev.leash.personal.core.Settings
 import dev.leash.personal.core.SettingsStore
@@ -46,7 +47,7 @@ fun desktopModel(scope: CoroutineScope, settings: SettingsStore, hooks: AppHooks
  * Owns the one app-scoped model and the window's [shell], on the Swing thread. [demo] (`--demo`) runs on the demo bridge with
  * settings and window preferences kept in memory, so a demo session never touches the real settings.json or desktop.json.
  */
-class DesktopApp(demo: Boolean) {
+class DesktopApp(private val demo: Boolean) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val hooks = DesktopHooks(scope)
     val model: AppModel = desktopModel(
@@ -60,6 +61,9 @@ class DesktopApp(demo: Boolean) {
     private val network = NetworkWatcher(scope, onChange = { model.networkChanged() })
 
     fun start() {
+        hooks.start(if (demo) null else FileSettingsStore.settingsFile().toFile().parentFile) { link ->
+            if (link is LeashLink.Open) shell.showWindow() else model.open(link)
+        }
         model.start()
         network.start()
     }
