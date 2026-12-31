@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import dev.leash.personal.core.LeashLink
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.InspectorTab
@@ -100,18 +101,17 @@ class ProjectFilesTest {
     }
 
     @Test fun aToastAndAWaitingRowOpenTheProjectAtItsTask() = page {
-        val projectShown = { dev.leash.personal.desktop.app.DesktopNavigation.projectId(shell.navigation.selection) }
         suspend fun away() {
             shell.navigation.select("demo-refactor")
             drafts.openTaskId = null
             frames()
-            assertNull(projectShown())
+            assertNull(projectShown)
         }
         for ((session, task) in listOf(ProjectFileDemo.TASK to "t1", ProjectFileDemo.COORDINATOR to null)) {
             away()
             shell.model.open(ToastContent.target("leash://session?id=" + session))
             frames()
-            assertEquals("p1", projectShown())
+            assertEquals("p1", projectShown)
             assertEquals(task, drafts.openTaskId)
         }
 
@@ -125,9 +125,73 @@ class ProjectFilesTest {
         frames(60)
         val title = shell.model.state.value.sessions.first { it.id == ProjectFileDemo.TASK }.title!!
         val row = checkNotNull(place(title)) { "no row says " + title }
-        click(row.x.toInt(), listOf(row.y.toInt())) { projectShown() != null }
-        assertEquals("p1", projectShown())
+        click(row.x.toInt(), listOf(row.y.toInt())) { projectShown != null }
+        assertEquals("p1", projectShown)
         assertEquals("t1", drafts.openTaskId)
+    }
+
+    @Test fun aLinkFromBeforeTheProjectsAreThereOpensItsProjectToo() {
+        for ((session, task) in listOf(ProjectFileDemo.TASK to "t1", ProjectFileDemo.COORDINATOR to null)) page(started = false) {
+            shell.model.open(ToastContent.target("leash://session?id=" + session))
+            frames()
+            shell.model.start()
+            until("the projects") { shell.model.state.value.projectsBoard != null }
+            frames()
+            assertEquals("p1", projectShown)
+            assertEquals(task, drafts.openTaskId)
+            assertNull(shell.model.state.value.openRequest)
+        }
+    }
+
+    @Test fun aLinkDoesNotTakeTheUserAwayFromWhereTheyWentMeanwhile() = page(started = false) {
+        shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+        frames()
+        assertNull("still waiting", shell.navigation.selection)
+        shell.navigation.select("demo-refactor")
+        frames()
+        assertNull("given up", shell.model.state.value.openRequest)
+        shell.model.start()
+        until("the projects") { shell.model.state.value.projectsBoard != null }
+        frames()
+        assertEquals("demo-refactor", shell.navigation.selection)
+    }
+
+    @Test fun aLinkOpensThePlainConversationWhenNoProjectsCome() {
+        page(started = false) {
+            shell.ownerWaitMs = 300
+            shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+            until("the conversation") { shell.navigation.selection == ProjectFileDemo.TASK }
+            // the projects coming after all change nothing
+            shell.model.start()
+            until("the projects") { shell.model.state.value.projectsBoard != null }
+            frames()
+            assertEquals(ProjectFileDemo.TASK, shell.navigation.selection)
+        }
+        // a bridge without projects says so when it connects
+        page(started = false, hasProjects = false) {
+            shell.ownerWaitMs = 600_000
+            shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+            shell.model.start()
+            until("the conversation") { shell.navigation.selection == ProjectFileDemo.TASK }
+        }
+    }
+
+    @Test fun withoutAConnectionOnlyALinkToAnUnknownConversationWaits() = page {
+        shell.ownerWaitMs = 600_000
+        demo.disconnect()
+        until("the connection to end") { !shell.model.state.value.isConnected }
+        shell.model.open(LeashLink.Session("demo-refactor", null))
+        frames()
+        assertEquals("demo-refactor", shell.navigation.selection)
+        shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+        frames()
+        assertEquals("p1", projectShown)
+        assertEquals("t1", drafts.openTaskId)
+        shell.model.open(LeashLink.Session("s-new", null))
+        frames()
+        assertEquals("p1", projectShown)
+        demo.connect()
+        until("the conversation") { shell.navigation.selection == "s-new" }
     }
 
     @Test fun aFileOnATasksPageIsReadThroughTheTasksConversation() = page {
@@ -187,6 +251,7 @@ class ProjectFilesTest {
     private class Page(val demo: ProjectFileDemo, val shell: DesktopShell, val scene: ImageComposeScene) {
         private var t = 0L
         val drafts get() = shell.projectDrafts("p1")
+        val projectShown get() = dev.leash.personal.desktop.app.DesktopNavigation.projectId(shell.navigation.selection)
 
         suspend fun frames(n: Int = 30) = repeat(n) {
             scene.render(t)
@@ -256,14 +321,17 @@ class ProjectFilesTest {
         }
     }
 
-    private fun page(test: suspend Page.() -> Unit) = runBlocking(Dispatchers.Swing) {
+    /** The window on the project's page; not [started], it is a window whose app has not connected yet. */
+    private fun page(started: Boolean = true, hasProjects: Boolean = true, test: suspend Page.() -> Unit) = runBlocking(Dispatchers.Swing) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
         val named = "`" + FILE + "`"
-        val demo = ProjectFileDemo(scope, answer = named, result = named)
+        val demo = ProjectFileDemo(scope, answer = named, result = named, hasProjects = hasProjects)
         val shell = DesktopShell(demo.model(scope), scope, coldIgnition = false, workspaceConfig = File(home, "workspace.json"))
-        shell.model.start()
-        withTimeout(15_000) { shell.model.state.first { it.agentReady && it.sessions.isNotEmpty() && it.projectsBoard != null } }
-        shell.navigation.openProject("p1")
+        if (started) {
+            shell.model.start()
+            withTimeout(15_000) { shell.model.state.first { it.agentReady && it.sessions.isNotEmpty() && it.projectsBoard != null } }
+            shell.navigation.openProject("p1")
+        }
         val scene = ImageComposeScene(1100, 860, Density(1f), coroutineContext = Dispatchers.Swing) { DesktopTheme(dark = false) { DesktopRoot(shell) } }
         try {
             Page(demo, shell, scene).apply { frames(60) }.test()

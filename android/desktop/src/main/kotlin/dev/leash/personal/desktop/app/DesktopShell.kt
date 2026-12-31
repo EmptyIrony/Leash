@@ -4,13 +4,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.AppState
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.desktop.ui.DesktopTextScale
 import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.desktop.voice.DesktopVoiceInput
+import dev.leash.personal.ui.projects.ownerOfSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /**
  * Everything the window's screens share (the Mac app's environment: AppModel, MacNavigation, TeamModel.shared …): one per
@@ -51,6 +59,32 @@ class DesktopShell(
             fallbackSplitId = fallbackSplitId,
         )
     }
+
+    /** How long a link to a conversation waits for the bridge to say whose it is. */
+    internal var ownerWaitMs = 5_000L
+
+    /**
+     * Waits until it is known which project [sessionId] belongs to, if any, for a link that comes before the bridge is
+     * connected (a toast that starts the app). Its `ready` brings the projects, or none where it has none. After [ownerWaitMs]
+     * it goes on without. False when the user went somewhere else meanwhile: the link must not take them away again.
+     */
+    internal suspend fun awaitOwner(sessionId: String): Boolean {
+        if (model.state.value.knowsOwner(sessionId)) return true
+        navigation.showNew = false
+        navigation.showQuickSwitcher = false
+        val from = navigation.selection
+        val left = { navigation.selection != from || navigation.showNew || navigation.showQuickSwitcher }
+        withTimeoutOrNull(ownerWaitMs) {
+            merge(model.state.filter { it.knowsOwner(sessionId) }, snapshotFlow(left).filter { it }).first()
+        }
+        yield()   // `ready` is taken in as a whole
+        return !left()
+    }
+
+    /** The projects as of now, or, without a connection, what the last one said of this conversation. */
+    private fun AppState.knowsOwner(sessionId: String): Boolean =
+        isConnected || projectsBoard?.ownerOfSession(sessionId) != null ||
+            sessions.any { s -> s.id == sessionId && s.project.let { it == null || it.earlier || it.archived } }
 
     private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
 

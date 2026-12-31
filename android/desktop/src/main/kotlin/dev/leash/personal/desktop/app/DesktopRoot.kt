@@ -178,14 +178,16 @@ fun DesktopRoot(shell: DesktopShell) {
     // a notification click or a leash:// link: that project, Team thread, or conversation, with the window back
     LaunchedEffect(state.openRequest) {
         val request = state.openRequest ?: return@LaunchedEffect
-        model.openHandled(request)
         shell.showWindow()
+        val stays = request.projectId != null || request.threadId != null || shell.awaitOwner(request.sessionId)
+        model.openHandled(request)
+        if (!stays) return@LaunchedEffect
         nav.consumeOpenRequest(
             sessionId = request.sessionId,
             threadId = request.threadId,
             projectId = request.projectId,
             taskId = request.taskId,
-            projectsBoard = state.projectsBoard,
+            projectsBoard = model.state.value.projectsBoard,
             openTask = { pid, tid -> shell.projectDrafts(pid).openTask(tid) },
         )
     }

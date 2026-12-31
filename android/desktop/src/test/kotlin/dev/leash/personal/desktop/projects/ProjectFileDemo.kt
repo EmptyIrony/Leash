@@ -36,7 +36,7 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * The demo bridge with one project on it, whose coordinator's answer ([answer]) and whose task's result ([result]) name
  * files. [workspace]: the desktop folder both conversations work in. [asked] keeps what was asked for with
- * `bridge/readFileChunk`.
+ * `bridge/readFileChunk`. Without [hasProjects] it is a bridge that has none.
  */
 internal class ProjectFileDemo(
     scope: CoroutineScope,
@@ -44,6 +44,7 @@ internal class ProjectFileDemo(
     private val answer: String = "Both pictures are ready:\n\n- `docs/flow.png`\n- `docs/gone.png`\n\nThe parser entry point is in `src/Parser.kt:12`.",
     private val result: String = "The capture is in `docs/big-shot.png`.",
     private val demo: DemoBridge = DemoBridge(scope),
+    private val hasProjects: Boolean = true,
 ) : BridgeLink by demo {
     class Asked(val path: String, val agent: String, val sessionId: String?)
 
@@ -67,7 +68,7 @@ internal class ProjectFileDemo(
             demo.onMessage = value?.let { deliver ->
                 { m ->
                     deliver(m)
-                    if (m.jsonObject["op"]?.jsonPrimitive?.content == "ready") {
+                    if (hasProjects && m.jsonObject["op"]?.jsonPrimitive?.content == "ready") {
                         val push = ProjectsPush(ProjectsBoard(listOf(project), emptyList(), 0, AT)).toProtocolJson().jsonObject
                         deliver(JsonObject(push + ("op" to JsonPrimitive("projects"))))
                     }
