@@ -74,6 +74,15 @@ extension AppModel {
         return shortLocalPath(folder, home: workspacePeer(workspace.peerId)?.home ?? WorkspacePath.usualHome(of: folder))
     }
 
+    func folderTitle(_ s: SessionSummary) -> (title: String, isGeneral: Bool) { folderTitle(s.cwd, agent: s.agent, onDesktop: s.isLocalWorkspace) }
+
+    /// Section title for a working folder; the agent's home directory is "General". `onDesktop`: the folder is on another
+    /// computer than the agent, whose home says nothing there.
+    func folderTitle(_ folder: String, agent: String, onDesktop: Bool) -> (title: String, isGeneral: Bool) {
+        let isGeneral = folder.isEmpty || (!onDesktop && folder == home(for: agent))
+        return (isGeneral ? String(localized: "General") : WorkspacePath.name(folder), isGeneral)
+    }
+
     /// The conversation to read `path` through: `sessionId` when the file lies in its desktop folder, so that the bridge
     /// asks that desktop. Nil reads on the bridge's computer, where agents keep files of their own (a widget's page, say).
     func fileSession(for path: String, in sessionId: String?) -> String? {

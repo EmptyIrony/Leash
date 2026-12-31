@@ -37,17 +37,6 @@ struct FolderRoute: Hashable {
     let peerId: String?
 }
 
-extension AppModel {
-    func folderTitle(_ s: SessionSummary) -> (title: String, isGeneral: Bool) { folderTitle(s.cwd, agent: s.agent, onDesktop: s.isLocalWorkspace) }
-
-    /// Section title for a working folder; the agent's home directory is "General". `onDesktop`: the folder is on another
-    /// computer than the agent, whose home says nothing there.
-    func folderTitle(_ folder: String, agent: String, onDesktop: Bool) -> (title: String, isGeneral: Bool) {
-        let isGeneral = folder.isEmpty || (!onDesktop && folder == home(for: agent))
-        return (isGeneral ? String(localized: "General") : WorkspacePath.name(folder), isGeneral)
-    }
-}
-
 #if os(iOS)
 /// Every conversation in one folder, newest first.
 struct FolderSessionsView: View {
