@@ -1,13 +1,16 @@
 package dev.leash.personal.ui
 
 import dev.leash.personal.ui.markdown.Block
+import dev.leash.personal.ui.markdown.CodeFence
 import dev.leash.personal.ui.markdown.MarkdownInline
 import dev.leash.personal.ui.markdown.MarkdownImages
 import dev.leash.personal.ui.markdown.MarkdownParser
+import dev.leash.personal.ui.markdown.MarkdownPlain
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
 import dev.leash.personal.ui.markdown.Span
 import dev.leash.personal.ui.markdown.StreamingMarkdownCache
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -141,5 +144,303 @@ class MarkdownParserTest {
         assertEquals("docs/a.md", MarkdownImages.localPath("docs/a.md#top"))
         assertNull(MarkdownImages.localPath("https://example.com"))
         assertNull(MarkdownImages.localPath("#anchor"))
+    }
+
+    private val fourBackticks = "````"
+    private val fiveBackticks = "`````"
+
+    private fun nestedPowerShellDoc(): String = listOf(
+        "Intro before script.",
+        "",
+        "${fourBackticks}text",
+        "${fence}powershell",
+        "# Check build artifacts and print a line",
+        "\$msg = \"line1`nline2\"",
+        "Get-ChildItem -Path /tmp/out.png -ErrorAction SilentlyContinue",
+        "",
+        "# Second section after blank line",
+        "Write-Host -ForegroundColor Green \$msg",
+        fence,
+        "",
+        "# Trailing note still inside outer fence",
+        fourBackticks,
+        "",
+        "Done after block.",
+    ).joinToString("\n")
+
+    @Test fun fourBacktickBlockWithNestedPowerShellFence() {
+        val doc = nestedPowerShellDoc()
+        val expectedCode = listOf(
+            "${fence}powershell",
+            "# Check build artifacts and print a line",
+            "\$msg = \"line1`nline2\"",
+            "Get-ChildItem -Path /tmp/out.png -ErrorAction SilentlyContinue",
+            "",
+            "# Second section after blank line",
+            "Write-Host -ForegroundColor Green \$msg",
+            fence,
+            "",
+            "# Trailing note still inside outer fence",
+        ).joinToString("\n")
+
+        val blocks = MarkdownParser.parse(doc)
+        assertEquals(
+            listOf(
+                Block.Paragraph("Intro before script."),
+                Block.Code(expectedCode, "text"),
+                Block.Paragraph("Done after block."),
+            ),
+            blocks,
+        )
+        assertTrue(blocks.none { it is Block.Heading })
+        assertTrue(blocks.none { it is Block.MentionedImages })
+        assertEquals("Intro before script.\n\n$expectedCode\n\nDone after block.", MarkdownPlain.text(doc))
+    }
+
+    @Test fun tildeFencesAndNestedFences() {
+        val simple = "~~~python\nprint('hi')\n~~~"
+        assertEquals(listOf(Block.Code("print('hi')", "python")), MarkdownParser.parse(simple))
+
+        val nested = listOf(
+            "~~~~markdown",
+            "~~~sh",
+            "echo hi",
+            "~~~",
+            "${fence}kotlin",
+            "val x = 1",
+            fence,
+            "~~~~",
+        ).joinToString("\n")
+        val expectedBody = listOf(
+            "~~~sh",
+            "echo hi",
+            "~~~",
+            "${fence}kotlin",
+            "val x = 1",
+            fence,
+        ).joinToString("\n")
+        assertEquals(listOf(Block.Code(expectedBody, "markdown")), MarkdownParser.parse(nested))
+
+        // Tilde info string may contain backticks and tildes; language label is the first word.
+        val tildeWithBackticks = "~~~ text `inline` ~~~\nbody\n~~~"
+        assertEquals(listOf(Block.Code("body", "text")), MarkdownParser.parse(tildeWithBackticks))
+
+        // Backticks cannot close a tilde fence, and tildes cannot close a backtick fence.
+        val crossChar = "~~~text\n$fence\nstill code\n~~~\n\n${fence}text\n~~~\nstill code\n$fence"
+        assertEquals(
+            listOf(
+                Block.Code("$fence\nstill code", "text"),
+                Block.Code("~~~\nstill code", "text"),
+            ),
+            MarkdownParser.parse(crossChar),
+        )
+    }
+
+    @Test fun closingFenceLongerThanOpener() {
+        val backtickDoc = "${fence}kotlin\nval x = 1\n$fiveBackticks   \n\nAfter"
+        assertEquals(
+            listOf(Block.Code("val x = 1", "kotlin"), Block.Paragraph("After")),
+            MarkdownParser.parse(backtickDoc),
+        )
+
+        val tildeDoc = "~~~sh\necho 1\n~~~~~\t\n\nAfter"
+        assertEquals(
+            listOf(Block.Code("echo 1", "sh"), Block.Paragraph("After")),
+            MarkdownParser.parse(tildeDoc),
+        )
+    }
+
+    @Test fun infoStringOnWouldBeCloserDoesNotCloseFence() {
+        val threeBacktick = listOf(
+            "${fence}text",
+            "${fence}powershell",
+            "# still inside",
+            fence,
+        ).joinToString("\n")
+        assertEquals(
+            listOf(Block.Code("${fence}powershell\n# still inside", "text")),
+            MarkdownParser.parse(threeBacktick),
+        )
+
+        val fourBacktick = listOf(
+            "${fourBackticks}text",
+            "${fourBackticks}powershell",
+            "# still inside",
+            fourBackticks,
+        ).joinToString("\n")
+        assertEquals(
+            listOf(Block.Code("${fourBackticks}powershell\n# still inside", "text")),
+            MarkdownParser.parse(fourBacktick),
+        )
+
+        val tilde = listOf(
+            "~~~text",
+            "~~~powershell",
+            "# still inside",
+            "~~~",
+        ).joinToString("\n")
+        assertEquals(
+            listOf(Block.Code("~~~powershell\n# still inside", "text")),
+            MarkdownParser.parse(tilde),
+        )
+
+        val opener = CodeFence('`', 4, "text")
+        assertTrue(opener.isClosedBy("````"))
+        assertTrue(opener.isClosedBy("  `````  \t"))
+        assertFalse(opener.isClosedBy("```"))
+        assertFalse(opener.isClosedBy("````text"))
+        assertFalse(opener.isClosedBy("```` `"))
+        assertFalse(opener.isClosedBy("~~~~"))
+    }
+
+    @Test fun unclosedFenceRunsToEndOfDocument() {
+        val unclosedOuter = listOf(
+            "${fourBackticks}text",
+            "${fence}powershell",
+            "# comment",
+            fence,
+            "trailing line",
+        ).joinToString("\n")
+        assertEquals(
+            listOf(Block.Code("${fence}powershell\n# comment\n$fence\ntrailing line", "text")),
+            MarkdownParser.parse(unclosedOuter),
+        )
+
+        val unclosedTilde = "~~~python\nline 1\nline 2"
+        assertEquals(
+            listOf(Block.Code("line 1\nline 2", "python")),
+            MarkdownParser.parse(unclosedTilde),
+        )
+    }
+
+    @Test fun fenceInsideListAcceptsAnyIndentationAndPreservesCodeIndentation() {
+        val doc = listOf(
+            "- Step 1:",
+            "    ${fourBackticks}text",
+            "    ${fence}powershell",
+            "    # indented comment",
+            "      Write-Host 'hi'",
+            "    $fence",
+            "    $fourBackticks",
+            "- Step 2",
+        ).joinToString("\n")
+        assertEquals(
+            listOf(
+                Block.Bullet("Step 1:", 0),
+                Block.Code("    ${fence}powershell\n    # indented comment\n      Write-Host 'hi'\n    $fence", "text"),
+                Block.Bullet("Step 2", 0),
+            ),
+            MarkdownParser.parse(doc),
+        )
+    }
+
+    @Test fun inlineTripleBackticksDoNotOpenFence() {
+        val inlineOnly = "${fence}inline$fence"
+        assertNull(CodeFence.parseOpening(inlineOnly))
+        assertEquals(listOf(Block.Paragraph(inlineOnly)), MarkdownParser.parse(inlineOnly))
+        assertEquals(inlineOnly, MarkdownStreamSanitizer.sanitizeDocument(inlineOnly))
+
+        val inlineSentence = "${fence}inline$fence and more"
+        assertEquals(listOf(Block.Paragraph(inlineSentence)), MarkdownParser.parse(inlineSentence))
+
+        val backtickInInfo = "${fence}foo`bar\nnext line"
+        assertEquals(listOf(Block.Paragraph(backtickInInfo)), MarkdownParser.parse(backtickInInfo))
+    }
+
+    @Test fun plainThreeBacktickBlocksAndFirstWordLanguage() {
+        val withExtraInfo = "${fence}kotlin title=Main.kt\nval x = 1\n$fence"
+        assertEquals(listOf(Block.Code("val x = 1", "kotlin")), MarkdownParser.parse(withExtraInfo))
+
+        val withLeadingSpace = "$fence  swift  extra\nlet a = 1\n$fence"
+        assertEquals(listOf(Block.Code("let a = 1", "swift")), MarkdownParser.parse(withLeadingSpace))
+
+        val noLang = "$fence\nplain\n$fence"
+        assertEquals(listOf(Block.Code("plain", "")), MarkdownParser.parse(noLang))
+    }
+
+    @Test fun lastSafeSplitIndexRespectsCommonMarkFences() {
+        val openNested = listOf(
+            "${fourBackticks}text",
+            "${fence}powershell",
+            "# comment",
+            "",
+            "Write-Host hi",
+            fence,
+            "",
+            "still inside",
+        ).joinToString("\n")
+        assertEquals(0, MarkdownParser.lastSafeSplitIndex(openNested))
+
+        val closedNested = "$openNested\n$fourBackticks\n\nAfter"
+        val split = MarkdownParser.lastSafeSplitIndex(closedNested)
+        assertEquals("After", closedNested.substring(split))
+
+        val openTilde = "~~~text\nline1\n\nline2"
+        assertEquals(0, MarkdownParser.lastSafeSplitIndex(openTilde))
+
+        val closedTilde = "$openTilde\n~~~~\n\nNext"
+        val tildeSplit = MarkdownParser.lastSafeSplitIndex(closedTilde)
+        assertEquals("Next", closedTilde.substring(tildeSplit))
+    }
+
+    @Test fun characterByCharacterStreamingMatchesFullParseAndNeverSplitsNestedFence() {
+        val nestedDoc = nestedPowerShellDoc()
+        val cases = listOf(
+            "nested-powershell" to nestedDoc,
+            "tilde-nested" to "Intro\n\n~~~~markdown\n~~~sh\necho hi\n~~~\n${fence}kotlin\nval x = 1\n$fence\n~~~~\n\nOutro",
+            "longer-closer-backtick" to "${fence}kotlin\nval x = 1\n$fiveBackticks\n\nAfter",
+            "longer-closer-tilde" to "~~~sh\necho 1\n~~~~~\n\nAfter",
+            "info-on-closer" to "${fence}text\n${fence}powershell\n# hi\n$fence\n\nAfter",
+            "unclosed-nested" to "${fourBackticks}text\n${fence}powershell\n# comment\n$fence\ntrailing",
+            "fence-in-list" to "- One\n    ${fourBackticks}text\n    ${fence}powershell\n    # hi\n    $fence\n    $fourBackticks\n- Two",
+            "inline-triple-backticks" to "Check:\n\n${fence}inline$fence\n\nDone",
+            "plain-three-backtick" to "Header\n\n${fence}kotlin title=Foo.kt\nval x = 1\n$fence\n\nFooter",
+        )
+
+        for ((name, doc) in cases) {
+            val expected = MarkdownParser.parse(doc, streaming = false)
+            val rawCache = StreamingMarkdownCache()
+            val sanitizedCache = StreamingMarkdownCache()
+            var lastRaw: List<Block> = emptyList()
+            var lastSanitized: List<Block> = emptyList()
+
+            for (len in 1..doc.length) {
+                val prefix = doc.substring(0, len)
+                lastRaw = rawCache.parse(prefix, live = true)
+                val sanitized = MarkdownStreamSanitizer.sanitizeDocument(prefix)
+                lastSanitized = sanitizedCache.parse(sanitized, live = true)
+
+                if (name == "nested-powershell") {
+                    assertTrue("$name raw had heading at len=$len", lastRaw.none { it is Block.Heading })
+                    assertTrue("$name sanitized had heading at len=$len", lastSanitized.none { it is Block.Heading })
+                    val rawCodes = lastRaw.filterIsInstance<Block.Code>()
+                    val sanCodes = lastSanitized.filterIsInstance<Block.Code>()
+                    assertTrue("$name raw split code block at len=$len", rawCodes.size <= 1)
+                    assertTrue("$name sanitized split code block at len=$len", sanCodes.size <= 1)
+                    rawCodes.firstOrNull()?.let { assertEquals("text", it.lang) }
+                    sanCodes.firstOrNull()?.let { assertEquals("text", it.lang) }
+                }
+            }
+
+            assertEquals("$name raw streaming mismatch", expected, lastRaw)
+            assertEquals("$name sanitized streaming mismatch", expected, lastSanitized)
+        }
+
+        // Explicitly check a partial closing fence (3 of 4 backticks) does not close the outer block.
+        val outerCloseStart = nestedDoc.lastIndexOf("\n$fourBackticks\n") + 1
+        val partialClosePrefix = nestedDoc.substring(0, outerCloseStart + 3) // only ``` of ````
+        assertTrue(partialClosePrefix.endsWith("\n$fence"))
+        val blocksAtPartialClose = MarkdownParser.parse(
+            MarkdownStreamSanitizer.sanitizeDocument(partialClosePrefix),
+            streaming = true,
+        )
+        assertEquals(2, blocksAtPartialClose.size)
+        val codeAtPartialClose = blocksAtPartialClose[1] as Block.Code
+        assertEquals("text", codeAtPartialClose.lang)
+        assertTrue(codeAtPartialClose.code.endsWith("\n$fence"))
+        assertEquals(
+            nestedDoc.indexOf("${fourBackticks}text"),
+            MarkdownParser.lastSafeSplitIndex(partialClosePrefix),
+        )
     }
 }
