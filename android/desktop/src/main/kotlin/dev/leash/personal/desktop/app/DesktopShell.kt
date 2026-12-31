@@ -24,6 +24,7 @@ class DesktopShell(
     val navigation: DesktopNavigation = DesktopNavigation(prefs),
     val textScale: DesktopTextScale = DesktopTextScale(prefs),
     val coldIgnition: Boolean = true,
+    workspaceConfig: java.io.File = dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceConfig.configFile(),
 ) {
     val toolbar = ToolbarHost()
 
@@ -31,7 +32,7 @@ class DesktopShell(
     val voice = DesktopVoiceInput(scope)
 
     /** Local workspace host: shares this computer's folders, MCP servers and Skills with bridge-hosted agents. */
-    val localWorkspace = dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceController(model, scope, autoBind = coldIgnition)
+    val localWorkspace = dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceController(model, scope, workspaceConfig, autoBind = coldIgnition)
 
     private val projectDrafts = HashMap<String, dev.leash.personal.desktop.projects.ProjectDrafts>()
 

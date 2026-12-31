@@ -108,6 +108,7 @@ import dev.leash.personal.desktop.ui.DeskRadius
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.RollingCount
 import dev.leash.personal.desktop.ui.deskHover
+import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
@@ -250,29 +251,33 @@ internal fun DesktopProjectTaskList(
                     }
                     is ProjectTaskListRow.CoordinatorWait -> {
                         Box(itemModifier.padding(bottom = 8.dp)) {
-                            DesktopCoordinatorWaitCard(
-                                shell = shell,
-                                item = row.item,
-                                agentLabel = agentLabel,
-                                stale = stale,
-                                nowMs = nowMs,
-                            )
+                            ProjectFileLinks(drafts, project.agent, project.coordinator.sessionId) {
+                                DesktopCoordinatorWaitCard(
+                                    shell = shell,
+                                    item = row.item,
+                                    agentLabel = agentLabel,
+                                    stale = stale,
+                                    nowMs = nowMs,
+                                )
+                            }
                         }
                     }
                     is ProjectTaskListRow.TaskWait -> {
                         Box(itemModifier.padding(bottom = 8.dp)) {
-                            DesktopProjectWaitCard(
-                                shell = shell,
-                                project = project,
-                                task = row.task,
-                                request = row.item.request,
-                                drafts = drafts,
-                                agentLabel = agentLabel,
-                                agentState = agentState,
-                                stale = stale,
-                                nowMs = nowMs,
-                                onOpenTask = { onOpenTask(row.task.id) },
-                            )
+                            ProjectFileLinks(drafts, row.task.agent, row.task.sessionId) {
+                                DesktopProjectWaitCard(
+                                    shell = shell,
+                                    project = project,
+                                    task = row.task,
+                                    request = row.item.request,
+                                    drafts = drafts,
+                                    agentLabel = agentLabel,
+                                    agentState = agentState,
+                                    stale = stale,
+                                    nowMs = nowMs,
+                                    onOpenTask = { onOpenTask(row.task.id) },
+                                )
+                            }
                         }
                     }
                     is ProjectTaskListRow.TaskItem -> {
@@ -423,7 +428,7 @@ internal fun DesktopProjectTaskRow(
                         modifier = Modifier.projectThreadWordsEntrance(task.id, 0),
                     )
                     Box(Modifier.projectThreadWordsEntrance(task.id, 1)) {
-                        TaskRowNews(task)
+                        ProjectFileLinks(drafts, task.agent, task.sessionId) { TaskRowNews(task) }
                     }
                     if (task.isExceptional) {
                         ProjectStatusPill(task, agentLabel, stale)
@@ -460,7 +465,7 @@ private fun TaskRowNews(task: ProjectTask) {
         ProjectTaskStatus.ReadyForReview, ProjectTaskStatus.Done -> {
             val cleaned = remember(task.summary, task.step) { cleanSummaryHeadline(task.headline()) }
             if (cleaned.isNotEmpty()) {
-                val annotated = rememberInline(cleaned, onOpenFile = {}, baseColor = c.textSecondary)
+                val annotated = rememberInline(cleaned, onOpenFile = LocalOpenFile.current, baseColor = c.textSecondary)
                 Text(
                     annotated,
                     style = DeskType.of(12.5f),

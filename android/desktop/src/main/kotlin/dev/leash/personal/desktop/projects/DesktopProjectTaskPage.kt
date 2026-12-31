@@ -153,6 +153,7 @@ import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.desktopErrorText
+import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
@@ -169,7 +170,6 @@ import dev.leash.personal.ui.projects.hasOpenWorktree
 import dev.leash.personal.ui.projects.needsYou
 import dev.leash.personal.ui.res.Res as SharedRes
 import dev.leash.personal.ui.res.copy
-import java.io.File
 import java.net.URI
 import java.text.DateFormat
 import java.util.Date
@@ -195,7 +195,6 @@ internal fun DesktopProjectTaskPage(
     val shell = LocalDesktopShell.current
     val state by shell.model.state.collectAsState()
     val c = Leash.colors
-    val scope = rememberCoroutineScope()
     val stale = !state.isConnected
 
     var loadError by remember(task.id) { mutableStateOf<String?>(null) }
@@ -230,13 +229,7 @@ internal fun DesktopProjectTaskPage(
         }
     }
 
-    val openPathOrCopy: (String) -> Unit = { path ->
-        val file = File(path)
-        scope.launch {
-            val opened = if (file.exists()) DesktopOpener.openFile(file) else false
-            if (!opened) copyTextWithToast(shell, path)
-        }
-    }
+    val openFile = LocalOpenFile.current
 
     val commands = remember(project, task, drafts, stale) {
         DesktopProjectTaskCommands(shell, drafts, project, task, stale)
@@ -352,7 +345,7 @@ internal fun DesktopProjectTaskPage(
                     Box(Modifier.fillMaxWidth().onRightClick { copyMenu = true }) {
                         MarkdownView(
                             text = summary,
-                            onOpenFile = openPathOrCopy,
+                            onOpenFile = openFile,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         DropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }, containerColor = c.panel) {
@@ -381,7 +374,7 @@ internal fun DesktopProjectTaskPage(
                 ProjectTaskSection(title = stringResource(Res.string.proj_section_outputs), count = task.outputs.size) {
                     ProjectOutputsSection(
                         outputs = task.outputs,
-                        onOpenPath = openPathOrCopy,
+                        onOpenPath = openFile,
                     )
                 }
             }
@@ -396,7 +389,7 @@ internal fun DesktopProjectTaskPage(
                                 entries = entries,
                                 sent = sent,
                                 agentLabel = agentLabel,
-                                onOpenFile = openPathOrCopy,
+                                onOpenFile = openFile,
                             )
                         }
                         entries != null -> {
@@ -417,7 +410,7 @@ internal fun DesktopProjectTaskPage(
                                     entries = emptyList(),
                                     sent = sent,
                                     agentLabel = agentLabel,
-                                    onOpenFile = openPathOrCopy,
+                                    onOpenFile = openFile,
                                 )
                             }
                         }

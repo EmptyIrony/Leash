@@ -165,6 +165,13 @@ internal object DesktopLocalProcess {
 
     private fun isBatch(path: String) = path.endsWith(".cmd", ignoreCase = true) || path.endsWith(".bat", ignoreCase = true)
 
+    /**
+     * Explorer with `file` selected in its folder. Explorer reads its line by rules of its own: `/select,` stays bare, and the
+     * path has quotes even without a space in it, as a comma would end it.
+     */
+    fun explorerAt(file: File): ProcessBuilder =
+        ProcessBuilder(File(System.getenv("SystemRoot") ?: "C:\\Windows", "explorer.exe").path, "/select,", "\"" + file.absolutePath + "\"")
+
     /** The file that `name` starts, looked for as cmd does it: folder by folder, each time all the extensions. */
     private fun find(name: String, env: Map<String, String>): String? {
         fun value(key: String) = (System.getenv() + env).entries.lastOrNull { it.key.equals(key, ignoreCase = true) }?.value

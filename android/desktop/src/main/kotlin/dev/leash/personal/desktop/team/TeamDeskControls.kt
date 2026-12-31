@@ -186,7 +186,7 @@ fun TeamCountPill(n: Int, ink: Color, fill: Color, modifier: Modifier = Modifier
 /** A right click calls [onMenu] (the item's context menu). */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.onRightClick(onMenu: () -> Unit): Modifier =
-    onPointerEvent(PointerEventType.Press) { e -> if (e.buttons.isSecondaryPressed) onMenu() }
+    onPointerEvent(PointerEventType.Press) { e -> if (e.buttons.isSecondaryPressed && e.changes.none { it.isConsumed }) onMenu() }
 
 /** Calls [onChange] as the pointer enters (true) and leaves (false). */
 @OptIn(ExperimentalComposeUiApi::class)

@@ -254,7 +254,9 @@ internal fun DesktopProjectPane(
                         ) { shownId ->
                             val shownTask = shownId?.let { id -> project.tasks.firstOrNull { it.id == id } }
                             if (shownTask != null) {
-                                taskPageSlot(project, shownTask, drafts) { drafts.closeTask() }
+                                ProjectFileLinks(drafts, shownTask.agent, shownTask.sessionId) {
+                                    taskPageSlot(project, shownTask, drafts) { drafts.closeTask() }
+                                }
                             } else {
                                 DesktopProjectTaskList(
                                     shell = shell,

@@ -14,6 +14,7 @@ import dev.leash.personal.desktop.settings.SettingsTab
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.welcome.DesktopIgnitionOverlay
 import dev.leash.personal.ui.design.LeashIcons
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * A screen `:desktop:renderScreens` draws, on a [DesktopShell] whose model is connected to the demo bridge. [name] names the
@@ -22,6 +23,10 @@ import dev.leash.personal.ui.design.LeashIcons
 class ScreenSpec(
     val name: String,
     val prepare: suspend (DesktopShell) -> Unit = {},
+    /** A shell of its own instead of one on the plain demo bridge. */
+    val shell: ((CoroutineScope) -> DesktopShell)? = null,
+    /** How long what the page asks the bridge for takes to arrive. */
+    val waitMs: Long = 0,
     val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
@@ -96,6 +101,13 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("project-task-detail", content = { ProjectScreens.TaskDetail(it) }),
     ScreenSpec("project-notes-card", content = { ProjectScreens.NoteCards(it) }),
     ScreenSpec("project-thread-flight", content = { ProjectScreens.ThreadFlightFrames(it) }),
+    // the project page itself, and a file named on it open over it: a picture and a missing one from the coordinator's chat, a
+    // source file in a folder of this PC, a PDF from the task's page
+    ScreenSpec("project-page", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 600) { ProjectFileScreens.Page(it, null) },
+    ScreenSpec("project-file", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 600) { ProjectFileScreens.Page(it, "docs/flow.png") },
+    ScreenSpec("project-file-missing", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 600) { ProjectFileScreens.Page(it, "docs/gone.png") },
+    ScreenSpec("project-file-here", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shellHere, waitMs = 600) { ProjectFileScreens.Page(it, "src/Parser.kt:12") },
+    ScreenSpec("project-file-task", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 1_200) { ProjectFileScreens.Page(it, "docs/spec.pdf", task = true) },
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

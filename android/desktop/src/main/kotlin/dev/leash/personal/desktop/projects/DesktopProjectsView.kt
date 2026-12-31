@@ -373,12 +373,14 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     val sid = project.coordinator.sessionId
                     if (sid != null) {
-                        DesktopChatView(
-                            sessionId = sid,
-                            primary = false,
-                            openSession = { nav.openConversation(it) },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        ProjectFileLinks(drafts, remember(sid) { shell.model.store(sid) }.agent, sid) {
+                            DesktopChatView(
+                                sessionId = sid,
+                                primary = false,
+                                openSession = { nav.openConversation(it) },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     } else {
                         Column(
                             Modifier.fillMaxSize().padding(32.dp),
@@ -456,6 +458,7 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
     }
 
     // Last, so that they lie over the page.
+    ProjectFileSheet(drafts)
     TeamConfirmDialog(
         visible = askFresh,
         title = stringResource(Res.string.proj_fresh_ask),
@@ -480,4 +483,3 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
         onDismiss = { askArchive = false },
     )
 }
-

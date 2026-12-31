@@ -366,7 +366,7 @@ internal fun DesktopChatView(
     })
 
     val reduced = LocalReduceMotion.current
-    val linkMenu = remember(store) { DesktopLinkMenu(model, store) }
+    val linkMenu = remember(store) { DesktopLinkMenu({ store.sessionId }, { store.agent }) }
     CompositionLocalProvider(
         LocalChatVersion provides version,
         LocalTranscript provides Transcript(agent, sessionId),

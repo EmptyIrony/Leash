@@ -7,8 +7,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -24,8 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import dev.leash.personal.core.AppModel
-import dev.leash.personal.core.ChatStore
+import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.chatd_link_copied
@@ -35,6 +38,7 @@ import dev.leash.personal.desktop.res.chatd_link_open
 import dev.leash.personal.desktop.res.chatd_link_open_file
 import dev.leash.personal.desktop.res.chatd_link_show_in_explorer
 import dev.leash.personal.desktop.res.chatd_path_copied
+import dev.leash.personal.desktop.res.insp_open_with
 import dev.leash.personal.desktop.ui.DesktopSheet
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.SheetFooter
@@ -52,7 +56,6 @@ import dev.leash.personal.ui.design.components.SheetPresenter
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.markdown.LinkMenu
 import dev.leash.personal.ui.markdown.LinkTarget
-import java.io.File
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -95,15 +98,23 @@ object DesktopSheetPresenter : SheetPresenter {
 
 /**
  * The right-click menu on a link in an answer (ios MacLinkMenu): Open and Copy Link for a web link; for a file, the viewer,
- * Copy Path and, when the bridge runs on this PC and the file is here, Show in File Explorer.
+ * Copy Path and, when the file is on this PC, Show in File Explorer (and its default app, in a desktop folder here).
  */
-class DesktopLinkMenu(private val model: AppModel, private val store: ChatStore) : LinkMenu {
+class DesktopLinkMenu(private val sessionId: () -> String?, private val agent: () -> String) : LinkMenu {
     @Composable
     override fun Menu(target: LinkTarget, offset: DpOffset, onDismiss: () -> Unit) {
+        val shell = LocalDesktopShell.current
         val scope = rememberCoroutineScope()
         val clipboard = LocalClipboard.current
         val openFile = LocalOpenFile.current
-        val local = remember(target) { target.filePath?.let { localFile(it) } }
+        var here by remember(target) { mutableStateOf<FileHere?>(null) }
+        // the menu waits for the look at the disk: an entry that came later would move the others under the pointer
+        var looked by remember(target) { mutableStateOf(target.filePath == null) }
+        LaunchedEffect(target) {
+            here = target.filePath?.let { findFileHere(shell, it, agent(), sessionId()) }
+            looked = true
+        }
+        if (!looked) return
         fun copy(text: String, toast: org.jetbrains.compose.resources.StringResource) {
             onDismiss()
             scope.launch {
@@ -119,8 +130,9 @@ class DesktopLinkMenu(private val model: AppModel, private val store: ChatStore)
                     LeashMenuItem(stringResource(Res.string.chatd_link_open), { onDismiss(); scope.launch { DesktopOpener.openUrl(url) } }, icon = LeashIcons.openExternal)
                     LeashMenuItem(stringResource(Res.string.chatd_link_copy), { copy(url, Res.string.chatd_link_copied) }, icon = LeashIcons.copy)
                 } else if (path != null) {
-                    if (local != null) {
-                        LeashMenuItem(stringResource(Res.string.chatd_link_show_in_explorer), { onDismiss(); scope.launch { DesktopOpener.showInExplorer(local) } }, icon = LeashIcons.folder)
+                    here?.let { h ->
+                        LeashMenuItem(stringResource(Res.string.chatd_link_show_in_explorer), { onDismiss(); shell.scope.launch { DesktopOpener.showInExplorer(h.file) } }, icon = LeashIcons.folder)
+                        if (h.opensFromMenu) LeashMenuItem(stringResource(Res.string.insp_open_with), { onDismiss(); shell.scope.launch { DesktopOpener.openFile(h.file) } }, icon = LeashIcons.openExternal)
                         LeashMenuDivider()
                     }
                     LeashMenuItem(stringResource(Res.string.chatd_link_open_file), { onDismiss(); openFile(path) }, icon = LeashIcons.file)
@@ -128,16 +140,6 @@ class DesktopLinkMenu(private val model: AppModel, private val store: ChatStore)
                 }
             }
         }
-    }
-
-    /** [path] on this PC: only when the bridge (and a native agent) runs here; a relative path is taken from the conversation's folder. */
-    private fun localFile(path: String): File? {
-        val state = model.state.value
-        val ctx = hostContext(state, store.agent)
-        if (!AttachmentMapper.isLocalBridge(ctx) || AttachmentMapper.isContainerizedCC(ctx)) return null
-        val clean = dev.leash.personal.core.splitLineSuffix(path).first.removePrefix("file://")
-        val f = File(clean).let { if (it.isAbsolute) it else store.cwd?.let { cwd -> File(cwd, clean) } ?: return null }
-        return f.takeIf { it.exists() }
     }
 }
 

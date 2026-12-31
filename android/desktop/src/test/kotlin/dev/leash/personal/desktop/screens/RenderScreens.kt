@@ -53,7 +53,7 @@ fun main(args: Array<String>) {
             Locale.setDefault(locale)
             for (dark in listOf(false, true)) {
                 val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
-                file.writeBytes(renderPng(dark) { spec.content(shell) })
+                file.writeBytes(renderPng(dark, spec.waitMs) { spec.content(shell) })
                 println("rendered ${file.absolutePath}")
             }
         }
@@ -68,11 +68,12 @@ fun main(args: Array<String>) {
  * [ScreenSpec.prepare]. No cold-boot ignition and no window preferences on disk.
  */
 private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopShell {
-    val model = desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
+    val own = spec.shell?.invoke(scope)
+    val model = own?.model ?: desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
     model.start()
     withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
     delay(500)   // the quota and agent calls that follow ready
-    val shell = DesktopShell(model, scope, coldIgnition = false)
+    val shell = own ?: DesktopShell(model, scope, coldIgnition = false)
     spec.prepare(shell)
     return shell
 }
@@ -83,17 +84,20 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
  * the middle of measuring ("performMeasureAndLayout called during measure layout") and the scene stops animating.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-private fun renderPng(dark: Boolean, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+private fun renderPng(dark: Boolean, waitMs: Long, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
     val scene = ImageComposeScene(
         width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
         content = { DesktopTheme(dark) { content() } },
     )
     try {
         var t = 0L
-        repeat(FRAMES) {
-            scene.render(t)
-            t += FRAME_NANOS
-            yield()   // the effects that frame dispatched
+        repeat(if (waitMs > 0) 2 else 1) { round ->
+            if (round > 0) delay(waitMs)
+            repeat(FRAMES) {
+                scene.render(t)
+                t += FRAME_NANOS
+                yield()   // the effects that frame dispatched
+            }
         }
         val png = scene.render(t).encodeToData(EncodedImageFormat.PNG) ?: error("PNG encoding failed")
         png.bytes

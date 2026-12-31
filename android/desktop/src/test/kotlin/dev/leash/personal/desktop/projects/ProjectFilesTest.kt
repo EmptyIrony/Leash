@@ -1,0 +1,191 @@
+package dev.leash.personal.desktop.projects
+
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import dev.leash.personal.desktop.app.DesktopRoot
+import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.app.InspectorTab
+import dev.leash.personal.desktop.app.InspectorTarget
+import dev.leash.personal.desktop.ui.DesktopTheme
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** Clicks on file links in the drawn window, on the project page and beside it. */
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+class ProjectFilesTest {
+    private lateinit var home: File
+
+    @Before fun setUp() { home = Files.createTempDirectory("leash-project-files-").toFile() }
+
+    @After fun tearDown() { home.deleteRecursively() }
+
+    private val fromCoordinator = ProjectFile(FILE, "claude", ProjectFileDemo.COORDINATOR)
+    private val fromTask = ProjectFile(FILE, "agy", ProjectFileDemo.TASK)
+
+    @Test fun aFileInTheCoordinatorsChatOpensOverThePageAndClosingLeavesItAsItWas() = page {
+        drafts.openTask("t1")
+        drafts.replies["t1"] = "half a reply"
+        until("the chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
+        frames()
+        click(CHAT_X, CHAT_YS) { drafts.file != null }
+        assertEquals(fromCoordinator, drafts.file)
+        until("its bytes") { demo.asked.isNotEmpty() }
+        assertEquals(listOf("src/Parser.kt", "claude", ProjectFileDemo.COORDINATOR), demo.asked.single().let { listOf(it.path, it.agent, it.sessionId) })
+        noInspector()
+
+        frames()
+        scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+        frames()
+        assertNull(drafts.file)
+        assertEquals("Esc is the sheet's, not the page's behind it", "t1", drafts.openTaskId)
+        assertEquals("half a reply", drafts.replies["t1"])
+        assertEquals("p1", dev.leash.personal.desktop.app.DesktopNavigation.projectId(shell.navigation.selection))
+
+        shell.navigation.select("demo-refactor")
+        frames()
+        noInspector()
+    }
+
+    @Test fun aFileOnATasksPageIsReadThroughTheTasksConversation() = page {
+        drafts.openTask("t1")
+        frames(60)
+        click(PANE_X, 230..310 step 4) { drafts.file != null }
+        assertEquals(fromTask, drafts.file)
+        until("its bytes") { demo.asked.isNotEmpty() }
+        assertEquals(listOf("src/Parser.kt", "agy", ProjectFileDemo.TASK), demo.asked.single().let { listOf(it.path, it.agent, it.sessionId) })
+        noInspector()
+    }
+
+    @Test fun aFileInATasksRowOpensToo() = page {
+        click(ROW_X, listOf(272, 270, 274, 268, 276)) { drafts.file != null || drafts.openTaskId != null }
+        assertEquals(fromTask, drafts.file)
+        assertNull("the click was the link's", drafts.openTaskId)
+    }
+
+    @Test fun leavingThePageClosesTheFile() = page {
+        drafts.file = fromCoordinator
+        until("its bytes") { demo.asked.isNotEmpty() }
+        shell.navigation.select("demo-refactor")
+        frames()
+        assertNull(drafts.file)
+        shell.navigation.openProject("p1")
+        frames()
+        assertNull(drafts.file)
+        noInspector()
+    }
+
+    @Test fun aFileThatIsNotThereSaysSoAndCanBeTriedAgain() = page {
+        drafts.file = ProjectFile("docs/gone.png", "claude", ProjectFileDemo.COORDINATOR)
+        until("the first try") { demo.asked.size == 1 }
+        frames(60)
+        delay(200)
+        frames()
+        // Try Again, in the middle of the sheet
+        click(550, listOf(371, 367, 375)) { demo.asked.size == 2 }
+        assertEquals(2, demo.asked.size)
+        assertEquals("docs/gone.png", drafts.file?.path)
+    }
+
+    @Test fun inAConversationOfItsOwnAFileStillOpensInTheInspector() = page {
+        shell.navigation.inspectorTab = InspectorTab.Files
+        shell.navigation.openConversation(ProjectFileDemo.COORDINATOR)
+        until("the chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
+        frames(60)
+        // its column is centred in the wider room
+        for (x in 300..460 step 40) if (shell.navigation.inspectorTarget == null) click(x, CHAT_YS) { shell.navigation.inspectorTarget != null }
+        assertEquals(InspectorTarget.File(FILE), shell.navigation.inspectorTarget)
+        assertTrue(shell.navigation.showInspector)
+        assertNull(drafts.file)
+        until("its bytes") { demo.asked.isNotEmpty() }
+        assertEquals(ProjectFileDemo.COORDINATOR, demo.asked.first().sessionId)
+    }
+
+    private class Page(val demo: ProjectFileDemo, val shell: DesktopShell, val scene: ImageComposeScene) {
+        private var t = 0L
+        val drafts get() = shell.projectDrafts("p1")
+
+        suspend fun frames(n: Int = 30) = repeat(n) {
+            scene.render(t)
+            t += 16_000_000L
+            delay(1)
+        }
+
+        suspend fun until(what: String, done: () -> Boolean) {
+            repeat(500) {
+                if (done()) return
+                frames(1)
+                delay(10)
+            }
+            throw AssertionError("waited in vain for " + what)
+        }
+
+        /** Clicks down the lines [ys] at [x] until [done]: where the line is exactly depends on the fonts here. */
+        suspend fun click(x: Int, ys: Iterable<Int>, done: () -> Boolean) {
+            for (y in ys) {
+                val at = Offset(x.toFloat(), y.toFloat())
+                scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = t / 1_000_000L)
+                frames(1)
+                scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+                frames(1)
+                scene.sendPointerEvent(PointerEventType.Release, at, timeMillis = t / 1_000_000L, buttons = PointerButtons(), button = PointerButton.Primary)
+                frames(4)
+                if (done()) return
+            }
+        }
+
+        fun noInspector() {
+            assertNull(shell.navigation.inspectorTarget)
+            assertFalse(shell.navigation.showInspector)
+        }
+    }
+
+    private fun page(test: suspend Page.() -> Unit) = runBlocking(Dispatchers.Swing) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
+        val named = "`" + FILE + "`"
+        val demo = ProjectFileDemo(scope, answer = named, result = named)
+        val shell = DesktopShell(demo.model(scope), scope, coldIgnition = false, workspaceConfig = File(home, "workspace.json"))
+        shell.model.start()
+        withTimeout(15_000) { shell.model.state.first { it.agentReady && it.sessions.isNotEmpty() && it.projectsBoard != null } }
+        shell.navigation.openProject("p1")
+        val scene = ImageComposeScene(1100, 860, Density(1f), coroutineContext = Dispatchers.Swing) { DesktopTheme(dark = false) { DesktopRoot(shell) } }
+        try {
+            Page(demo, shell, scene).apply { frames(60) }.test()
+        } finally {
+            scene.close()
+            scope.cancel()
+        }
+    }
+
+    private companion object {
+        const val FILE = "src/Parser.kt:12"
+        const val CHAT_X = 330
+        val CHAT_YS = 112..220 step 4
+        const val PANE_X = 780
+        const val ROW_X = 830
+    }
+}
