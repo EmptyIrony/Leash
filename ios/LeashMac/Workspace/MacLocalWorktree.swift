@@ -40,18 +40,23 @@ struct MacLocalWorktree {
             guard args.count >= 3 else { throw MacWorkspaceError("missing worktree merge arguments") }
             let root = try roots.validatedRepository(args[0])
             let dir = try verifyOwnWorktree(root: root, tree: args[1])
-            obj = try commands.whileNothingRuns(in: dir) { try merge(root: root, dir: dir, branch: args[2]) }
+            obj = try commands.whileNothingRuns(in: dir) { try merge(root: root, dir: dir, branch: args[2]) } busy: { Self.busy("merged", $0) }
         case "remove":
             guard args.count >= 2 else { throw MacWorkspaceError("missing worktree remove arguments") }
             let root = try roots.validatedRepository(args[0])
             let dir = try verifyOwnWorktree(root: root, tree: args[1])
             obj = try commands.whileNothingRuns(in: dir) {
                 try remove(root: root, dir: dir, branch: arg(2), base: arg(3), baseHead: arg(4), force: arg(5) == "force")
-            }
+            } busy: { Self.busy("removed", $0) }
         default:
             throw MacWorkspaceError("unknown worktree op: \(op)")
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: obj), as: UTF8.self)
+    }
+
+    /// The refusal while a command in the background still works in the worktree, whether or not work may be lost.
+    private static func busy(_ what: String, _ command: String) -> [String: Any] {
+        [what: false, "reason": "busy", "message": String(command.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(200))]
     }
 
     private func create(cwd: String, project: String, task: String, branch: String) throws -> [String: Any] {

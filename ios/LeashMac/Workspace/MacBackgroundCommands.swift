@@ -30,7 +30,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
         var line = shell.command(args.command, in: root, timeout: args.timeoutMs / 1000)
         line.mergesErrors = true
         line.patience = 0.25
-        let command = try add(line, conversation: conversation, root: root)
+        let command = try add(line, args.command, conversation: conversation, root: root)
         if cancel.isCancelled {
             command.stop()
             throw MacWorkspaceError("cancelled")
@@ -38,7 +38,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
         return command.state(0)
     }
 
-    private func add(_ line: MacProcessRunner.Command, conversation: String, root: String) throws -> Command {
+    private func add(_ line: MacProcessRunner.Command, _ text: String, conversation: String, root: String) throws -> Command {
         lock.lock()
         defer { lock.unlock() }
         guard !closed.contains(where: { MacPath.isInside(root, $0) }) else { throw MacWorkspaceError("this worktree is being merged or removed") }
@@ -59,7 +59,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
             unlink(file)
             throw error
         }
-        let command = Command(id: id, conversation: conversation, file: file, root: root, output: output)
+        let command = Command(id: id, conversation: conversation, text: text, file: file, root: root, output: output)
         all.append(command)
         command.follow(child, line)
         return command
@@ -95,16 +95,14 @@ final class MacBackgroundCommands: @unchecked Sendable {
         for command in known where command.isRunning && fits(command.root) { command.stop() }
     }
 
-    /// Runs `body`, which merges or removes the worktree `tree`. Not while a command works in it, and none starts there
-    /// meanwhile: it would lose its folder, or write what the merge does not take along.
-    func whileNothingRuns<T>(in tree: String, _ body: () throws -> T) throws -> T {
+    /// Runs `body`, which merges or removes the worktree `tree`. Not while a command works in it (then `busy` gets its
+    /// text), and none starts there meanwhile: it would lose its folder, or write what the merge does not take along.
+    func whileNothingRuns<T>(in tree: String, _ body: () throws -> T, busy: (String) -> T) rethrows -> T {
         lock.lock()
-        let busy = all.filter { $0.isRunning && MacPath.isInside($0.root, tree) }.count
-        if busy == 0 { closed.append(tree) }
+        let running = all.first { $0.isRunning && MacPath.isInside($0.root, tree) }
+        if running == nil { closed.append(tree) }
         lock.unlock()
-        guard busy == 0 else {
-            throw MacWorkspaceError("\(busy == 1 ? "a command still runs" : "\(busy) commands still run") in the background of this worktree. Wait for it to end or stop it with KillShell, then try again.")
-        }
+        if let running { return busy(running.text) }
         defer {
             lock.lock()
             if let at = closed.firstIndex(of: tree) { closed.remove(at: at) }
@@ -153,6 +151,7 @@ final class MacBackgroundCommands: @unchecked Sendable {
 
         let id: String
         let conversation: String
+        let text: String
         let file: String
         let root: String
         private let output: MacOutputFile
@@ -161,8 +160,8 @@ final class MacBackgroundCommands: @unchecked Sendable {
         private let condition = NSCondition()
         private var end: End?
 
-        init(id: String, conversation: String, file: String, root: String, output: MacOutputFile) {
-            (self.id, self.conversation, self.file, self.root, self.output) = (id, conversation, file, root, output)
+        init(id: String, conversation: String, text: String, file: String, root: String, output: MacOutputFile) {
+            (self.id, self.conversation, self.text, self.file, self.root, self.output) = (id, conversation, text, file, root, output)
         }
 
         var isRunning: Bool {

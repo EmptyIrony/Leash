@@ -144,9 +144,12 @@ final class MacWorkspaceCommandsTests: MacWorkspaceTestCase {
             return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any])
         }
         let tree = try XCTUnwrap(try ask("create", [project, "p1", "t1", "leash/t1"])["path"] as? String)
-        let state = try start("sleep 30", in: tree)
-        for (op, args) in [("merge", [project, tree, "leash/t1"]), ("remove", [project, tree, "leash/t1", "main", "", "force"])] {
-            assertThrows("a command still runs in the background of this worktree") { try ask(op, args) }
+        let state = try start("sleep 30\ntrue", in: tree)
+        for (op, args, what) in [("merge", [project, tree, "leash/t1"], "merged"), ("remove", [project, tree, "leash/t1", "main", "", "force"], "removed")] {
+            let refused = try ask(op, args)
+            XCTAssertEqual(refused[what] as? Bool, false)
+            XCTAssertEqual(refused["reason"] as? String, "busy")
+            XCTAssertEqual(refused["message"] as? String, "sleep 30 true")
         }
         XCTAssertTrue(MacPath.isFolder(tree))
         XCTAssertTrue(try look(state.id, waitMs: 0).running)
@@ -154,7 +157,7 @@ final class MacWorkspaceCommandsTests: MacWorkspaceTestCase {
         try commands.whileNothingRuns(in: project + "/other") {
             assertThrows("being merged or removed") { try start("true", in: project + "/other/sub") }
             _ = try look(try start("true", in: project).id)
-        }
+        } busy: { XCTFail("\($0) does not run there") }
         _ = try stop(state.id)
         XCTAssertEqual(try ask("merge", [project, tree, "leash/t1"])["removed"] as? Bool, true)
         XCTAssertFalse(MacPath.hasEntry(tree))
