@@ -19120,6 +19120,126 @@
         }
       }
     },
+    "Your data from the earlier version is not here yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧版本的数据还没有迁移过来"
+          }
+        }
+      }
+    },
+    "Later": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后"
+          }
+        }
+      }
+    },
+    "Don’t Ask Again": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不再询问"
+          }
+        }
+      }
+    },
+    "Another copy of Leash is open. Quit it, then try again: your bridge, settings, drafts and unsent messages come along.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一个拴绳还开着。请先退出它再重试，Bridge、设置、草稿和未发送的消息都会迁移过来。"
+          }
+        }
+      }
+    },
+    "Leash could not read your bridge, settings, drafts and unsent messages. They are not lost. Try again, and allow access if macOS asks.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取旧版本的 Bridge、设置、草稿和未发送的消息，但它们没有丢失。请重试，如果 macOS 询问，请允许访问。"
+          }
+        }
+      }
+    },
+    "Missing: %@. The earlier version’s data is still in place.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺少：%@。旧版本的数据仍在原处。"
+          }
+        }
+      }
+    },
+    "settings and drafts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置和草稿"
+          }
+        }
+      }
+    },
+    "unsent messages": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送的消息"
+          }
+        }
+      }
+    },
+    "the built-in Tailscale login": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置 Tailscale 的登录状态"
+          }
+        }
+      }
+    },
+    "the voice model": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音模型"
+          }
+        }
+      }
+    },
+    "the local workspace settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机工作区设置"
+          }
+        }
+      }
+    },
+    "window positions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口位置"
+          }
+        }
+      }
+    },
     "Cloud": {
       "localizations": {
         "zh-Hans": {

@@ -3,102 +3,151 @@ import Foundation
 /// Brings along what the app kept while it was sandboxed. Until 2026 Leash for Mac ran in the App Sandbox, and its home was
 /// `~/Library/Containers/<bundle id>/Data`; since then it lives in the user's own home folder.
 ///
-/// Runs before anything else reads a preference or a file, and once. It only copies: the container stays as it is, so the
+/// Runs before anything else reads a preference or a file, and until it is complete. It only copies: the container stays as it is, so the
 /// old version still works. The Keychain needs nothing: both versions use the login keychain (see `Keychain`), which is
 /// not in the container.
 struct MacContainerMigration {
+    /// What there is to bring along. The raw values are kept in the state.
+    enum Part: String, CaseIterable {
+        /// Nothing at all could be read: macOS can ask the user first, and a no lasts until the app quits.
+        case everything
+        case messages, tailscale, files, workspace, windows, preferences
+    }
+
+    struct Failure: Equatable {
+        let part: Part
+        let reason: String
+    }
+
     enum Outcome: Equatable {
         case doneBefore
         /// This Mac never had the sandboxed version.
         case nothingToMove
         case moved
-        /// What could not be copied. That part is tried again at the next start.
-        case incomplete([String])
+        /// Another copy, most likely the old one, would go on writing where nobody looks any more. Nothing was done.
+        case otherCopyOpen
+        /// What could not be copied. The next start tries that part again.
+        case incomplete([Failure])
     }
 
     /// The old home: the container's `Data`.
     let container: String
     let home: String
     let bundleId: String
+    let otherCopyIsOpen: () -> Bool
     /// The app's own preferences, without the system-wide ones.
     let preferences: () -> [String: Any]
     let setPreference: (String, Any) -> Void
 
     static let stateKey = "containerMigration"
-    /// macOS can ask the user before it lets the app read the container, and a no lasts until the app quits: not for ever.
-    static let maxAttempts = 3
+
+    private var state: [String: Any] { preferences()[Self.stateKey] as? [String: Any] ?? [:] }
+
+    private func note(_ key: String, _ value: Any) {
+        setPreference(Self.stateKey, state.merging([key: value]) { $1 })
+    }
 
     func run() -> Outcome {
-        let state = preferences()[Self.stateKey] as? [String: Any]
-        let attempts = state?["attempts"] as? Int ?? 0
-        guard state?["finished"] == nil, attempts < Self.maxAttempts else { return .doneBefore }
+        guard state["finished"] == nil else { return .doneBefore }
         var info = stat()
         if lstat(container, &info) != 0, errno == ENOENT {
-            finish(attempts)
+            finish()
             return .nothingToMove
         }
-        var failed: [String] = []
-        // a part that came along is not copied again: by then its messages are sent, its drafts deleted
-        var done = state?["done"] as? [String] ?? []
-        func step(_ name: String, _ body: () throws -> Void) {
-            guard !done.contains(name) else { return }
-            do {
-                try body()
-                done.append(name)
-            } catch { failed.append("\(name): \(error.localizedDescription)") }
-        }
+        guard !otherCopyIsOpen() else { return .otherCopyOpen }
         // says so when the container may not be read at all: a file in it would only seem to be missing
         do { _ = try FileManager.default.contentsOfDirectory(atPath: container + "/Library") } catch {
-            failed.append("container: \(error.localizedDescription)")
+            return .incomplete([Failure(part: .everything, reason: error.localizedDescription)])
         }
-        if failed.isEmpty {
-            step("outbox") { try copyOutbox() }
-            step("application support") {
-                try fill("Library/Application Support/Leash")
-                try fill("Library/Application Support/Tailnet")
-            }
-            step("local workspace") { try fill(".leash/desktop-workspace.json") }
-            step("windows") { try fill("Library/Saved Application State/\(bundleId).savedState") }
-            step("preferences") { try copyPreferences() }
+        // before the first write: that makes this home's preferences the newer ones. A run that was cut off has decided already
+        let keepsOwn = state["keepsOwn"] as? Bool ?? ownPreferencesCount()
+        note("keepsOwn", keepsOwn)
+        var failed: [Failure] = []
+        // a part that came along is not copied again: by then its messages are sent, its drafts deleted
+        var done = state["done"] as? [String] ?? []
+        for part in Part.allCases where part != .everything && !done.contains(part.rawValue) {
+            do {
+                try copy(part, keepsOwn: keepsOwn)
+                done.append(part.rawValue)
+                note("done", done)
+            } catch { failed.append(Failure(part: part, reason: error.localizedDescription)) }
         }
         guard failed.isEmpty else {
-            setPreference(Self.stateKey, ["attempts": attempts + 1, "done": done] as [String: Any])
+            // until the next start the user may set this app up
+            setPreference(Self.stateKey, state.filter { $0.key != "keepsOwn" })
             return .incomplete(failed)
         }
-        finish(attempts + 1)
+        finish()
         return .moved
     }
 
-    private func finish(_ attempts: Int) { setPreference(Self.stateKey, ["attempts": attempts, "finished": Date()] as [String: Any]) }
+    /// Also when the user does not want to be asked about the rest again.
+    func finish() { note("finished", Date()) }
+
+    /// A developer's build has the same preferences, but it is not the app the user set up: what it wrote does not count.
+    func noteDevelopersBuild() {
+        if state.isEmpty { note("developer", true) }
+    }
+
+    private func copy(_ part: Part, keepsOwn: Bool) throws {
+        switch part {
+        case .everything: break
+        case .messages: try copyOutbox()
+        case .tailscale: try copyTailscale()
+        case .files: try fill("Library/Application Support/Leash")
+        case .workspace: try fill(".leash/desktop-workspace.json")
+        case .windows: try fill("Library/Saved Application State/\(bundleId).savedState")
+        case .preferences: try copyPreferences(keepsOwn: keepsOwn)
+        }
+    }
 
     // MARK: preferences
 
-    /// What is only in the container is taken. Where both have a value, the container's wins: that is the app the user has
-    /// used until now, and an unsandboxed build before this one was a developer's. Unless this home's preferences are of an
-    /// app that was set up (it has a bridge address) and are the newer ones.
-    private func copyPreferences() throws {
-        let file = "Library/Preferences/\(bundleId).plist"
+    private var preferencesFile: String { "Library/Preferences/\(bundleId).plist" }
+
+    /// Where both homes have a value, the container's wins: that is the app the user has used until now, and an unsandboxed
+    /// build before this one was a developer's. Unless this home's preferences are of an app that was set up (it has a
+    /// bridge address) and are the newer ones.
+    private func ownPreferencesCount() -> Bool {
+        let inUse = !((preferences()["host"] as? String) ?? "").isEmpty && state["developer"] == nil
+        return inUse && changed("\(home)/\(preferencesFile)") > changed("\(container)/\(preferencesFile)")
+    }
+
+    /// What is only in the container is taken in any case.
+    private func copyPreferences(keepsOwn: Bool) throws {
+        let file = preferencesFile
         guard MacPath.hasEntry("\(container)/\(file)") else { return }
-        let data = try Data(contentsOf: URL(fileURLWithPath: "\(container)/\(file)"))
-        guard let old = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
-            throw MacWorkspaceError("\(file) is not a dictionary")
-        }
+        let old = try dictionary("\(container)/\(file)")
         let here = preferences()
-        let inUse = !((here["host"] as? String) ?? "").isEmpty
-        let keepsOwn = inUse && changed("\(home)/\(file)") > changed("\(container)/\(file)")
+        var taken: [String: Any] = [:]
         var replaced: [String: Any] = [:]
         for (key, value) in old where key != Self.stateKey {
             if let own = here[key] {
                 if keepsOwn || NSDictionary(dictionary: [key: own]).isEqual(to: [key: value]) { continue }
                 replaced[key] = own
             }
-            setPreference(key, value)
+            taken[key] = value
         }
-        guard !replaced.isEmpty else { return }
+        if !replaced.isEmpty { try keep(replaced) }
+        for (key, value) in taken { setPreference(key, value) }
+    }
+
+    /// Before they are replaced. What an earlier run kept is the original.
+    private func keep(_ values: [String: Any]) throws {
         let folder = home + "/Library/Application Support/Leash"
+        let file = folder + "/preferences-before-migration.plist"
+        let kept = MacPath.hasEntry(file) ? try dictionary(file) : [:]
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let backup = try PropertyListSerialization.data(fromPropertyList: replaced, format: .xml, options: 0)
-        try MacWorkspaceFolder.write(backup, to: folder + "/preferences-before-migration.plist", mode: 0o600)
+        let backup = try PropertyListSerialization.data(fromPropertyList: values.merging(kept) { $1 }, format: .xml, options: 0)
+        try MacWorkspaceFolder.write(backup, to: file, mode: 0o600)
+    }
+
+    private func dictionary(_ path: String) throws -> [String: Any] {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        guard let values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw MacWorkspaceError("\(path) is not a dictionary")
+        }
+        return values
     }
 
     private func changed(_ path: String) -> Date {
@@ -132,6 +181,15 @@ struct MacContainerMigration {
             try? FileManager.default.removeItem(atPath: temporary)
             throw error
         }
+    }
+
+    /// The node's folder whole or not at all: files of two nodes together are none.
+    private func copyTailscale() throws {
+        let folder = "Library/Application Support/Tailnet"
+        guard MacPath.isFolder("\(container)/\(folder)") else { return }
+        rmdir("\(home)/\(folder)")   // only an empty one goes
+        guard !MacPath.hasEntry("\(home)/\(folder)") else { return }
+        try copy("\(container)/\(folder)", "\(home)/\(folder)")
     }
 
     /// The attachments first, then the index that names them. With messages waiting on both sides, both are kept.

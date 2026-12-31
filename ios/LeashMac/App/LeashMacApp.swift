@@ -185,6 +185,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         trackDockBadge()
         trackOpenRequests()
         MacLinkMenu.install()
+        MacMigrationAlert.showIfNeeded()
         // "in front" needs an open window: hear about it coming and going (after the change has happened)
         for name in [NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification,
                      NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {

@@ -5,13 +5,22 @@ import XCTest
 final class MacContainerMigrationTests: MacWorkspaceTestCase {
     private let id = "dev.leash.test"
     private var preferences: [String: Any] = [:]
+    private var otherCopyIsOpen = false
+    /// The app is killed before it has written this many preferences more.
+    private var writesLeft = Int.max
     private var container: String { home.path + "/Library/Containers/\(id)/Data" }
     private var support: String { home.path + "/Library/Application Support" }
 
-    private func migrate() -> MacContainerMigration.Outcome {
-        MacContainerMigration(container: container, home: home.path, bundleId: id,
-                              preferences: { self.preferences }, setPreference: { self.preferences[$0] = $1 }).run()
+    private var migration: MacContainerMigration {
+        MacContainerMigration(container: container, home: home.path, bundleId: id, otherCopyIsOpen: { self.otherCopyIsOpen },
+                              preferences: { self.preferences },
+                              setPreference: { key, value in
+                                  self.writesLeft -= 1
+                                  if self.writesLeft >= 0 { self.preferences[key] = value }
+                              })
     }
+
+    private func migrate() -> MacContainerMigration.Outcome { migration.run() }
 
     private func writePreferences(_ values: [String: Any], in folder: String, changed: Date = Date()) throws {
         let file = "\(folder)/Library/Preferences/\(id).plist"
@@ -107,23 +116,88 @@ final class MacContainerMigrationTests: MacWorkspaceTestCase {
         XCTAssertEqual(try text(support + "/Leash/Models/sensevoice-small/model.int8.onnx"), "mine")
     }
 
-    func testAContainerThatMayNotBeReadIsTriedAFewTimes() throws {
+    func testWhatTheOldAppSavesWhileItIsOpenComesAlongToo() throws {
+        try fillContainer()
+        otherCopyIsOpen = true
+        XCTAssertEqual(migrate(), .otherCopyOpen)
+        XCTAssertTrue(preferences.isEmpty)
+        XCTAssertFalse(MacPath.hasEntry(support))
+        try writePreferences(["host": "100.1.2.3", "drafts": ["s1": "a whole sentence"]], in: container)
+        otherCopyIsOpen = false
+        XCTAssertEqual(migrate(), .moved)
+        XCTAssertEqual(preferences["drafts"] as? [String: String], ["s1": "a whole sentence"])
+    }
+
+    func testADevelopersBuildLeavesNothingThatCounts() throws {
+        try fillContainer()
+        preferences = ["host": "127.0.0.1"]
+        migration.noteDevelopersBuild()
+        try writePreferences(preferences, in: home.path, changed: Date().addingTimeInterval(100))
+        XCTAssertEqual(migrate(), .moved)
+        XCTAssertEqual(preferences["host"] as? String, "100.1.2.3")
+        migration.noteDevelopersBuild()
+        XCTAssertEqual(migrate(), .doneBefore)
+    }
+
+    func testARefusalIsNeverFinal() throws {
         try fillContainer()
         let library = container + "/Library"
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: library)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library) }
         try XCTSkipIf(FileManager.default.isReadableFile(atPath: library), "root reads everything")
-        guard case .incomplete(let failed) = migrate() else { return XCTFail("it cannot be read") }
-        XCTAssertEqual(failed.count, 1)
+        for _ in 0..<5 {
+            guard case .incomplete(let failed) = migrate() else { return XCTFail("it cannot be read") }
+            XCTAssertEqual(failed.map(\.part), [.everything])
+        }
         XCTAssertNil(preferences["host"])
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: library)
         XCTAssertEqual(migrate(), .moved)
         XCTAssertEqual(preferences["host"] as? String, "100.1.2.3")
+    }
+
+    func testTheUserCanLetTheRestGo() throws {
+        try fillContainer()
+        try write("not a list", to: support + "/Outbox/outbox.json")
+        XCTAssertNotEqual(migrate(), .moved)
+        migration.finish()
+        XCTAssertEqual(migrate(), .doneBefore)
+    }
+
+    func testAKillWhileItWritesPreferences() throws {
+        try fillContainer()
+        let own: [String: Any] = ["host": "old test bridge", "port": 1, "installId": "test"]
+        for cut in 0..<16 {
+            try? FileManager.default.removeItem(atPath: support)
+            preferences = own
+            try writePreferences(own, in: home.path, changed: Date().addingTimeInterval(-100))
+            writesLeft = cut
+            _ = migrate()
+            writesLeft = .max
+            if cut > 0 { try writePreferences(preferences, in: home.path, changed: Date().addingTimeInterval(100)) }
+            XCTAssertNotEqual(migrate(), .incomplete([]))
+            XCTAssertEqual(preferences["host"] as? String, "100.1.2.3", "cut after \(cut)")
+            XCTAssertEqual(preferences["port"] as? Int, 8787, "cut after \(cut)")
+            XCTAssertEqual(preferences["installId"] as? String, "old", "cut after \(cut)")
+            let backup = try Data(contentsOf: URL(fileURLWithPath: support + "/Leash/preferences-before-migration.plist"))
+            let kept = try PropertyListSerialization.propertyList(from: backup, format: nil) as? [String: Any]
+            XCTAssertEqual(kept?["host"] as? String, "old test bridge", "cut after \(cut)")
+            XCTAssertEqual(kept?["port"] as? Int, 1, "cut after \(cut)")
+        }
+    }
+
+    func testTheTailscaleNodeComesWholeOrNotAtAll() throws {
+        try fillContainer()
+        for name in ["tailscaled.state", "certs/a"] { try write("old", to: container + "/Library/Application Support/Tailnet/" + name) }
+        try FileManager.default.createDirectory(atPath: support + "/Tailnet", withIntermediateDirectories: true)
+        XCTAssertEqual(migrate(), .moved)
+        XCTAssertEqual(try text(support + "/Tailnet/certs/a"), "old", "an empty folder is no node")
 
         preferences = [:]
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: library)
-        for _ in 0..<MacContainerMigration.maxAttempts { XCTAssertNotEqual(migrate(), .doneBefore) }
-        XCTAssertEqual(migrate(), .doneBefore)
+        try FileManager.default.removeItem(atPath: support)
+        try write("new", to: support + "/Tailnet/tailscaled.state")
+        XCTAssertEqual(migrate(), .moved)
+        XCTAssertEqual(try FileManager.default.subpathsOfDirectory(atPath: support + "/Tailnet"), ["tailscaled.state"])
+        XCTAssertEqual(try text(support + "/Tailnet/tailscaled.state"), "new")
     }
 
     func testOneBadFileDoesNotStopTheRest() throws {
