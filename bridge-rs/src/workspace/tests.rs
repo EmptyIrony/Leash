@@ -83,6 +83,15 @@ fn path_confinement_rejects_escapes_and_symlinks() {
         let write_error = tool(&ws, "Write", obj! { "file_path" => "link_dir/new.txt", "content" => "nope" }).unwrap_err();
         assert!(write_error.contains("escapes workspace root"), "{}", write_error);
         assert!(!outside.path.join("new.txt").exists());
+
+        // what a link says decides, before anything follows it; one that stays inside is as good as a folder
+        fs::create_dir_all(ws.root().join("docs")).unwrap();
+        fs::write(ws.root().join("docs/a.txt"), "a").unwrap();
+        symlink("docs", ws.root().join("good")).unwrap();
+        symlink("//host.invalid/share", ws.root().join("net")).unwrap();
+        assert_eq!(ws.resolve("good/a.txt").unwrap(), ws.root().join("docs/a.txt"));
+        assert_eq!(ws.resolve("good/new/b.txt").unwrap(), ws.root().join("docs/new/b.txt"));
+        for name in ["net", "net/x.txt"] { assert!(ws.resolve(name).unwrap_err().contains("escapes workspace root"), "{}", name); }
     }
 }
 

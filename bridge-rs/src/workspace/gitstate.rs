@@ -1,9 +1,11 @@
 //! The state of a repository, read without running anything the repository names. A clone brings no `.git` along, but a folder
 //! that was copied or unpacked does, and an agent can write to it. The same as DesktopLocalGitState.kt.
 
-use super::context::output;
+use super::context::answer;
 use super::inside::{self, Place};
 use crate::protocol::WorkspaceGitState;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -14,19 +16,27 @@ const MAX_COMMIT_CHARS: usize = 200;
 const MAX_FILES: usize = 20;
 const COMMAND: Duration = Duration::from_secs(4);
 const ALL: Duration = Duration::from_secs(9);
+/// For the folders of the working tree: how many, and for how long.
+const MAX_FOLDERS: usize = 20_000;
+const FOLDERS: Duration = Duration::from_secs(3);
+/// Where git goes only when it is told to fetch or push.
+const ADDRESSES: [&str; 3] = ["remote", "branch", "url"];
 
 /// The repository's files lead somewhere git must not be sent.
 struct Unsafe;
 
 /// None outside of a repository, and where even git's own files lead to another computer.
-pub(super) fn read(root: &Path, home: &Path) -> Option<WorkspaceGitState> {
+pub(super) fn read(root: &Path, home: &Path) -> Option<WorkspaceGitState> { read_within(root, home, MAX_FOLDERS) }
+
+fn read_within(root: &Path, home: &Path, max_folders: usize) -> Option<WorkspaceGitState> {
     // without links in it: git's pointers are followed from here by hand
     let top = root.ancestors().find(|d| fs::symlink_metadata(d.join(".git")).is_ok())?;
     let top = PathBuf::from(inside::plain(&fs::canonicalize(top).ok()?));
-    let look = Look { top, home: home.to_path_buf(), until: Instant::now() + ALL };
-    let runs_programs = look.runs_programs().ok()?;
+    let now = Instant::now();
+    let look = Look { top, home: PathBuf::from(inside::plain(home)), max_folders, until: now + ALL, folders_until: now + FOLDERS, checked: RefCell::default() };
+    let runs_programs = look.runs_programs(&look.top).ok()??;
     let lines = |s: String| s.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect::<Vec<_>>();
-    let mut status = if runs_programs { None } else { look.git(&["status", "--short", "--untracked-files=normal", "--ignore-submodules=dirty"]).map(lines) };
+    let mut status = if runs_programs { None } else { look.status().ok().flatten().map(lines) };
     let more_status = status.as_ref().map(|s| s.len().saturating_sub(MAX_STATUS_LINES)).unwrap_or(0) as u64;
     if let Some(s) = &mut status { s.truncate(MAX_STATUS_LINES); }
     let log = look.git(&[
@@ -40,22 +50,84 @@ pub(super) fn read(root: &Path, home: &Path) -> Option<WorkspaceGitState> {
     })
 }
 
-struct Look { top: PathBuf, home: PathBuf, until: Instant }
+struct Look {
+    top: PathBuf,
+    home: PathBuf,
+    max_folders: usize,
+    until: Instant,
+    folders_until: Instant,
+    /// Folders and configurations of git found harmless: the worktrees of a repository share them.
+    checked: RefCell<HashSet<PathBuf>>,
+}
 
 impl Look {
-    /// Whether the repository's own configuration names a program that `git status` would run.
-    fn runs_programs(&self) -> Result<bool, Unsafe> {
-        let dot_git = go(".git", &self.top, None)?.ok_or(Unsafe)?;
+    /// `git status` also reads the `.git` of a submodule, and that of a folder it comes to in search of new files. An error when
+    /// one of them leads away. Where there are too many folders to know, new files are left out.
+    fn status(&self) -> Result<Option<String>, Unsafe> {
+        // this one goes by the index alone
+        let index = self.git(&["ls-files", "-s", "-z"]).ok_or(Unsafe)?;
+        let submodules: HashSet<&str> = index.split('\0').filter(|e| e.starts_with("160000 ")).filter_map(|e| e.split_once('\t')).map(|(_, name)| name).collect();
+        for name in &submodules {
+            if Instant::now() > self.folders_until { return Err(Unsafe); }
+            if go(&format!("{}/.git", name), &self.top, None)?.is_some() { self.runs_programs(&self.top.join(name))?; }
+        }
+        let new_files = if self.knows_folders(&submodules)? { "--untracked-files=normal" } else { "--untracked-files=no" };
+        Ok(self.git(&["status", "--short", new_files, "--ignore-submodules=dirty"]))
+    }
+
+    /// Looks for a `.git` in every folder that is not ignored. False when there are too many.
+    fn knows_folders(&self, submodules: &HashSet<&str>) -> Result<bool, Unsafe> {
+        let late = || Instant::now() > self.folders_until;
+        let (mut level, mut seen) = (vec![String::new()], 0);
+        while !level.is_empty() {
+            let mut next: Vec<String> = Vec::new();
+            for folder in &level {
+                if late() { return Ok(false); }
+                // what cannot be opened here is closed to git too
+                for e in fs::read_dir(self.top.join(folder)).into_iter().flatten() {
+                    let Ok((e, kind)) = e.and_then(|e| e.file_type().map(|t| (e, t))) else { return Ok(false) };
+                    // a junction is a link here and a folder for git
+                    if cfg!(windows) && kind.is_symlink() { return Ok(false); }
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if name == ".git" || !kind.is_dir() { continue; }
+                    let path = if folder.is_empty() { name } else { format!("{}/{}", folder, name) };
+                    if !submodules.contains(path.as_str()) { next.push(path); }
+                }
+                if seen + next.len() > self.max_folders { return Ok(false); }
+            }
+            seen += next.len();
+            if !next.is_empty() {
+                let asked: String = next.iter().map(|f| format!("{}\0", f)).collect();
+                let ignored = self.run(&["check-ignore", "-z", "--stdin"], &self.top, None, Some(asked)).unwrap_or_default();
+                let ignored: HashSet<&str> = ignored.split('\0').collect();
+                next.retain(|f| !ignored.contains(f.as_str()));
+            }
+            for folder in &next {
+                if late() { return Ok(false); }
+                let folder = self.top.join(folder);
+                if fs::symlink_metadata(folder.join(".git")).is_ok() { self.runs_programs(&folder)?; }
+            }
+            level = next;
+        }
+        Ok(true)
+    }
+
+    /// Whether the configuration of the repository in `top` names a program that `git status` would run. None when its `.git`
+    /// leads to nothing.
+    fn runs_programs(&self, top: &Path) -> Result<Option<bool>, Unsafe> {
+        let Some(dot_git) = go(".git", top, None)? else { return Ok(None) };
         let own = if dot_git.is_dir() { dot_git } else {
             let text = small(&dot_git)?;
             let to = text.lines().next().and_then(|l| l.split_once("gitdir:")).ok_or(Unsafe)?.1.trim().to_string();
-            go(&to, &self.top, None)?.ok_or(Unsafe)?
+            let Some(own) = go(&to, top, None)? else { return Ok(None) };
+            own
         };
         let shared = match go("commondir", &own, None)? {
-            Some(f) => go(small(&f)?.trim(), &own, None)?.ok_or(Unsafe)?,
+            Some(f) => { let Some(shared) = go(small(&f)?.trim(), &own, None)? else { return Ok(None) }; shared }
             None => own.clone(),
         };
         for dir in [&own, &shared] {
+            if !self.checked.borrow_mut().insert(dir.clone()) { continue; }
             for (name, depth) in [(".", 1), ("info", 1), ("objects", 2), ("refs", 8), ("reftable", 1)] {
                 if let Some(folder) = go(name, dir, None)? { check_links(&folder, depth)?; }
             }
@@ -63,7 +135,7 @@ impl Look {
         check_alternates(&shared)?;
 
         let mut files = vec![shared.join("config"), own.join("config.worktree"), shared.join("config.worktree")];
-        files.retain(|f| fs::symlink_metadata(f).is_ok());
+        files.retain(|f| fs::symlink_metadata(f).is_ok() && self.checked.borrow_mut().insert(f.clone()));
         let (mut found, mut i) = (false, 0);
         while i < files.len() {
             let file = files[i].clone();
@@ -71,10 +143,14 @@ impl Look {
             for (key, value) in self.entries(&file)? {
                 let key = key.to_lowercase();
                 if key.starts_with("filter.") && (key.ends_with(".clean") || key.ends_with(".process")) || key.starts_with("lfs.extension.") { found = true; }
-                if ["core.", "mailmap.", "extensions."].iter().any(|s| key.starts_with(s)) && (inside::is_network(&value) || value.contains("://")) { return Err(Unsafe); }
-                if matches!(key.as_str(), "core.excludesfile" | "core.attributesfile") && !value.is_empty() { go(&value, &self.top, Some(&self.home))?; }
+                // git-lfs writes to that folder when it looks at a changed file
+                if key == "lfs.storage" { found = true; }
+                let section = key.split('.').next().unwrap_or_default();
+                if !ADDRESSES.contains(&section) && inside::is_network(value.strip_prefix(":(optional)").unwrap_or(&value)) { return Err(Unsafe); }
+                if matches!(section, "core" | "mailmap" | "extensions") && value.contains("://") { return Err(Unsafe); }
+                if matches!(key.as_str(), "core.excludesfile" | "core.attributesfile") && !value.is_empty() { go(&value, top, Some(&self.home))?; }
                 // a submodule names its own folder here; any other one is not the repository's to show
-                if key == "core.worktree" && go(&value, &own, None)?.as_deref() != Some(&*self.top) { return Err(Unsafe); }
+                if key == "core.worktree" && go(&value, &own, None)?.as_deref() != Some(top) { return Err(Unsafe); }
                 if key != "include.path" && !(key.starts_with("includeif.") && key.ends_with(".path")) { continue; }
                 // what only git can spell out is not known here
                 if value.starts_with('%') || value.starts_with('~') && !value.starts_with("~/") { found = true; }
@@ -82,7 +158,7 @@ impl Look {
             }
             if files.len() > MAX_FILES { return Err(Unsafe); }
         }
-        Ok(found)
+        Ok(Some(found))
     }
 
     /// One configuration file as git reads it, without following its includes.
@@ -90,17 +166,20 @@ impl Look {
         // in no repository: else git would first read the one it is about
         let nowhere = file.with_file_name("no-repository");
         let name = file.to_string_lossy();
-        let text = self.run(&["config", "--file", &name, "--no-includes", "-z", "--list"], file.parent().ok_or(Unsafe)?, Some(&nowhere)).ok_or(Unsafe)?;
+        let text = self.run(&["config", "--file", &name, "--no-includes", "-z", "--list"], file.parent().ok_or(Unsafe)?, Some(&nowhere), None).ok_or(Unsafe)?;
         Ok(text.split('\0').filter(|e| !e.is_empty()).map(|e| e.split_once('\n').unwrap_or((e, ""))).map(|(k, v)| (k.to_string(), v.to_string())).collect())
     }
 
-    fn git(&self, args: &[&str]) -> Option<String> { self.run(args, &self.top, None) }
+    fn git(&self, args: &[&str]) -> Option<String> { self.run(args, &self.top, None, None) }
 
     /// git that only looks. It starts at the folder that has the `.git` and does not take another one for a repository: that is the
     /// one whose configuration was read.
-    fn run(&self, args: &[&str], dir: &Path, git_dir: Option<&Path>) -> Option<String> {
+    fn run(&self, args: &[&str], dir: &Path, git_dir: Option<&Path>, input: Option<String>) -> Option<String> {
         let mut all = vec!["--no-optional-locks", "--no-pager"];
-        for c in ["core.fsmonitor=false", "core.hooksPath=/dev/null", "credential.helper=", "safe.bareRepository=explicit", "core.quotepath=off", "color.ui=false"] {
+        for c in [
+            "core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.orderFile=/dev/null", "credential.helper=", "safe.bareRepository=explicit",
+            "core.quotepath=off", "color.ui=false",
+        ] {
             all.extend(["-c", c]);
         }
         all.extend(args);
@@ -112,7 +191,7 @@ impl Look {
             ("GIT_CEILING_DIRECTORIES", Some(above.as_str())), ("GIT_DIR", nowhere.as_deref()),
         ];
         env.extend(["GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"].map(|k| (k, None)));
-        output("git", &all, dir, &env, self.until.saturating_duration_since(Instant::now()).min(COMMAND))
+        answer("git", &all, dir, &env, input, self.until.saturating_duration_since(Instant::now()).min(COMMAND))
     }
 }
 
@@ -238,7 +317,7 @@ mod tests {
             if i == 3 { r.put("proj/.git/config.worktree", &filter); }
             r.put("proj/.git/config", config);
             r.put("proj/a.txt", &format!("changed {}", i));
-            let g = r.state().unwrap();
+            let g = r.state().unwrap_or_else(|| panic!("case {} returned None:\n{}", i, config));
             assert_eq!((g.branch.as_deref(), g.status, g.commits.len()), (Some("trunk"), None, 1), "{}", config);
             assert!(!ran.exists(), "{}", config);
         }
@@ -248,7 +327,9 @@ mod tests {
     fn git_is_not_sent_to_another_computer() {
         let r = Repo::new();
         let config = fs::read_to_string(r.0.join("proj/.git/config")).unwrap();
-        for more in ["[include]\n\tpath = //host.invalid/x", "[core]\n\texcludesFile = //host.invalid/x", "[core]\n\tworktree = //host.invalid/x", "[core]\n\tworktree = ../.."] {
+        for more in ["[include]\n\tpath = //host.invalid/x", "[core]\n\texcludesFile = //host.invalid/x", "[core]\n\tworktree = //host.invalid/x", "[core]\n\tworktree = ../..",
+            "[diff]\n\torderFile = //host.invalid/x", r#"[some "thing"]
+	new = "\\\\host.invalid\\x""#, "[commit]\n\ttemplate = :(optional)//host.invalid/x"] {
             r.put("proj/.git/config", &format!("{}{}\n", config, more));
             assert!(r.state().is_none(), "{}", more);
         }
@@ -262,5 +343,60 @@ mod tests {
         fs::remove_dir_all(r.0.join("proj/.git")).unwrap();
         r.put("proj/.git", "gitdir: //host.invalid/git");
         assert!(r.state().is_none(), "gitdir");
+    }
+
+    /// git waits for ever when it opens a pipe that nobody writes to.
+    #[cfg(unix)]
+    #[test]
+    fn a_setting_of_the_repository_sends_git_nowhere() {
+        let r = Repo::new();
+        r.commit();
+        r.put("proj/a.txt", "changed");
+        let pipe = r.0.join("pipe");
+        assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        r.git(&["config", "diff.orderFile", &pipe.to_string_lossy()]);
+        r.git(&["config", "remote.origin.url", "//host.invalid/share/x.git"]);
+        r.git(&["config", "url.//host.invalid/share/.insteadOf", "x:"]);
+        assert_eq!(r.state().unwrap().status, Some(vec![" M a.txt".to_string()]), "an address is only that");
+        r.git(&["config", "lfs.storage", &r.0.join("lfs").to_string_lossy()]);
+        let g = r.state().unwrap();
+        assert_eq!((g.branch.as_deref(), g.status), (Some("trunk"), None), "git-lfs would write there");
+    }
+
+    #[test]
+    fn the_git_of_a_nested_folder_does_not_lead_away() {
+        let r = Repo::new();
+        fs::create_dir_all(r.0.join("other")).unwrap();
+        r.put("other/b.txt", "b");
+        for args in [&["init", "-q", "-b", "trunk"][..], &["add", "."], &["commit", "-q", "-m", "other"]] {
+            let out = Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args).current_dir(r.0.join("other")).status().unwrap();
+            assert!(out.success());
+        }
+        r.put("proj/.gitignore", "/ignored/\n");
+        r.git(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", &inside::plain(&r.0.join("other")).replace('\\', "/"), "deep/sub"]);
+        r.commit();
+        let few = || read_within(&r.0.join("proj"), &r.0.join("home"), 1).unwrap().status;
+        let new = || Some(vec!["?? new/".to_string()]);
+        fs::create_dir_all(r.0.join("proj/new")).unwrap();
+        r.put("proj/new/x.txt", "");
+        assert_eq!(r.state().unwrap().status, new(), "an ordinary submodule costs nothing");
+        assert_eq!(few(), Some(vec![]), "too many folders to know them");
+
+        let away = "gitdir: //host.invalid/git";
+        fs::create_dir_all(r.0.join("proj/ignored/x")).unwrap();
+        r.put("proj/ignored/x/.git", away);
+        assert_eq!(r.state().unwrap().status, new(), "git does not go there");
+        r.put("proj/new/.git", away);
+        let g = r.state().unwrap();
+        assert_eq!((g.branch.as_deref(), g.status, g.commits.len()), (Some("trunk"), None, 1));
+        fs::remove_file(r.0.join("proj/new/.git")).unwrap();
+        fs::create_dir(r.0.join("proj/new/.git")).unwrap();
+        r.put("proj/new/.git/HEAD", "ref: refs/heads/x");
+        r.put("proj/new/.git/commondir", "//host.invalid/git");
+        assert_eq!(r.state().unwrap().status, None, "the folder names another one");
+        fs::remove_dir_all(r.0.join("proj/new")).unwrap();
+        assert_eq!(r.state().unwrap().status, Some(vec![]));
+        r.put("proj/deep/sub/.git", away);
+        assert_eq!((r.state().unwrap().status, few()), (None, None), "a submodule");
     }
 }

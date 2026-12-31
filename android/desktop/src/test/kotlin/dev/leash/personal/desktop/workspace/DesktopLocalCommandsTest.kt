@@ -34,7 +34,7 @@ class DesktopLocalCommandsTest {
     }
 
     private fun start(command: String, conversation: String? = "a", timeoutMs: Long = 60_000) =
-        commands.start(conversation, bashArgs(command, timeoutMs, background = true), folder, "auto")
+        commands.start(DesktopLocalJobs.Job(), conversation, bashArgs(command, timeoutMs, background = true), folder, "auto")
     private fun look(id: String, waitMs: Long = 20_000, conversation: String = "a") = commands.look(DesktopLocalJobs.Job(), conversation, commandArgs(id, waitMs))
 
     @Test fun aCommandGoesOnAfterTheCallAndCanBeWaitedFor() {
@@ -93,6 +93,27 @@ class DesktopLocalCommandsTest {
         assertTrue(look(s.id, waitMs = 0).running)
         commands.stopWhere { it == folder }
         assertTrue(look(s.id).stopped)
+    }
+
+    @Test fun whatACommandLeavesRunningCountsForItsFolder() {
+        for (left in listOf("sleep 30 &", "sleep 30 > /dev/null 2>&1 & sleep 0.3")) {
+            val s = start(left)
+            assertFalse(left, look(s.id).running)
+            assertEquals(left, left, commands.runningIn(base))
+            assertNull(commands.runningIn(base.resolve("out")))
+            assertFalse("it can still be stopped", commands.stop("a", commandArgs(s.id)).stopped)
+            val until = System.nanoTime() + 5_000_000_000L
+            while (commands.runningIn(folder) != null && System.nanoTime() < until) Thread.sleep(20)
+            assertNull(left, commands.runningIn(folder))
+        }
+    }
+
+    @Test fun aCallThatWasCancelledLeavesNoCommandBehind() {
+        val job = DesktopLocalJobs.Job().apply { cancel() }
+        assertTrue(runCatching { commands.start(job, "a", bashArgs("sleep 30", 60_000, background = true), folder, "auto") }.isFailure)
+        val until = System.nanoTime() + 5_000_000_000L
+        while (commands.runningIn(folder) != null && System.nanoTime() < until) Thread.sleep(20)
+        assertNull(commands.runningIn(folder))
     }
 
     @Test fun aVeryLongOutputKeepsItsStartAndItsEnd() {

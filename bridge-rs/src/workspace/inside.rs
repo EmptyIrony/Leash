@@ -52,12 +52,12 @@ pub(super) fn below(name: &str, dir: &[String], within: &Path, home: Option<&Pat
 /// What `steps` below `within` lead to on the disk. Every link on the way has to stay in `within` too.
 pub(super) fn find(steps: &[String], within: &Path, alias: Option<&Path>) -> Place {
     let mut todo: VecDeque<String> = steps.iter().cloned().collect();
-    let (mut done, mut path, mut links) = (Vec::new(), within.to_path_buf(), 0);
+    let (mut done, mut path, mut links, mut is_link) = (Vec::new(), within.to_path_buf(), 0, false);
     while let Some(step) = todo.pop_front() {
         let next = path.join(&step);
         let Ok(m) = fs::symlink_metadata(&next) else {
-            // a link to nothing counts as there: someone meant it to be
-            return if links > 0 { Place::Refused } else { Place::Missing };
+            // a link to nothing counts as there: someone meant it to be. Not so a name in a folder that is a link
+            return if is_link { Place::Refused } else { Place::Missing };
         };
         if !m.file_type().is_symlink() {
             done.push(step);
@@ -65,6 +65,7 @@ pub(super) fn find(steps: &[String], within: &Path, alias: Option<&Path>) -> Pla
             continue;
         }
         links += 1;
+        is_link |= todo.is_empty();
         let target = if links > MAX_LINKS { None } else { link_target(&next).and_then(|t| below(&t, &done, within, None, alias)) };
         let Some(target) = target else { return Place::Refused };
         for s in target.into_iter().rev() { todo.push_front(s); }
@@ -80,17 +81,23 @@ pub(super) fn find(steps: &[String], within: &Path, alias: Option<&Path>) -> Pla
 /// `name`, written in the folder `dir` (which is free of links), wherever it is on this computer; refused when the way leads
 /// to another one.
 pub(super) fn find_local(name: &str, dir: &Path, home: Option<&Path>) -> Place {
-    let Some(mut path) = local(name, dir, home) else { return Place::Refused };
-    for _ in 0..=MAX_LINKS {
-        match first_link(&path) {
-            None => return if fs::symlink_metadata(&path).is_ok() { Place::At(path) } else { Place::Missing },
-            Some((link, rest)) => {
-                let Some(target) = link_target(&link).and_then(|t| local(&t, link.parent()?, None)) else { return Place::Refused };
-                path = if rest.as_os_str().is_empty() { target } else { target.join(rest) };
-            }
-        }
+    match local(name, dir, home).and_then(|p| without_links(&p)) {
+        None => Place::Refused,
+        Some(p) if fs::symlink_metadata(&p).is_ok() => Place::At(p),
+        Some(_) => Place::Missing,
     }
-    Place::Refused
+}
+
+/// Where the absolute `path`, which this computer spelled out, leads: the same without a link in it, whether or not anything
+/// is there. None when a link leads to another computer or round in circles.
+pub(super) fn without_links(path: &Path) -> Option<PathBuf> {
+    let mut path = path.to_path_buf();
+    for _ in 0..=MAX_LINKS {
+        let Some((link, rest)) = first_link(&path) else { return Some(path) };
+        let target = local(&link_target(&link)?, link.parent()?, None)?;
+        path = if rest.as_os_str().is_empty() { target } else { target.join(rest) };
+    }
+    None
 }
 
 /// From the top of the disk, step by step, up to the first link; and the way on from there.
@@ -203,18 +210,23 @@ mod tests {
         let whole = format!("{}/docs", within.display());
         for (name, target) in [
             ("good", "docs/x.md"), ("docs/up", "../docs"), ("whole", whole.as_str()), ("out", "../out.md"), ("nothing", "docs/y.md"), ("round", "round"),
-            ("net", "//host.invalid/share/x.md"), ("folder", "//host.invalid/share"),
+            ("net", "//host.invalid/share/x.md"), ("folder", "//host.invalid/share"), ("linked", "docs"), ("docs/gone", "y.md"),
         ] { std::os::unix::fs::symlink(target, within.join(name)).unwrap(); }
         let x = || Place::At(within.join("docs/x.md"));
         for (name, place) in [
             ("docs/x.md", x()), ("docs/y.md", Place::Missing), ("no/x.md", Place::Missing), ("good", x()), ("docs/up/x.md", x()), ("whole/x.md", x()),
             ("out", Place::Refused), ("nothing", Place::Refused), ("round", Place::Refused), ("net", Place::Refused), ("folder/x.md", Place::Refused),
+            // only a name that is a link itself counts as there
+            ("linked/y.md", Place::Missing), ("linked/gone", Place::Refused),
         ] { assert_eq!(find(&steps(name), &within, None), place, "{}", name); }
         let out = format!("{}/out.md", top.display());
         for (name, place) in [
             ("good", x()), ("../out.md", Place::At(top.join("out.md"))), (out.as_str(), Place::At(top.join("out.md"))), ("docs/up/x.md", x()), ("docs/y.md", Place::Missing),
             ("docs/../good", Place::Refused), ("folder/x.md", Place::Refused), ("//host.invalid/x", Place::Refused), ("round", Place::Refused),
         ] { assert_eq!(find_local(name, &within, None), place, "{}", name); }
+        for (name, to) in [
+            ("whole/new/x.md", Some(within.join("docs/new/x.md"))), ("out", Some(top.join("out.md"))), ("nothing", Some(within.join("docs/y.md"))), ("round", None), ("folder/x.md", None),
+        ] { assert_eq!(without_links(&within.join(name)), to, "{}", name); }
         let _ = fs::remove_dir_all(&top);
     }
 }

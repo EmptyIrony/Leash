@@ -418,7 +418,7 @@ impl Workspace {
             WorkspaceToolKind::Grep => to_value(&self.grep(given(&p.grep)?, cancel, search)?),
             WorkspaceToolKind::Bash => {
                 let a = given(&p.bash)?;
-                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms)?) } else { to_value(&self.bash(a, cancel)?) }
+                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms, cancel)?) } else { to_value(&self.bash(a, cancel)?) }
             }
             WorkspaceToolKind::CommandOutput => {
                 let a = given(&p.command)?;
@@ -479,9 +479,10 @@ impl Workspace {
     }
 
     /// Resolves a path relative to the root or absolute, canonicalizing the nearest existing
-    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink.
+    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink. A link is
+    /// read before anything follows it: it could lead to another computer (inside.rs).
     fn resolve(&self, input: &str) -> Result<PathBuf, String> {
-        let candidate = self.locate(input)?;
+        let candidate = inside::without_links(&self.locate(input)?).ok_or_else(|| format!("path escapes workspace root: {}", input))?;
         let mut probe = candidate.clone();
         let mut missing: Vec<std::ffi::OsString> = Vec::new();
         loop {

@@ -593,8 +593,17 @@ fn only_so_many_tasks_work_at_once_and_an_unknown_agent_or_task_is_said() {
 
 #[test]
 fn archiving_leaves_all_conversations_of_the_project() {
-    let (left, host) = crate::ext::tests::Left::host(["", ""]);
+    let left = Arc::new(crate::ext::tests::Left { texts: ["", ""], heard: Mutex::default() });
+    let proj_ext = Arc::new(ProjectExtension::new());
+    let host = ExtensionHost::new(HostOptions {
+        extensions: vec![proj_ext.clone(), left.clone()],
+        state_dir: None,
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
     let t = setup_with(|_, o| o.extensions = Some(host.clone()), false);
+    proj_ext.set_projects(&t.p);
     let (pid, other) = (t.create(Value::object()), t.create(Value::object()));
     let tid = t.spawn(&pid, "Parser", "mock: say done", Value::object());
     let task = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview).session_id.unwrap();
@@ -606,6 +615,7 @@ fn archiving_leaves_all_conversations_of_the_project() {
     all.sort();
     assert_eq!(heard, all, "and not those of {}", other);
     t.done();
+    host.close();
 }
 
 #[test]

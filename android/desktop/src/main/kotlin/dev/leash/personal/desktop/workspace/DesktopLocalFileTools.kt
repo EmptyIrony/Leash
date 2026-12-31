@@ -249,9 +249,11 @@ internal object DesktopLocalFileTools {
             val children = runCatching { Files.list(dir).use { it.toList() } }.getOrNull().orEmpty().sortedBy { it.name }
             for (child in children) {
                 if (stopped) return
+                // first of all: only to ask what it leads to would follow it, perhaps to another computer
+                if (Files.isSymbolicLink(child)) continue
                 if (child.isDirectory()) {
                     if (child.name !in skipped && !leadsElsewhere(child, real)) visit(child, real.resolve(child.name))
-                } else if (child.isRegularFile() && !Files.isSymbolicLink(child)) {
+                } else if (child.isRegularFile()) {
                     if (++seen > MAX_WALKED_FILES) {
                         stopped = true
                         return
@@ -270,8 +272,8 @@ internal object DesktopLocalFileTools {
             .map { it.first }
 
     /**
-     * Whether the folder `child` is a link: out of the workspace, or to a parent and so round in circles. A Windows junction
-     * does not count as a symbolic link, so this goes by where the folder really is.
+     * Whether the folder `child` is a Windows junction: out of the workspace, or to a parent and so round in circles. It does
+     * not count as a symbolic link, so this goes by where the folder really is.
      */
     private fun leadsElsewhere(child: Path, realParent: Path): Boolean =
         runCatching { child.toRealPath() != realParent.resolve(child.name) }.getOrDefault(true)

@@ -323,7 +323,7 @@ class DesktopLocalWorkspaceTest {
             File(wtPathB, "scratch.txt").writeText("dirty")
 
             // While a command runs in it, neither merge nor a forced remove touches it.
-            val running = commands.start("claude:s1", WorkspaceBashArgs(command = "sleep 30", timeoutMs = 60_000L, maxBytes = 0, background = true), File(wtPathB).toPath().toRealPath(), "auto")
+            val running = commands.start(DesktopLocalJobs.Job(), "claude:s1", WorkspaceBashArgs(command = "sleep 30", timeoutMs = 60_000L, maxBytes = 0, background = true), File(wtPathB).toPath().toRealPath(), "auto")
             for ((op, end) in listOf("merge" to "", "remove" to ""","","","force"""")) {
                 val refused = executor.execute(
                     WorkspaceRequestPush(

@@ -150,15 +150,15 @@ class DesktopLocalWorkspaceExecutor(
     internal fun confinedPath(raw: String, root: Path, mustExist: Boolean): Path {
         if (raw.isEmpty() || '\u0000' in raw) error("invalid path")
         val p = File(nativeDrive(raw) ?: raw).toPath()
-        val candidate = (if (p.isAbsolute) p else root.resolve(p)).normalize()
-        // \\server\share: only looking at such a path already sends this user's Windows sign-in there
-        if (isNetwork(candidate) && !isNetwork(root)) error("path '$raw' escapes workspace root")
+        val named = (if (p.isAbsolute) p else root.resolve(p)).normalize()
+        // \\server\share: only looking at such a path already sends this user's Windows sign-in there, also through a link
+        if (isNetwork(named) && !isNetwork(root)) error("path '$raw' escapes workspace root")
+        val candidate = DesktopLocalPaths.withoutLinks(named) ?: error("path '$raw' escapes workspace root: a link in it leads to another computer or nowhere")
         val resolved = if (mustExist) {
             if (!Files.exists(candidate)) error("File does not exist: $raw")
             candidate.toRealPath()
         } else {
-            // Walk up from candidate itself (using NOFOLLOW_LINKS) to the deepest existing node so existing
-            // symlinks and dangling symlinks at the target path are resolved and rejected if they escape root.
+            // Up to the deepest existing folder: what is missing below it has no real path yet.
             var probe: Path? = candidate
             val missing = ArrayDeque<Path>()
             while (probe != null && !Files.exists(probe, LinkOption.NOFOLLOW_LINKS)) {
@@ -232,7 +232,7 @@ class DesktopLocalWorkspaceExecutor(
         WorkspaceToolKind.Glob -> given(call.glob).let { DesktopLocalFileTools.glob(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
         WorkspaceToolKind.Grep -> given(call.grep).let { DesktopLocalFileTools.grep(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
         WorkspaceToolKind.Bash -> given(call.bash).let {
-            if (it.background) commands.start(call.conversation, it, root, shellPref).toProtocolJson() else DesktopLocalShell.run(job, it, root, shellPref).toProtocolJson()
+            if (it.background) commands.start(job, call.conversation, it, root, shellPref).toProtocolJson() else DesktopLocalShell.run(job, it, root, shellPref).toProtocolJson()
         }
         WorkspaceToolKind.CommandOutput -> commands.look(job, call.conversation, given(call.command)).toProtocolJson()
         WorkspaceToolKind.StopCommand -> commands.stop(call.conversation, given(call.command)).toProtocolJson()
@@ -336,11 +336,12 @@ class DesktopLocalWorkspaceExecutor(
         val files = mutableListOf<String>()
         for (e in entries) {
             if (e.name.startsWith(".")) continue
-            if (e.isDirectory) dirs += e.name else if (e.isFile) files += e.name
+            val at = DesktopLocalPaths.withoutLinks(e.toPath())?.toFile() ?: continue
+            if (at.isDirectory) dirs += e.name else if (at.isFile) files += e.name
         }
         dirs.sortWith(String.CASE_INSENSITIVE_ORDER)
         files.sortWith(String.CASE_INSENSITIVE_ORDER)
-        val isGit = File(dir, ".git").exists()
+        val isGit = Files.exists(dir.toPath().resolve(".git"), LinkOption.NOFOLLOW_LINKS)
         val parent = if (dir.toPath().toRealPath() == root) null else dir.parentFile?.path
         return BrowseResult(path = dir.path, parent = parent, isGit = isGit, dirs = dirs, files = files.take(500))
     }

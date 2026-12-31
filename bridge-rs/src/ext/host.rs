@@ -307,8 +307,8 @@ impl ExtensionsApi for ExtensionHost {
         self.save(&mut st);
     }
 
-    fn abandoned(&self, hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>) {
-        for e in &self.exts { e.abandoned(hub_id, session_id, gone); }
+    fn abandoned(&self, hub_id: &str, session_id: &str, gone: Option<&dyn Fn(&str) -> bool>, heir: Option<&str>) {
+        for e in &self.exts { e.abandoned(hub_id, session_id, gone, heir); }
     }
 
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool {
