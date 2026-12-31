@@ -9,7 +9,8 @@ object FakeMcpServer {
 
     private fun arguments(vararg mode: String): List<String> {
         fun source(type: Class<*>) = File(type.protectionDomain.codeSource.location.toURI()).path
-        val classpath = listOf(source(FakeMcpServer::class.java), source(Unit::class.java)).distinct().joinToString(File.pathSeparator)
+        // The launcher looks up every type in this object's functions, so the config class has to be there too.
+        val classpath = listOf(source(FakeMcpServer::class.java), source(DesktopLocalMcpServerConfig::class.java), source(Unit::class.java)).distinct().joinToString(File.pathSeparator)
         return listOf("-Xshare:auto", "-cp", classpath, FakeMcpServer::class.java.name) + mode
     }
 

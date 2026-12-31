@@ -72,12 +72,15 @@ class DesktopLocalMcpManager(
             }
             // Each probe keeps to its limit; the margin is for starting a process and ending it again.
             join(probeTimeoutMs + 10_000L)
-            synchronized(reloadLock) {
-                if (current !== this) return null
-                wanted.forEachIndexed { i, config ->
-                    if (probes[i].isAlive) servers[config.id] = failed(config, "MCP server '${config.name}' did not start in time")
+            return synchronized(reloadLock) {
+                if (current !== this) {
+                    null
+                } else {
+                    wanted.forEachIndexed { i, config ->
+                        if (probes[i].isAlive) servers[config.id] = failed(config, "MCP server '${config.name}' did not start in time")
+                    }
+                    summaries()
                 }
-                return summaries()
             }
         }
 

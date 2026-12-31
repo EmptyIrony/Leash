@@ -46,21 +46,21 @@ internal class DesktopLocalWorktree(private val baseDir: File = defaultBaseDir()
 
     /** For a worktree that `git worktree add` made: the `.git` folder of its repository. */
     private fun linkedGitFolder(top: Path): Path? = runCatching {
-        val own = ownGitFolder(top) ?: return null
+        val own = ownGitFolder(top) ?: return@runCatching null
         val common = own.resolve("commondir")
-        if (!Files.isRegularFile(common)) return null
+        if (!Files.isRegularFile(common)) return@runCatching null
         // The repository knows its worktrees: a `.git` file somebody wrote by hand does not make a folder one of them.
         val back = own.resolve(Files.readString(own.resolve("gitdir")).trim()).toRealPath()
-        if (back != top.resolve(".git").toRealPath()) return null
+        if (back != top.resolve(".git").toRealPath()) return@runCatching null
         own.resolve(Files.readString(common).trim()).toRealPath()
     }.getOrNull()
 
     /** What `.git` in `top` is or, being a file, points to. */
     private fun ownGitFolder(top: Path): Path? = runCatching {
         val dotGit = top.resolve(".git")
-        if (Files.isDirectory(dotGit)) return dotGit.toRealPath()
+        if (Files.isDirectory(dotGit)) return@runCatching dotGit.toRealPath()
         val line = Files.readString(dotGit).lineSequence().first()
-        if (!line.startsWith("gitdir:")) return null
+        if (!line.startsWith("gitdir:")) return@runCatching null
         top.resolve(line.removePrefix("gitdir:").trim()).toRealPath()
     }.getOrNull()
 

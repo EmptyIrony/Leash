@@ -138,7 +138,7 @@ data class DesktopLocalWorkspaceConfig(
             val target = file.absoluteFile
             val folder = target.parentFile.toPath()
             Files.createDirectories(folder)
-            if (target.isFile && decode(target) == null && !setAside(target)) return false
+            if (target.isFile && decode(target) == null && !setAside(target)) return@runCatching false
             // createTempFile makes it readable by its owner only where the file system knows POSIX permissions.
             val tmp = Files.createTempFile(folder, ".${target.name}-", ".tmp")
             try {

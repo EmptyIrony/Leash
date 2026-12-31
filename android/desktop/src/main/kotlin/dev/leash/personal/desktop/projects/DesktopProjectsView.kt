@@ -147,6 +147,10 @@ import org.jetbrains.compose.resources.stringResource
 
 private enum class ProjectSideTab { Tasks, Notes, Reports }
 
+/** Words for what went wrong. A call that was cut off because the user went to another page is no error. */
+private inline fun <T> Result<T>.onProblem(show: (String) -> Unit): Result<T> =
+    onFailure { if (it !is CancellationException) show(desktopErrorText(it)) }
+
 /** Top-level Projects (大管家) router: shows Projects Home or one Project Workspace. */
 @Composable
 fun DesktopProjectsView() {
@@ -310,7 +314,7 @@ private fun ProjectsHome(onNew: () -> Unit) {
                         {
                             scope.launch {
                                 runCatching { shell.model.restoreProject(a.id) }
-                                    .onFailure { DesktopToasts.show(desktopErrorText(it), LeashIcons.warning, ToastTint.Danger) }
+                                    .onProblem { DesktopToasts.show(it, LeashIcons.warning, ToastTint.Danger) }
                             }
                         },
                         style = ButtonStyle.Plain,
@@ -338,7 +342,7 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
 
     fun act(block: suspend () -> Unit) {
         actionError = null
-        scope.launch { runCatching { block() }.onFailure { actionError = desktopErrorText(it) } }
+        scope.launch { runCatching { block() }.onProblem { actionError = it } }
     }
 
     val ws = project.workspace
@@ -359,29 +363,6 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
         ToolbarIconButton(Icons.Outlined.Tune, stringResource(Res.string.proj_settings), onClick = onOpenSettings)
         ToolbarIconButton(Icons.Outlined.Archive, stringResource(Res.string.proj_archive)) { askArchive = true }
     }
-    TeamConfirmDialog(
-        visible = askFresh,
-        title = stringResource(Res.string.proj_fresh_ask),
-        message = stringResource(Res.string.proj_fresh_detail),
-        confirm = stringResource(Res.string.proj_fresh_confirm),
-        destructive = false,
-        onConfirm = { act { shell.model.resetProjectCoordinator(project.id) } },
-        onDismiss = { askFresh = false },
-    )
-    TeamConfirmDialog(
-        visible = askArchive,
-        title = stringResource(Res.string.proj_archive_ask, project.name),
-        message = stringResource(Res.string.proj_archive_detail),
-        confirm = stringResource(Res.string.proj_archive),
-        destructive = true,
-        onConfirm = {
-            act {
-                shell.model.archiveProject(project.id)
-                nav.openProjects()
-            }
-        },
-        onDismiss = { askArchive = false },
-    )
 
     Row(Modifier.fillMaxSize()) {
         // Left: Coordinator live chat
@@ -457,6 +438,31 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
             }
         }
     }
+
+    // Last, so that they lie over the page.
+    TeamConfirmDialog(
+        visible = askFresh,
+        title = stringResource(Res.string.proj_fresh_ask),
+        message = stringResource(Res.string.proj_fresh_detail),
+        confirm = stringResource(Res.string.proj_fresh_confirm),
+        destructive = false,
+        onConfirm = { act { shell.model.resetProjectCoordinator(project.id) } },
+        onDismiss = { askFresh = false },
+    )
+    TeamConfirmDialog(
+        visible = askArchive,
+        title = stringResource(Res.string.proj_archive_ask, project.name),
+        message = stringResource(Res.string.proj_archive_detail),
+        confirm = stringResource(Res.string.proj_archive),
+        destructive = true,
+        onConfirm = {
+            act {
+                shell.model.archiveProject(project.id)
+                nav.openProjects()
+            }
+        },
+        onDismiss = { askArchive = false },
+    )
 }
 
 @Composable
@@ -513,14 +519,14 @@ private fun TasksPane(project: Project, drafts: ProjectDrafts, onError: (String?
                     shell.scope.launch {
                         runCatching { shell.model.replyProjectTask(project.id, task.id, text) }
                             .onSuccess { if (drafts.replies[task.id]?.trim() == text) drafts.replies.remove(task.id) }
-                            .onFailure { onError(desktopErrorText(it)) }
+                            .onProblem(onError)
                         drafts.sending -= task.id
                     }
                 },
                 onOpenChat = { task.sessionId?.let { nav.openConversation(it) } },
                 onAction = { block ->
                     onError(null)
-                    scope.launch { runCatching { block() }.onFailure { onError(desktopErrorText(it)) } }
+                    scope.launch { runCatching { block() }.onProblem(onError) }
                 },
             )
         }
@@ -672,7 +678,7 @@ private fun NotesPane(project: Project, drafts: ProjectDrafts, onError: (String?
                 snapshotFlow { drafts.savingNotes }.first { !it }
                 drafts.notes = drafts.notes.arrived(res)
             }
-            .onFailure { if (it !is CancellationException) onError(desktopErrorText(it)) }
+            .onProblem(onError)
     }
 
     fun save() {
@@ -687,7 +693,7 @@ private fun NotesPane(project: Project, drafts: ProjectDrafts, onError: (String?
                     drafts.notes = drafts.notes.saved(sent, res)
                     DesktopToasts.show(savedToast)
                 }
-                .onFailure { onError(desktopErrorText(it)) }
+                .onProblem(onError)
             drafts.savingNotes = false
         }
     }
@@ -739,7 +745,7 @@ private fun ReportsPane(project: Project, onError: (String?) -> Unit) {
                             scope.launch {
                                 runCatching { shell.model.loadProjectReport(project.id, head.id) }
                                     .onSuccess { openReport = it }
-                                    .onFailure { onError(desktopErrorText(it)) }
+                                    .onProblem(onError)
                             }
                         }
                         .padding(10.dp),
