@@ -328,6 +328,41 @@ class ProjectThreadMotionTest {
         verifyInterrupt("projectSwitch") { m.updateContext(base.copy(projectId = "proj-2")) }
     }
 
+    // A project stays open for hours: what has run must not be kept, what has not must still be cancelled
+    @Test fun scheduledHandlesAreDroppedOnceTheirActionRan() {
+        val tasks = List(5) { makeTask("t$it") }
+        val project = makeProject(tasks = tasks)
+        val (m, clock) = makeMachine(project)
+        for (t in tasks) {
+            m.reportRowGeometry(t.id, ProjectThreadStateMachine.RowGeometry(ThreadRect(860f, 260f, 320f, 68f), 68f, iconOffset))
+            m.handleLiveBoardTasks(project.id, listOf(t.id), project)
+            assertTrue("something is planned for ${t.id}", m.scheduledCount > 0)
+            clock.advanceTo(clock.nowSec + 10.0)
+            assertTrue(m.stagedTasks.isEmpty())
+            assertEquals("nothing is left of ${t.id}", 0, m.scheduledCount)
+        }
+
+        m.handleLiveBoardTasks(project.id, listOf("t0"), project)
+        val planned = m.scheduledCount
+        clock.advanceTo(clock.nowSec + 0.3)
+        assertTrue("some ran, some wait", m.scheduledCount in 1 until planned)
+        m.interrupt()
+        assertEquals(0, m.scheduledCount)
+        var changes = 0
+        m.onStateChanged = { changes++ }
+        clock.advanceTo(clock.nowSec + 10.0)
+        assertEquals("the interrupted ones never run", 0, changes)
+    }
+
+    @Test fun aSchedulerThatRunsAtOnceLeavesNoHandle() {
+        val project = makeProject(tasks = listOf(makeTask("t1")))
+        val m = ProjectThreadStateMachine(clockSec = { 0.0 }, scheduleAfter = { _, action -> action(); ThreadScheduleHandle { } })
+        m.currentProject = project
+        m.updateContext(ProjectThreadStateMachine.Context(projectId = project.id, isOpen = true, stageWidth = 1200f, stageHeight = 800f, reduceMotion = true))
+        m.handleLiveBoardTasks(project.id, listOf("t1"), project)
+        assertEquals(0, m.scheduledCount)
+    }
+
     // 7. Reduce Motion launches zero flights, uses tint/fade, and cleans up
     @Test fun reduceMotionLaunchesZeroFlightsAndCleansUp() {
         val t1 = makeTask("rm1", agent = "claude")

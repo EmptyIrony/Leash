@@ -565,6 +565,7 @@ class ProjectThreadStateMachine(
     private var pendingOutgoing: PendingOutgoing? = null
     private var pendingReturn: PendingReturn? = null
     private val scheduledHandles = mutableListOf<ThreadScheduleHandle>()
+    internal val scheduledCount: Int get() = scheduledHandles.size
     var activeFlightCount: Int = 0
         private set
 
@@ -1003,9 +1004,18 @@ class ProjectThreadStateMachine(
         }
     }
 
+    /** Keeps the handle for [interrupt] only until [action] runs, so a project that stays open does not collect them. */
     private fun schedule(delaySec: Double, action: () -> Unit) {
-        val handle = scheduleAfter(max(0.0, delaySec), action)
-        scheduledHandles += handle
+        var handle: ThreadScheduleHandle? = null
+        var ran = false
+        val made = scheduleAfter(max(0.0, delaySec)) {
+            ran = true
+            handle?.let { scheduledHandles.remove(it) }
+            action()
+        }
+        handle = made
+        // a scheduler may run it at once
+        if (!ran) scheduledHandles += made
     }
 
     private fun notifyChanged() {
