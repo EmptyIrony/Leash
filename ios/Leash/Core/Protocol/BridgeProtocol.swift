@@ -3899,6 +3899,8 @@ struct UsageReport: Codable, Hashable, Sendable {
 enum WorkspaceAbility: String, Codable, Hashable, Sendable {
     /// Takes a [`WorkspaceToolPayload`] and answers with the result types of this file.
     case tools
+    /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
+    case backgroundCommands
 }
 
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
@@ -3933,11 +3935,16 @@ struct WorkspaceBashArgs: Codable, Hashable, Sendable {
     let timeoutMs: Double
     /// How many bytes of output to send at most: the start and the end of it.
     let maxBytes: Int
+    /// Answer at once and let the command run on, with its output in a file. It outlives this request, the turn and a lost
+    /// connection to the bridge, and ends at `timeoutMs`, by `stopCommand`, when the user switches the workspace off and
+    /// when the program that hosts it quits.
+    let background: Bool
 
-    init(command: String, timeoutMs: Double, maxBytes: Int) {
+    init(command: String, timeoutMs: Double, maxBytes: Int, background: Bool) {
         self.command = command
         self.timeoutMs = timeoutMs
         self.maxBytes = maxBytes
+        self.background = background
     }
 }
 
@@ -3983,6 +3990,56 @@ struct WorkspaceChangeResult: Codable, Hashable, Sendable {
         self.created = created
         self.replaced = replaced
         self.warning = warning
+    }
+}
+
+/// About a command in the background of the same conversation.
+struct WorkspaceCommandArgs: Codable, Hashable, Sendable {
+    let id: String
+    /// `commandOutput`: answer when the command has ended or this time has passed.
+    let waitMs: Double
+    /// How much of the end of the output to send at most.
+    let maxBytes: Int
+
+    init(id: String, waitMs: Double, maxBytes: Int) {
+        self.id = id
+        self.waitMs = waitMs
+        self.maxBytes = maxBytes
+    }
+}
+
+/// How a command in the background stands.
+struct WorkspaceCommandState: Codable, Hashable, Sendable {
+    let id: String
+    /// Where its output goes, on the computer it runs on. A `read` of exactly this path is answered although it lies outside
+    /// the root.
+    let outputFile: String
+    let running: Bool
+    /// Absent while it runs and when it was stopped.
+    let exitCode: Int32?
+    /// It was stopped at its time limit.
+    let timedOut: Bool
+    /// It was stopped by `stopCommand` or by the user.
+    let stopped: Bool
+    let runMs: Double
+    /// Lines in the output file.
+    let lines: Int
+    /// The end of the output, in whole lines.
+    let tail: String
+    /// Bytes of a very long output that the file does not have.
+    let leftOut: Int
+
+    init(id: String, outputFile: String, running: Bool, exitCode: Int32?, timedOut: Bool, stopped: Bool, runMs: Double, lines: Int, tail: String, leftOut: Int) {
+        self.id = id
+        self.outputFile = outputFile
+        self.running = running
+        self.exitCode = exitCode
+        self.timedOut = timedOut
+        self.stopped = stopped
+        self.runMs = runMs
+        self.lines = lines
+        self.tail = tail
+        self.leftOut = leftOut
     }
 }
 
@@ -4245,8 +4302,12 @@ enum WorkspaceToolKind: String, Codable, Hashable, Sendable {
     case glob
     /// `grep`, answered with [`WorkspaceGrepResult`].
     case grep
-    /// `bash`, answered with [`WorkspaceBashResult`].
+    /// `bash`, answered with [`WorkspaceBashResult`], or with [`WorkspaceCommandState`] when it runs in the background.
     case bash
+    /// `command`, answered with [`WorkspaceCommandState`].
+    case commandOutput
+    /// `command`, answered with [`WorkspaceCommandState`] once the command has ended.
+    case stopCommand
 }
 
 struct WorkspaceWriteArgs: Codable, Hashable, Sendable {
@@ -4259,7 +4320,7 @@ struct WorkspaceWriteArgs: Codable, Hashable, Sendable {
     }
 }
 
-/// The payload of a `workspaceTool` request: `tool` and the one field of the same name.
+/// The payload of a `workspaceTool` request: `tool` and the one field it names.
 struct WorkspaceToolPayload: Codable, Hashable, Sendable {
     let tool: WorkspaceToolKind
     let read: WorkspaceReadArgs?
@@ -4268,8 +4329,11 @@ struct WorkspaceToolPayload: Codable, Hashable, Sendable {
     let glob: WorkspaceGlobArgs?
     let grep: WorkspaceGrepArgs?
     let bash: WorkspaceBashArgs?
+    let command: WorkspaceCommandArgs?
+    /// The conversation the call is from. Background commands and their output files belong to it; absent: it has none.
+    let conversation: String?
 
-    init(tool: WorkspaceToolKind, read: WorkspaceReadArgs?, write: WorkspaceWriteArgs?, edit: WorkspaceEditArgs?, glob: WorkspaceGlobArgs?, grep: WorkspaceGrepArgs?, bash: WorkspaceBashArgs?) {
+    init(tool: WorkspaceToolKind, read: WorkspaceReadArgs?, write: WorkspaceWriteArgs?, edit: WorkspaceEditArgs?, glob: WorkspaceGlobArgs?, grep: WorkspaceGrepArgs?, bash: WorkspaceBashArgs?, command: WorkspaceCommandArgs?, conversation: String?) {
         self.tool = tool
         self.read = read
         self.write = write
@@ -4277,6 +4341,8 @@ struct WorkspaceToolPayload: Codable, Hashable, Sendable {
         self.glob = glob
         self.grep = grep
         self.bash = bash
+        self.command = command
+        self.conversation = conversation
     }
 }
 

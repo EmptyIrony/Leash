@@ -336,6 +336,9 @@ fn wait_for_stop(watch: &Option<SignalWatch>) {
     }
 }
 
+/// Returns when this program is asked to end, for a command that serves until then.
+pub(crate) fn wait_until_stopped() { wait_for_stop(&on_signals()); }
+
 pub fn serve(cfg: Value, d: Deps) -> i32 {
     let plan = match plan_agents(&cfg, &d) { Ok(p) => p, Err(e) => { err(e); return 2; } };
     let logged = Arc::new(Mutex::new(HashSet::<String>::new()));

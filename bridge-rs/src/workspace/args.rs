@@ -7,7 +7,7 @@
 
 use crate::json::Value;
 use crate::protocol::{
-    WorkspaceBashArgs, WorkspaceEditArgs, WorkspaceGlobArgs, WorkspaceGrepArgs, WorkspaceGrepMode, WorkspaceReadArgs,
+    WorkspaceBashArgs, WorkspaceCommandArgs, WorkspaceEditArgs, WorkspaceGlobArgs, WorkspaceGrepArgs, WorkspaceGrepMode, WorkspaceReadArgs,
     WorkspaceToolKind, WorkspaceToolPayload, WorkspaceWriteArgs,
 };
 
@@ -24,6 +24,11 @@ const MAX_CONTEXT_LINES: u64 = 1000;
 const BASH_BYTES: u64 = 30_000;
 const BASH_TIMEOUT_MS: u64 = 120_000;
 pub const MAX_BASH_TIMEOUT_MS: u64 = 600_000;
+const BACKGROUND_TIMEOUT_MS: u64 = 1_800_000;
+const MAX_BACKGROUND_TIMEOUT_MS: u64 = 7_200_000;
+/// The end of a background command's output that comes with its state; the rest is in its file.
+const COMMAND_TAIL_BYTES: u64 = 8_000;
+const MAX_WAIT_MS: u64 = 600_000;
 
 /// What Antigravity writes into the arguments of any tool, for its own cards.
 const AGY_NOTES: [&str; 3] = ["toolSummary", "toolAction", "waitForPreviousTools"];
@@ -44,12 +49,14 @@ pub fn kind_of(tool: &str) -> Option<WorkspaceToolKind> {
         "Glob" => WorkspaceToolKind::Glob,
         "Grep" => WorkspaceToolKind::Grep,
         "Bash" => WorkspaceToolKind::Bash,
+        "BashOutput" => WorkspaceToolKind::CommandOutput,
+        "KillShell" => WorkspaceToolKind::StopCommand,
         _ => return None,
     })
 }
 
 fn empty(tool: WorkspaceToolKind) -> WorkspaceToolPayload {
-    WorkspaceToolPayload { tool, read: None, write: None, edit: None, glob: None, grep: None, bash: None }
+    WorkspaceToolPayload { tool, read: None, write: None, edit: None, glob: None, grep: None, bash: None, command: None, conversation: None }
 }
 
 /// The arguments of one call, read by name. A model now and then writes a number or a switch as text: that is read too.
@@ -145,6 +152,14 @@ pub fn parse(tool: &str, args: &Value) -> Result<ToolCall, String> {
             p.grep = Some(g);
         }
         WorkspaceToolKind::Bash => p.bash = Some(bash(tool, args)?),
+        WorkspaceToolKind::CommandOutput | WorkspaceToolKind::StopCommand => {
+            // models know these tools by several parameter names
+            let ids = ["bash_id", "shell_id", "task_id"];
+            let a = Args::new(tool, args, &["bash_id", "shell_id", "task_id", "wait"])?;
+            let given = ids.iter().copied().find(|k| args.has_val(k)).unwrap_or(if tool == "KillShell" { "shell_id" } else { "bash_id" });
+            let wait_ms = a.number("wait")?.unwrap_or(0).min(MAX_WAIT_MS);
+            p.command = Some(WorkspaceCommandArgs { id: a.filled(given)?.trim().to_string(), wait_ms, max_bytes: COMMAND_TAIL_BYTES });
+        }
     }
     Ok(ToolCall { payload: p, line_numbers })
 }
@@ -211,11 +226,13 @@ fn grep(tool: &str, args: &Value) -> Result<(WorkspaceGrepArgs, bool), String> {
 
 fn bash(tool: &str, args: &Value) -> Result<WorkspaceBashArgs, String> {
     // `description` is for the card; there is no sandbox here that the last two could open
-    let a = Args::new(tool, args, &["command", "timeout", "description", "dangerouslyDisableSandbox", "allowed_domains"])?;
+    let a = Args::new(tool, args, &["command", "timeout", "description", "run_in_background", "dangerouslyDisableSandbox", "allowed_domains"])?;
     let command = a.filled("command")?.to_string();
     if command.contains('\0') { return Err("Bash: `command` must not contain a NUL character".into()); }
-    let timeout_ms = a.number("timeout")?.filter(|n| *n > 0).unwrap_or(BASH_TIMEOUT_MS).min(MAX_BASH_TIMEOUT_MS);
-    Ok(WorkspaceBashArgs { command, timeout_ms, max_bytes: BASH_BYTES })
+    let background = a.switch("run_in_background")?.unwrap_or(false);
+    let (usual, most) = if background { (BACKGROUND_TIMEOUT_MS, MAX_BACKGROUND_TIMEOUT_MS) } else { (BASH_TIMEOUT_MS, MAX_BASH_TIMEOUT_MS) };
+    let timeout_ms = a.number("timeout")?.filter(|n| *n > 0).unwrap_or(usual).min(most);
+    Ok(WorkspaceBashArgs { command, timeout_ms, max_bytes: BASH_BYTES, background })
 }
 
 /// An absolute pattern (`D:\App\src\**\*.ts`) is a folder and a pattern in it.
@@ -312,7 +329,22 @@ mod tests {
         let b = parse("Bash", &obj! { "command" => "npm test", "timeout" => 9_000_000, "description" => "Run the tests", "dangerouslyDisableSandbox" => true }).unwrap();
         assert_eq!(b.payload.tool, WorkspaceToolKind::Bash);
         assert_eq!(b.payload.bash.unwrap().timeout_ms, MAX_BASH_TIMEOUT_MS);
-        assert_eq!(parse("Bash", &obj! { "command" => "ls" }).unwrap().payload.bash.unwrap().timeout_ms, BASH_TIMEOUT_MS);
+        let b = parse("Bash", &obj! { "command" => "ls" }).unwrap().payload.bash.unwrap();
+        assert_eq!((b.timeout_ms, b.background), (BASH_TIMEOUT_MS, false));
+    }
+
+    #[test]
+    fn a_command_in_the_background_has_more_time() {
+        let bash = |args: Value| parse("Bash", &args).unwrap().payload.bash.unwrap();
+        let b = bash(obj! { "command" => "npm run build", "run_in_background" => true });
+        assert_eq!((b.timeout_ms, b.background), (BACKGROUND_TIMEOUT_MS, true));
+        assert_eq!(bash(obj! { "command" => "x", "run_in_background" => true, "timeout" => 9_000_000 }).timeout_ms, MAX_BACKGROUND_TIMEOUT_MS);
+
+        let c = parse("BashOutput", &obj! { "bash_id" => "ab12", "wait" => 9_000_000 }).unwrap().payload;
+        assert_eq!((c.tool, c.command.as_ref().map(|c| (c.id.as_str(), c.wait_ms))), (WorkspaceToolKind::CommandOutput, Some(("ab12", MAX_WAIT_MS))));
+        let c = parse("KillShell", &obj! { "bash_id" => "ab12" }).unwrap().payload;
+        assert_eq!((c.tool, c.command.unwrap().id), (WorkspaceToolKind::StopCommand, "ab12".to_string()));
+        assert!(parse("KillShell", &Value::object()).unwrap_err().contains("shell_id"));
     }
 
     #[test]

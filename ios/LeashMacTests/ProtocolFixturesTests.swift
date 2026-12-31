@@ -118,6 +118,7 @@ final class ProtocolFixturesTests: XCTestCase {
         "WorkspaceGlobResult": roundTrip(WorkspaceGlobResult.self),
         "WorkspaceGrepResult": roundTrip(WorkspaceGrepResult.self),
         "WorkspaceBashResult": roundTrip(WorkspaceBashResult.self),
+        "WorkspaceCommandState": roundTrip(WorkspaceCommandState.self),
         "SessionWorkspaceRef": roundTrip(SessionWorkspaceRef.self),
         "TurnPush": roundTrip(TurnPush.self),
         "QueuePush": roundTrip(QueuePush.self),

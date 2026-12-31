@@ -6,7 +6,7 @@ use super::args::ToolCall;
 use crate::ext::text_result;
 use crate::json::Value;
 use crate::protocol::{
-    from_value, WorkspaceBashResult, WorkspaceChangeResult, WorkspaceGlobResult, WorkspaceGrepArgs, WorkspaceGrepMode,
+    from_value, WorkspaceBashResult, WorkspaceChangeResult, WorkspaceCommandState, WorkspaceGlobResult, WorkspaceGrepArgs, WorkspaceGrepMode,
     WorkspaceGrepResult, WorkspaceReadArgs, WorkspaceReadResult, WorkspaceToolKind,
 };
 use std::fmt::Write;
@@ -27,6 +27,9 @@ pub fn answer(call: &ToolCall, result: &Value) -> Result<Value, String> {
         }
         WorkspaceToolKind::Glob => text_result(&glob(&from_value(result).map_err(bad)?), false),
         WorkspaceToolKind::Grep => text_result(&grep(p.grep.as_ref().ok_or("no grep arguments")?, call.line_numbers, &from_value(result).map_err(bad)?), false),
+        WorkspaceToolKind::Bash if p.bash.as_ref().is_some_and(|a| a.background) => text_result(&started(&from_value(result).map_err(bad)?), false),
+        WorkspaceToolKind::CommandOutput => text_result(&standing(&from_value(result).map_err(bad)?), false),
+        WorkspaceToolKind::StopCommand => text_result(&stopped(&from_value(result).map_err(bad)?), false),
         WorkspaceToolKind::Bash => {
             let timeout_ms = p.bash.as_ref().map(|a| a.timeout_ms).unwrap_or_default();
             bash(timeout_ms, &from_value(result).map_err(bad)?)
@@ -141,6 +144,38 @@ fn bash(timeout_ms: u64, r: &WorkspaceBashResult) -> Value {
     text_result(&if out.is_empty() { head } else { format!("{}\n{}", head, out) }, true)
 }
 
+fn started(c: &WorkspaceCommandState) -> String {
+    format!(
+        "Command running in background with ID: {id}. Output is being written to: {file}\n\
+         Read that file at any time to see the output so far. You are not told when the command ends: call BashOutput with bash_id {id}, and with `wait` to wait for the end. KillShell stops it.",
+        id = c.id, file = c.output_file
+    )
+}
+
+fn how_it_ended(c: &WorkspaceCommandState) -> String {
+    match (c.running, c.timed_out, c.stopped, c.exit_code) {
+        (true, ..) => format!("running, for {} so far", duration(c.run_ms)),
+        (_, true, ..) => format!("stopped at its time limit, after {}", duration(c.run_ms)),
+        (_, _, _, Some(code)) => format!("finished after {}, exit code {}", duration(c.run_ms), code),
+        (_, _, true, None) => format!("stopped after {}", duration(c.run_ms)),
+        (_, _, false, None) => format!("ended after {} without an exit code", duration(c.run_ms)),
+    }
+}
+
+fn standing(c: &WorkspaceCommandState) -> String {
+    let mut out = format!("Command {}: {}\nOutput: {} ({} lines)", c.id, how_it_ended(c), c.output_file, c.lines);
+    if c.left_out > 0 { let _ = write!(out, "\nThe output was too long for the file: {} bytes before its end are missing.", c.left_out); }
+    let tail = c.tail.trim_end();
+    if tail.is_empty() { out.push_str(if c.running { "\n\n(no output yet)" } else { "\n\n(no output)" }); } else { let _ = write!(out, "\n\nThe last of it:\n{}", tail); }
+    out
+}
+
+fn stopped(c: &WorkspaceCommandState) -> String {
+    if c.running { return format!("Command {} was asked to stop and is still running.", c.id); }
+    if c.stopped { format!("Command {} was stopped after {}. Its output stays in {}", c.id, duration(c.run_ms), c.output_file) }
+    else { format!("Command {} was already over: {}. Its output is in {}", c.id, how_it_ended(c), c.output_file) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +242,21 @@ mod tests {
         assert_eq!(said("Bash", args(), r#"{"output":"","leftOut":0,"timedOut":true}"#), ("Command timed out after 2m 5s".into(), true));
         let (t, _) = said("Bash", args(), r#"{"output":"start","tail":"end","leftOut":77,"exitCode":0,"timedOut":false}"#);
         assert!(t.starts_with("start\n") && t.contains("[77 bytes left out]") && t.ends_with("end"), "{}", t);
+    }
+
+    #[test]
+    fn a_background_command_says_how_to_follow_it() {
+        let state = |rest: &str| format!(r#"{{"id":"ab12","outputFile":"C:\\o\\ab12.txt","runMs":65000,"lines":2,"tail":"a\nb\n","leftOut":0,{}}}"#, rest);
+        let running = state(r#""running":true,"timedOut":false,"stopped":false"#);
+        let done = state(r#""running":false,"timedOut":false,"stopped":false,"exitCode":1"#);
+        let ended = state(r#""running":false,"timedOut":false,"stopped":true"#);
+        let t = text("Bash", obj! { "command" => "npm run build", "run_in_background" => true }, &running);
+        assert!(t.starts_with("Command running in background with ID: ab12. Output is being written to: C:\\o\\ab12.txt\n"), "{}", t);
+        let look = || obj! { "bash_id" => "ab12" };
+        assert_eq!(text("BashOutput", look(), &running), "Command ab12: running, for 1m 5s so far\nOutput: C:\\o\\ab12.txt (2 lines)\n\nThe last of it:\na\nb");
+        assert!(text("BashOutput", look(), &done).contains("finished after 1m 5s, exit code 1"));
+        assert!(text("KillShell", look(), &ended).starts_with("Command ab12 was stopped"));
+        assert!(text("KillShell", look(), &done).contains("was already over: finished"));
     }
 
     #[test]

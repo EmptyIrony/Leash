@@ -309,7 +309,7 @@ fn http_mcp_enforces_auth_and_serves_initialize_list_and_call() {
     assert_eq!(status, 200, "{}", body);
     let parsed = crate::json::parse(&body).unwrap();
     let names: Vec<String> = parsed.at(&["result", "tools"]).items().iter().filter_map(|t| t.get("name").as_str().map(String::from)).collect();
-    assert_eq!(names, vec!["Read".to_string(), "Write".to_string(), "Edit".to_string(), "Glob".to_string(), "Grep".to_string(), "Bash".to_string()]);
+    assert_eq!(names, vec!["Read".to_string(), "Write".to_string(), "Edit".to_string(), "Glob".to_string(), "Grep".to_string(), "Bash".to_string(), "BashOutput".to_string(), "KillShell".to_string()]);
 
     let write = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Write","arguments":{"file_path":"mcp/hello.txt","content":"from mcp\n"}}}"#;
     let (status, body) = http_post(server.addr(), Some("secret-token"), write);
@@ -424,7 +424,7 @@ fn workspace_settings_come_from_config_or_env_and_stay_off_without_both() {
 fn per_agent_workspace_guidance_matches_each_harness() {
     let srv = super::WORKSPACE_SERVER;
     let allow_json = format!(
-        r#"["mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill"]"#,
+        r#"["mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill","mcp__{s}__BashOutput","mcp__{s}__KillShell"]"#,
         s = srv
     );
     assert_eq!(agentcfg::claude_disallowed_tools(), vec!["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit", "PowerShell", "Monitor"]);
@@ -507,7 +507,7 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     // tools/list: initialize + notifications/initialized + tools/list, each with the Bearer token
     let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
     let tools: Vec<String> = listed.at(&["result", "tools"]).items().iter().map(|t| t.get("name").to_js_string()).collect();
-    assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell"]);
     assert!(!listed.to_json().contains("workspace-secret-token"));
     assert_eq!(seen.lock().unwrap().len(), 3);
 
@@ -543,7 +543,7 @@ fn a_refused_token_is_reported_without_echoing_it() {
     let err = client.list_tools().unwrap_err();
     assert!(err.contains("HTTP 401"), "{}", err);
     assert!(!err.contains("wrong-secret-token"), "{}", err);
-    let err = client.call_tool("Read", &obj! { "file_path" => "x" }, &Cancel::new()).unwrap_err();
+    let err = client.call_tool("Read", &obj! { "file_path" => "x" }, None, &Cancel::new()).unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token"), "{}", err);
     // through ExtensionHost the agent gets an empty tool list and the log names the reason (still no token)
     let ext = Arc::new(WorkspaceExtension::new(Arc::new(client), Some(vec!["claude".to_string()])));
@@ -941,7 +941,7 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
 
     let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
     let tools: Vec<String> = listed.at(&["result", "tools"]).items().iter().map(|t| t.get("name").to_js_string()).collect();
-    assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell"]);
     assert!(!listed.to_json().contains(token));
     assert!(registry.completed_requests() >= 3, "initialize, initialized and tools/list all went through the tunnel");
 
@@ -967,7 +967,7 @@ fn reverse_tunnel_end_to_end_tools_list_and_calls() {
     let bad = RemoteWorkspaceClient::new("tunnel://windows/mcp", "wrong-secret-token-abc", registry.fetch_fn());
     let err = bad.list_tools().unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token-abc"), "{}", err);
-    let err = bad.call_tool("Read", &obj! { "file_path" => "x" }, &Cancel::new()).unwrap_err();
+    let err = bad.call_tool("Read", &obj! { "file_path" => "x" }, None, &Cancel::new()).unwrap_err();
     assert!(err.contains("HTTP 401") && !err.contains("wrong-secret-token-abc"), "{}", err);
 
     // a peer that is not connected fails cleanly too
@@ -1127,7 +1127,7 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     assert!(tools.iter().any(|x| x == "PowerShell") && tools.iter().any(|x| x == "Monitor"));
     assert!(meta.at(&["claudeCode", "options", "settings", "disallowedTools"]).is_null(), "disallowedTools must not live under settings");
     let srv = super::WORKSPACE_SERVER;
-    let expected_allow = format!(r#"["mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill"]"#, s = srv);
+    let expected_allow = format!(r#"["mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill","mcp__{s}__BashOutput","mcp__{s}__KillShell"]"#, s = srv);
     assert_eq!(
         meta.at(&["claudeCode", "options", "settings", "permissions", "allow"]).to_json(),
         expected_allow
@@ -1156,7 +1156,7 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     let s = merged.at(&["claudeCode", "options", "settings"]);
     assert_eq!(
         s.at(&["permissions", "allow"]).to_json(),
-        format!(r#"["Read(~/.zshrc)","mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill"]"#, s = srv)
+        format!(r#"["Read(~/.zshrc)","mcp__{s}__Read","mcp__{s}__Glob","mcp__{s}__Grep","mcp__{s}__ReadSkill","mcp__{s}__BashOutput","mcp__{s}__KillShell"]"#, s = srv)
     );
     assert_eq!(s.at(&["permissions", "deny"]).to_json(), r#"["Bash(rm *)"]"#);
     assert_eq!(s.get("model").as_str(), Some("sonnet"));
@@ -1563,7 +1563,7 @@ fn registered_tunnel_peer_survives_past_register_timeout_while_unregistered_clos
     crate::rt::sleep_ms(350);
     assert!(registry.is_connected("win"), "registered peer must not be killed by register_timeout: {:?}", logs.lock().unwrap());
     let mcp = RemoteWorkspaceClient::new("tunnel://win/mcp", token, registry.fetch_fn());
-    let res = mcp.call_tool("Read", &obj! { "file_path" => "alive.txt" }, &Cancel::new()).unwrap();
+    let res = mcp.call_tool("Read", &obj! { "file_path" => "alive.txt" }, None, &Cancel::new()).unwrap();
     assert!(res.to_json().contains("still connected"), "{}", res.to_json());
 
     // An upgraded peer that never sends workspace_register IS closed once register_timeout elapses.
@@ -1670,7 +1670,7 @@ fn workspace_extension_falls_back_to_builtin_schemas_when_offline() {
     let ext = WorkspaceExtension::new(client, Some(vec!["claude".to_string()]));
     let tools = ext.tools(&obj! { "agent" => "claude" }).unwrap();
     let names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").as_str()).collect();
-    assert_eq!(names, vec!["Read", "Write", "Edit", "Glob", "Grep", "Bash"]);
+    assert_eq!(names, vec!["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell"]);
 }
 
 // ---------------------------------------------------------------- PR #6 review fixes (S1-S8)
@@ -1725,7 +1725,7 @@ fn empty_group_regex_repeat_does_not_hang_and_search_respects_cancel_and_deadlin
     let cancelled = Cancel::new();
     cancelled.cancel();
     for (tool, args) in [("Glob", obj! { "pattern" => "**/*" }), ("Grep", obj! { "pattern" => "a" })] {
-        let r = ws.invoke_with_cancel(tool, &args, &cancelled).unwrap();
+        let r = ws.invoke_with_cancel(tool, &args, None, &cancelled).unwrap();
         assert!(r.get("isError").as_bool() == Some(true) && r.to_json().contains("cancelled"), "{}", r.to_json());
     }
     let glob = super::args::parse("Glob", &obj! { "pattern" => "**/*" }).unwrap().payload.glob.unwrap();
@@ -1857,3 +1857,32 @@ fn static_prompt_appendix_does_not_claim_isolated_empty_stub() {
     assert!(!agentcfg::PROMPT_APPENDIX.contains("isolated empty stub"), "{}", agentcfg::PROMPT_APPENDIX);
 }
 
+/// The whole way of a background command as an agent goes it: start, read the file, wait, and nobody else sees it.
+#[cfg(unix)]
+#[test]
+fn a_background_command_is_followed_through_its_file() {
+    let dir = TempDir::new("background");
+    let out = TempDir::new("background-out");
+    let mut ws = workspace(&dir);
+    ws.commands = Arc::new(super::commands::Commands::new(out.path.join("commands")));
+    let call = |conversation: &str, name: &str, args: Value| {
+        let r = ws.invoke_with_cancel(name, &args, Some(conversation), &Cancel::new()).unwrap();
+        (r.get("content").idx(0).get("text").str_or_empty().to_string(), r.get("isError").as_bool() == Some(true))
+    };
+    let (said, failed) = call("a", "Bash", obj! { "command" => "echo one; sleep 0.3; echo two", "run_in_background" => true });
+    assert!(!failed, "{}", said);
+    let id = said.split("with ID: ").nth(1).and_then(|s| s.split('.').next()).unwrap().to_string();
+    let path = said.split("written to: ").nth(1).and_then(|s| s.lines().next()).unwrap().to_string();
+
+    let (state, _) = call("a", "BashOutput", obj! { "bash_id" => id.as_str(), "wait" => 10_000 });
+    assert!(state.contains("exit code 0") && state.ends_with("one\ntwo"), "{}", state);
+    assert_eq!(call("a", "Read", obj! { "file_path" => path.as_str() }), ("1\tone\n2\ttwo".to_string(), false));
+    assert!(call("a", "KillShell", obj! { "shell_id" => id.as_str() }).0.contains("already over"));
+
+    assert!(call("b", "Read", obj! { "file_path" => path.as_str() }).1, "another conversation does not see it");
+    assert!(call("b", "BashOutput", obj! { "bash_id" => id.as_str() }).1);
+    let beside = out.path.join("commands/other.txt");
+    fs::write(&beside, "x").unwrap();
+    assert!(call("a", "Read", obj! { "file_path" => beside.to_string_lossy().as_ref() }).1, "only the files of its own commands");
+    assert!(call("a", "Edit", obj! { "file_path" => path.as_str(), "old_string" => "one", "new_string" => "1" }).1, "and only to read");
+}

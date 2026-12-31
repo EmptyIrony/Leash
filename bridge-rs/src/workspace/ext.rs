@@ -47,9 +47,10 @@ pub struct WorkspaceExtension {
     peers: Option<Arc<WorkspacePeers>>,
 }
 
-/// Read-only tools run without an approval card. Everything else (mutating Write/Edit/Bash, and any unknown tool)
-/// is gated, so a new tool cannot slip through ungated by default.
-pub(crate) fn is_read_only_tool(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill") }
+/// Tools that run without an approval card: those that only read, and the one that stops a command which the same
+/// conversation started with approval. Everything else (mutating Write/Edit/Bash, and any unknown tool) is gated, so a new
+/// tool cannot slip through ungated by default.
+pub(crate) fn needs_no_approval(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill" | "BashOutput" | "KillShell") }
 
 /// Known mutating tools served by `WORKSPACE_SERVER` (used to validate unattributed `mcp_<server>_<tool>` names).
 pub(crate) fn is_known_mutating_tool(tool: &str) -> bool { matches!(tool, "Write" | "Edit" | "Bash") }
@@ -119,6 +120,7 @@ impl WorkspaceExtension {
             .map(|p| clip_chars(&self.redact(p), MAX_TITLE_CHARS));
         let title = match tool {
             "Write" | "Edit" => format!("{} {}", tool, path.as_deref().unwrap_or("(unknown path)")),
+            "Bash" if args.get("run_in_background").to_js_string() == "true" => format!("Run in the background: {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             "Bash" => format!("Run {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             _ => format!("Run {}", tool),
         };
@@ -198,7 +200,7 @@ impl WorkspaceExtension {
     /// Gate a mutating tool through the hub's native approval flow. Every non-allow answer fails closed with a clear
     /// tool error, so the remote workspace is never called without approval.
     fn approve(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<(), String> {
-        if is_read_only_tool(tool) { return Ok(()); }
+        if needs_no_approval(tool) { return Ok(()); }
         if tool == "Bash" {
             if let Some(cmd) = args.get("command").as_str() && cmd.chars().count() > MAX_BASH_APPROVAL_CHARS {
                 return Err(format!(
@@ -231,7 +233,9 @@ impl WorkspaceExtension {
     fn call_peer(&self, call: &ToolCall, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
         let peers = self.peers.as_ref().ok_or("workspace peer relay is not wired on this bridge")?;
         let peer_id = cx.binding.get("peerId").str_or_empty();
-        let timeout_ms = call.payload.bash.as_ref().map(|b| b.timeout_ms + PEER_BASH_SLACK_MS).unwrap_or(PEER_TOOL_TIMEOUT_MS);
+        let p = &call.payload;
+        let waits = p.bash.as_ref().filter(|b| !b.background).map(|b| b.timeout_ms).or(p.command.as_ref().map(|c| c.wait_ms));
+        let timeout_ms = waits.map(|ms| ms + PEER_BASH_SLACK_MS).unwrap_or(PEER_TOOL_TIMEOUT_MS);
         let r = peers.call_peer_typed(
             peer_id, WorkspaceRequestKind::WorkspaceTool, cx.binding.get("root").as_str(), protocol::to_value(&call.payload), timeout_ms, Some(cancel),
         );
@@ -240,6 +244,17 @@ impl WorkspaceExtension {
             Err(PeerCallError::Other(said)) => Ok(text_result(&said, true)),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    /// Who background commands and their output belong to. Session ids are only unique within one agent.
+    fn conversation(cx: &CallCtx) -> Option<String> { cx.session_id.map(|s| format!("{}:{}", cx.hub_id, s)) }
+
+    /// Why a call about a background command cannot work on this conversation's computer.
+    fn no_background(&self, call: &ToolCall, cx: &CallCtx) -> Option<String> {
+        if !call.payload.bash.as_ref().is_some_and(|b| b.background) && call.payload.command.is_none() { return None; }
+        let id = cx.binding.get("peerId").str_or_empty();
+        self.peers.as_ref().filter(|p| Self::is_peer_binding(cx.binding) && p.lacks(id, WorkspaceAbility::BackgroundCommands))?;
+        Some("The Leash app on that computer cannot run commands in the background. Run the command without run_in_background and with a longer timeout (at most 600000), or tell the user to update Leash there.".into())
     }
 
     /// Why this conversation's computer cannot take a call at all, before anyone is asked to approve one.
@@ -336,7 +351,11 @@ impl Extension for WorkspaceExtension {
         // a call that cannot work is refused before the user is asked about it
         let call = match args::kind_of(tool).map(|_| args::parse(tool, args)) {
             Some(Err(e)) => return Ok(text_result(&e, true)),
-            Some(Ok(c)) => Some(c),
+            Some(Ok(mut c)) => {
+                if let Some(e) = self.no_background(&c, cx) { return Ok(text_result(&e, true)); }
+                c.payload.conversation = Self::conversation(cx);
+                Some(c)
+            }
             None => None,
         };
         self.approve(tool, args, cx, cancel)?;
@@ -346,7 +365,7 @@ impl Extension for WorkspaceExtension {
         let Some(ref client) = self.client else {
             return Err("static remote workspace is not configured".into());
         };
-        client.call_tool(tool, args, cancel)
+        client.call_tool(tool, args, Self::conversation(cx).as_deref(), cancel)
     }
 
     fn allows(&self, _hub_id: &str, agent_id: &str, binding: &Value) -> bool {

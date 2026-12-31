@@ -25,6 +25,11 @@ const FILE_PATH: &str = "Path of the file: absolute, or relative to the workspac
 const FOLDER: &str = "Folder to search in: absolute, or relative to the workspace folder. Leave it out for the whole workspace";
 
 pub fn tool_definitions() -> Vec<Value> {
+    // it ends only what the agent itself started
+    let mut stop = tool("KillShell", "Stop background command",
+        "Stop a command that Bash started in the background, with everything it started.",
+        obj! { "shell_id" => text("The ID that Bash gave") }, arr!["shell_id"], false);
+    stop.set("annotations", obj! { "readOnlyHint" => false, "destructiveHint" => false });
     vec![
         tool("Read", "Read workspace file",
             "Read a text file (with line numbers) or an image of the workspace. Shows up to 2000 lines from the start; read a long file in parts with offset and limit.",
@@ -76,13 +81,22 @@ pub fn tool_definitions() -> Vec<Value> {
             },
             arr!["pattern"], true),
         tool("Bash", "Run workspace command",
-            "Run a command in the shell of the workspace's computer and get its output (stdout and stderr together; of a long output the start and the end). The instructions of this conversation name the system and the shell: write the command for them. Every command starts in the workspace folder, so join steps that depend on a cd with &&.",
+            "Run a command in the shell of the workspace's computer and get its output (stdout and stderr together; of a long output the start and the end). The instructions of this conversation name the system and the shell: write the command for them. Every command starts in the workspace folder, so join steps that depend on a cd with &&. For what takes long or does not end by itself (a build, a full test run, a server) set run_in_background: the call returns at once with an ID and the path of a file that the output goes to. Read that file while it grows, wait for the end with BashOutput, stop the command with KillShell. It goes on after your turn ends, and is stopped when the user switches the workspace off or quits Leash there. Do not use & or nohup instead.",
             obj! {
                 "command" => text("The command to run"),
-                "timeout" => number("Milliseconds before the command is stopped (default 120000, at most 600000)"),
+                "timeout" => number("Milliseconds before the command is stopped (default 120000, at most 600000; in the background default 1800000, at most 7200000)"),
+                "run_in_background" => switch("Return at once and let the command run on"),
                 "description" => text("What the command does, in a few plain words, for the person who reads along")
             },
             arr!["command"], false),
+        tool("BashOutput", "Look at background command",
+            "How a command that Bash started in the background stands: whether it still runs, its exit code, the last lines of its output. Set wait to answer only when it has ended, instead of asking again and again. Its whole output is in its file.",
+            obj! {
+                "bash_id" => text("The ID that Bash gave"),
+                "wait" => number("Milliseconds to wait for the command to end (default 0, at most 600000)")
+            },
+            arr!["bash_id"], true),
+        stop,
     ]
 }
 

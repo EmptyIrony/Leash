@@ -86,7 +86,12 @@ fn definition(text: &str) -> Option<(String, Value)> {
     let (name, mut tools) = (name.filter(|n| !n.is_empty())?, tools?);
     // a list of commands ("Bash(git *)") cannot be carried over to the workspace's tool
     if tools.iter().any(|t| t.contains('(')) { return None; }
-    let ours: Vec<String> = tools.iter().filter(|t| kind_of(t).is_some()).map(|t| format!("mcp__{}__{}", WORKSPACE_SERVER, t)).collect();
+    let mut ours: Vec<&str> = tools.iter().map(String::as_str).filter(|t| kind_of(t).is_some()).collect();
+    // a command in the background is of no use without them
+    if ours.contains(&"Bash") {
+        for t in ["BashOutput", "KillShell"] { if !ours.contains(&t) { ours.push(t); } }
+    }
+    let ours: Vec<String> = ours.into_iter().map(|t| format!("mcp__{}__{}", WORKSPACE_SERVER, t)).collect();
     if ours.is_empty() || !agent.has("description") { return None; }
     tools.extend(ours);
     agent.set("prompt", prompt.trim());
@@ -104,7 +109,7 @@ mod tests {
         assert_eq!(name, "reviewer");
         assert_eq!(a.to_json(), r#"{"description":"Reviews: code\nwell","model":"haiku","prompt":"You review.","tools":["Read","Grep","WebSearch","mcp__leash_workspace__Read","mcp__leash_workspace__Grep"]}"#);
         let (_, listed) = definition("---\nname: x\ntools:\n  - Bash\n  - WebFetch\ndescription: it's fine\n---\nGo").unwrap();
-        assert_eq!(listed.get("tools").to_json(), r#"["Bash","WebFetch","mcp__leash_workspace__Bash"]"#);
+        assert_eq!(listed.get("tools").to_json(), r#"["Bash","WebFetch","mcp__leash_workspace__Bash","mcp__leash_workspace__BashOutput","mcp__leash_workspace__KillShell"]"#);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! closure in unit tests. No new crate, no TLS code here.
 
 use super::args::MAX_BASH_TIMEOUT_MS;
+use super::CONVERSATION_META;
 use crate::json::Value;
 use crate::net::{FetchFn, HttpRequest, HttpResponse};
 use crate::phone::swipt::mcp_answer;
@@ -196,11 +197,13 @@ impl RemoteWorkspaceClient {
     }
 
     /// Forward one tools/call to the remote server and return its MCP result ({content, isError}) as is.
-    pub fn call_tool(&self, name: &str, arguments: &Value, cancel: &Cancel) -> Result<Value, String> {
+    /// `conversation` is the one the call is from, for what stays after it (background commands).
+    pub fn call_tool(&self, name: &str, arguments: &Value, conversation: Option<&str>, cancel: &Cancel) -> Result<Value, String> {
         if cancel.is_cancelled() { return Err("cancelled before it reached the remote workspace".into()); }
-        let own = arguments.get("timeout").as_f64().filter(|n| n.is_finite() && *n > 0.0);
+        let own = arguments.get(if name == "BashOutput" { "wait" } else { "timeout" }).as_f64().filter(|n| n.is_finite() && *n > 0.0);
         let timeout_ms = own.map(|n| (n as u64).min(MAX_BASH_TIMEOUT_MS) + CALL_SLACK_MS).unwrap_or(CALL_TIMEOUT_MS);
-        let params = obj! { "name" => name, "arguments" => arguments.clone() };
+        let mut params = obj! { "name" => name, "arguments" => arguments.clone() };
+        if let Some(c) = conversation { params.set("_meta", obj! { CONVERSATION_META => c }); }
         let r = self.request("tools/call", params, timeout_ms, Some(cancel)).map_err(|e| e.0)?;
         self.tools.lock().unwrap().last_err = None;
         if r.get("content").is_array() { Ok(r) } else { Ok(Value::from(format!("the remote workspace answered: {}", r.to_json()))) }

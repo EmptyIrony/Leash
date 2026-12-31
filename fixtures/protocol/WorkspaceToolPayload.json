@@ -41,6 +41,13 @@
   "bash": {
     "command": "gradlew test",
     "timeoutMs": 120000,
-    "maxBytes": 30000
-  }
+    "maxBytes": 30000,
+    "background": true
+  },
+  "command": {
+    "id": "9f2c4e6a8b0d1f35",
+    "waitMs": 60000,
+    "maxBytes": 8000
+  },
+  "conversation": "claude:sess-1"
 }

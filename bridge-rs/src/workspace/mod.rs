@@ -30,6 +30,7 @@ pub mod agentcfg;
 mod args;
 pub(crate) mod cards;
 pub mod client;
+mod commands;
 mod glob;
 pub mod peer;
 mod regex;
@@ -57,6 +58,10 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Must not be `"workspace"` — Claude Code >= 2.1.128 reserves `"workspace"` and silently skips it (T1).
 pub const WORKSPACE_SERVER: &str = "leash_workspace";
 
+/// The key in a tools/call's `_meta` that tells `leash-bridge workspace` which conversation the call is from: its
+/// background commands belong to it.
+pub(super) const CONVERSATION_META: &str = "leash/conversation";
+
 mod server {
     use super::*;
 
@@ -69,6 +74,7 @@ mod server {
         token: String,
         root: PathBuf,
         closed: Arc<AtomicBool>,
+        workspace: Arc<Workspace>,
     }
 
     impl WorkspaceServer {
@@ -87,6 +93,7 @@ mod server {
             let ws = Arc::new(workspace);
             let token_arc = Arc::new(token.clone());
             let closed_thread = closed.clone();
+            let workspace = ws.clone();
             rt::spawn("workspace-mcp", move || {
                 for stream in listener.incoming() {
                     if closed_thread.load(Ordering::SeqCst) { break; }
@@ -96,13 +103,15 @@ mod server {
                     rt::spawn("workspace-http", move || serve_connection(&ws, &token, stream));
                 }
             });
-            Ok(WorkspaceServer { addr, url, token, root, closed })
+            Ok(WorkspaceServer { addr, url, token, root, closed, workspace })
         }
 
         pub fn addr(&self) -> std::net::SocketAddr { self.addr }
         pub fn url(&self) -> &str { &self.url }
         pub fn token(&self) -> &str { &self.token }
         pub fn root(&self) -> &Path { &self.root }
+        /// Stops every command that still runs, in the background too: this program is about to end.
+        pub fn stop_commands(&self) { self.workspace.stop_commands(); }
 
         pub fn close(&self) {
             self.closed.store(true, Ordering::SeqCst);
@@ -191,7 +200,7 @@ mod server {
                     let c = cancel.clone();
                     ext.on_cancel(move || c.cancel());
                 }
-                match ws.invoke_with_cancel(name, &args, &cancel) {
+                match ws.invoke_with_cancel(name, &args, params.at(&["_meta", CONVERSATION_META]).as_str(), &cancel) {
                     Some(answer) => answer,
                     None => return Ok(Some(jsonrpc_error(id, -32602, &format!("Unknown tool: {}", name)))),
                 }
@@ -321,6 +330,7 @@ struct Workspace {
     root: PathBuf,
     locks: Arc<PathLocks>,
     inflight: Arc<Mutex<HashMap<String, rt::Cancel>>>,
+    commands: Arc<commands::Commands>,
 }
 
 impl Workspace {
@@ -328,7 +338,8 @@ impl Workspace {
         let canonical = fs::canonicalize(root.as_ref()).map_err(|e| format!("cannot open workspace root {}: {}", root.as_ref().display(), e))?;
         let metadata = fs::metadata(&canonical).map_err(|e| format!("cannot stat workspace root {}: {}", canonical.display(), e))?;
         if !metadata.is_dir() { return Err(format!("workspace root is not a directory: {}", canonical.display())); }
-        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()), inflight: Arc::new(Mutex::new(HashMap::new())) })
+        let commands_dir = Path::new(&crate::platform::home_dir()).join(".leash").join("commands");
+        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()), inflight: Arc::new(Mutex::new(HashMap::new())), commands: Arc::new(commands::Commands::new(commands_dir)) })
     }
 
     fn root(&self) -> &Path { &self.root }
@@ -345,6 +356,11 @@ impl Workspace {
         }
     }
 
+    fn stop_commands(&self) {
+        for c in lock(&self.inflight).values().cloned().collect::<Vec<_>>() { c.cancel(); }
+        self.commands.stop_all();
+    }
+
     fn instructions(&self) -> String {
         format!(
             "Controls the remote workspace directory {} on the machine running leash-bridge. Use these workspace MCP tools (Read, Write, Edit, Glob, Grep, Bash) for files and shell commands there; paths are relative to that root, or absolute inside it. Bash runs as the bridge user's OS account, and each command starts in the workspace root.",
@@ -357,15 +373,18 @@ impl Workspace {
     /// The answer in one text, as a test reads it.
     #[cfg(test)]
     fn invoke(&self, name: &str, args: &Value) -> Option<Result<String, String>> {
-        let r = self.invoke_with_cancel(name, args, &rt::Cancel::new())?;
+        let r = self.invoke_with_cancel(name, args, Some("test"), &rt::Cancel::new())?;
         let text = r.get("content").idx(0).get("text").str_or_empty().to_string();
         Some(if r.get("isError").as_bool() == Some(true) { Err(text) } else { Ok(text) })
     }
 
-    /// Runs one tools/call as an agent wrote it; None for a tool that does not exist.
-    fn invoke_with_cancel(&self, name: &str, args: &Value, cancel: &rt::Cancel) -> Option<Value> {
+    /// Runs one tools/call of `conversation` as an agent wrote it; None for a tool that does not exist.
+    fn invoke_with_cancel(&self, name: &str, args: &Value, conversation: Option<&str>, cancel: &rt::Cancel) -> Option<Value> {
         args::kind_of(name)?;
-        let answer = args::parse(name, args).and_then(|call| render::answer(&call, &self.run(&call.payload, cancel)?));
+        let answer = args::parse(name, args).and_then(|mut call| {
+            call.payload.conversation = conversation.map(String::from);
+            render::answer(&call, &self.run(&call.payload, cancel)?)
+        });
         Some(answer.unwrap_or_else(|e| text_result(&e, true)))
     }
 
@@ -373,13 +392,29 @@ impl Workspace {
     fn run(&self, p: &WorkspaceToolPayload, cancel: &rt::Cancel) -> Result<Value, String> {
         fn given<T>(args: &Option<T>) -> Result<&T, String> { args.as_ref().ok_or_else(|| "the call has no arguments".to_string()) }
         let search = Duration::from_millis(SEARCH_DEADLINE_MS);
+        let conversation = p.conversation.as_deref().unwrap_or_default();
         Ok(match p.tool {
-            WorkspaceToolKind::Read => to_value(&self.read(given(&p.read)?)?),
+            WorkspaceToolKind::Read => {
+                let a = given(&p.read)?;
+                let target = match self.commands.file_of(conversation, &a.file_path) { Some(f) => f, None => self.resolve(&a.file_path)? };
+                to_value(&self.read(&target, a)?)
+            }
             WorkspaceToolKind::Write => to_value(&self.write(given(&p.write)?)?),
             WorkspaceToolKind::Edit => to_value(&self.edit(given(&p.edit)?)?),
             WorkspaceToolKind::Glob => to_value(&self.glob(given(&p.glob)?, cancel, search)?),
             WorkspaceToolKind::Grep => to_value(&self.grep(given(&p.grep)?, cancel, search)?),
-            WorkspaceToolKind::Bash => to_value(&self.bash(given(&p.bash)?, cancel)?),
+            WorkspaceToolKind::Bash => {
+                let a = given(&p.bash)?;
+                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms)?) } else { to_value(&self.bash(a, cancel)?) }
+            }
+            WorkspaceToolKind::CommandOutput => {
+                let a = given(&p.command)?;
+                to_value(&self.commands.look(conversation, &a.id, a.wait_ms, a.max_bytes as usize, cancel)?)
+            }
+            WorkspaceToolKind::StopCommand => {
+                let a = given(&p.command)?;
+                to_value(&self.commands.stop(conversation, &a.id, a.max_bytes as usize)?)
+            }
         })
     }
 
@@ -648,17 +683,16 @@ impl Workspace {
         Ok(Some(truncated))
     }
 
-    fn read(&self, a: &WorkspaceReadArgs) -> Result<WorkspaceReadResult, String> {
+    fn read(&self, target: &Path, a: &WorkspaceReadArgs) -> Result<WorkspaceReadResult, String> {
         let input = a.file_path.as_str();
-        let target = self.resolve(input)?;
-        let metadata = fs::metadata(&target).map_err(|e| missing_or(input, &e, "read"))?;
+        let metadata = fs::metadata(target).map_err(|e| missing_or(input, &e, "read"))?;
         if metadata.is_dir() { return Err(format!("{} is a directory, not a file. Use Glob, or ls through Bash, to see what is in it.", input)); }
         if !metadata.is_file() { return Err(format!("Cannot read {}: not a regular file", input)); }
         if metadata.len() > MAX_FILE_BYTES as u64 {
             return Err(format!("File is too large to read ({} bytes; limit {} bytes). Use Grep, or a command that prints a part of it.", metadata.len(), MAX_FILE_BYTES));
         }
         let max_bytes = a.max_bytes as usize;
-        let mut file = fs::File::open(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
+        let mut file = fs::File::open(target).map_err(|e| format!("cannot read {}: {}", input, e))?;
         // binary check on the first 8192 bytes, then stream the rest line by line (never loading the whole file)
         let mut prefix = Vec::with_capacity(8192);
         let mut chunk = [0u8; 8192];
@@ -1155,6 +1189,20 @@ fn run_shell_with_extra_env(
 ) -> Result<ShellRun, String> {
     let (reader, mut child) = spawn_shell(command, cwd, extra_env)?;
     let (shared, thread) = read_captured(reader, max_bytes);
+    let end = wait_for_end(&mut child, timeout_ms, cancel, 10)?;
+    Ok(ShellRun { output: finish_reader(&shared, thread, 1000), exit_code: end.exit_code(), timed_out: end.timed_out, cancelled: end.cancelled, notes: end.notes })
+}
+
+/// How a command ended. `notes` say what went wrong while it was stopped.
+struct End { status: Option<std::process::ExitStatus>, timed_out: bool, cancelled: bool, notes: Vec<String> }
+
+impl End {
+    /// None for a command that was stopped.
+    fn exit_code(&self) -> Option<i32> { if self.timed_out || self.cancelled { None } else { self.status.and_then(|s| s.code()) } }
+}
+
+/// Waits for `child`, looking every `every_ms`, and stops it with all it started at its time limit or on `cancel`.
+fn wait_for_end(child: &mut Child, timeout_ms: u64, cancel: &rt::Cancel, every_ms: u64) -> Result<End, String> {
     let start = Instant::now();
     let mut timed_out = false;
     let mut cancelled = false;
@@ -1167,8 +1215,8 @@ fn run_shell_with_extra_env(
                 let hit_timeout = !hit_cancel && start.elapsed() >= Duration::from_millis(timeout_ms);
                 if hit_cancel || hit_timeout {
                     if hit_cancel { cancelled = true; } else { timed_out = true; }
-                    notes.extend(kill_process_tree(&mut child));
-                    match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
+                    notes.extend(kill_process_tree(child));
+                    match wait_exit_bounded(child, REAP_AFTER_KILL_MS) {
                         Ok(Some(status)) => break Some(status),
                         Ok(None) => {
                             notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS));
@@ -1180,11 +1228,11 @@ fn run_shell_with_extra_env(
                         }
                     }
                 }
-                rt::sleep_ms(10);
+                rt::sleep_ms(every_ms);
             }
             Err(e) => {
-                notes.extend(kill_process_tree(&mut child));
-                match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
+                notes.extend(kill_process_tree(child));
+                match wait_exit_bounded(child, REAP_AFTER_KILL_MS) {
                     Ok(Some(_)) => {}
                     Ok(None) => notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS)),
                     Err(we) => notes.push(format!("could not check the shell process after the kill request: {}", we)),
@@ -1193,13 +1241,7 @@ fn run_shell_with_extra_env(
             }
         }
     };
-    Ok(ShellRun {
-        output: finish_reader(&shared, thread, 1000),
-        exit_code: if timed_out || cancelled { None } else { status.and_then(|s| s.code()) },
-        timed_out,
-        cancelled,
-        notes,
-    })
+    Ok(End { status, timed_out, cancelled, notes })
 }
 
 /// Starts `command` in the workspace's shell. Its stdout and stderr come out of one pipe, in the order they are written.
@@ -1349,7 +1391,9 @@ pub fn cli_main(args: &[String]) -> i32 {
             None => crate::cli::out(format!("token: {}", token)),
             Some(src) => crate::cli::out(format!("token: (from {}; not printed)", src)),
         }
-        loop { std::thread::park(); }
+        crate::cli::wait_until_stopped();
+        client.stop_commands();
+        return 0;
     }
     let server = match WorkspaceServer::start(&options.root, &options.bind, supplied_token) {
         Ok(s) => s,
@@ -1363,5 +1407,7 @@ pub fn cli_main(args: &[String]) -> i32 {
         None => crate::cli::out(format!("token: {}", server.token())),
         Some(src) => crate::cli::out(format!("token: (from {}; not printed)", src)),
     }
-    loop { std::thread::park(); }
+    crate::cli::wait_until_stopped();
+    server.stop_commands();
+    0
 }

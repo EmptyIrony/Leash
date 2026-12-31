@@ -637,7 +637,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             WorkspaceAnnounceFrame {
                 enabled: true, peer_id: p.peer_id, name: p.name, platform: p.platform,
                 home: p.home, roots: p.roots, mcp_servers: p.mcp_servers, skills: p.skills,
-                abilities: Some(vec![WorkspaceAbility::Tools]),
+                abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands]),
             }
         }),
         sample("WorkspacesPush", WorkspacesPush { peers: vec![workspace_peer_summary()] }),
@@ -670,7 +670,7 @@ fn workspace_read_payload() -> WorkspaceToolPayload {
     WorkspaceToolPayload {
         tool: WorkspaceToolKind::Read,
         read: Some(WorkspaceReadArgs { file_path: "README.md".into(), offset: 1, limit: 2000, max_bytes: 100_000 }),
-        write: None, edit: None, glob: None, grep: None, bash: None,
+        write: None, edit: None, glob: None, grep: None, bash: None, command: None, conversation: None,
     }
 }
 
@@ -686,7 +686,9 @@ fn workspace_tool_samples() -> Vec<(&'static str, Value)> {
                 pattern: "fun \\w+".into(), path: Some("android".into()), globs: vec!["*.kt".into(), "!build/**".into()], mode: WorkspaceGrepMode::Content,
                 ignore_case: true, multiline: false, only_matching: false, before: 1, after: 2, skip: 0, limit: 250, max_bytes: 100_000,
             }),
-            bash: Some(WorkspaceBashArgs { command: "gradlew test".into(), timeout_ms: 120_000, max_bytes: 30_000 }),
+            bash: Some(WorkspaceBashArgs { command: "gradlew test".into(), timeout_ms: 120_000, max_bytes: 30_000, background: true }),
+            command: Some(WorkspaceCommandArgs { id: "9f2c4e6a8b0d1f35".into(), wait_ms: 60_000, max_bytes: 8_000 }),
+            conversation: Some("claude:sess-1".into()),
             ..workspace_read_payload()
         }),
         sample("WorkspaceReadResult", WorkspaceReadResult {
@@ -701,6 +703,10 @@ fn workspace_tool_samples() -> Vec<(&'static str, Value)> {
         }),
         sample("WorkspaceBashResult", WorkspaceBashResult {
             output: "start".into(), tail: Some("end".into()), left_out: 4096, exit_code: Some(-1), timed_out: false,
+        }),
+        sample("WorkspaceCommandState", WorkspaceCommandState {
+            id: "9f2c4e6a8b0d1f35".into(), output_file: "C:\\Users\\me\\.leash\\commands\\9f2c4e6a8b0d1f35.txt".into(), running: false, exit_code: Some(1),
+            timed_out: false, stopped: false, run_ms: 95_000, lines: 412, tail: "BUILD FAILED\n".into(), left_out: 0,
         }),
     ]
 }

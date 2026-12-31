@@ -44,13 +44,16 @@ pub fn with_claude_subagents(meta: Value, claude_dir: &str) -> Value {
     meta
 }
 
-/// Claude Code's MCP permission rules for the remote workspace server: allow only the read-only tools so Claude's
-/// own Auto mode classifier still evaluates mutating tools (`Write`, `Edit`, `Bash`).
-pub const CLAUDE_WORKSPACE_ALLOW_RULES: [&str; 4] = [
+/// Claude Code's MCP permission rules for the remote workspace server: allow only the tools that read and the one that
+/// stops the conversation's own background commands, so Claude's own Auto mode classifier still evaluates mutating tools
+/// (`Write`, `Edit`, `Bash`). The same tools as ext.rs, `needs_no_approval`.
+pub const CLAUDE_WORKSPACE_ALLOW_RULES: [&str; 6] = [
     "mcp__leash_workspace__Read",
     "mcp__leash_workspace__Glob",
     "mcp__leash_workspace__Grep",
     "mcp__leash_workspace__ReadSkill",
+    "mcp__leash_workspace__BashOutput",
+    "mcp__leash_workspace__KillShell",
 ];
 
 /// The Claude Code settings fragment (`{"permissions": {"allow": ["mcp__leash_workspace__Read", ...]}}`),

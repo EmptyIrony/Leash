@@ -1,0 +1,12 @@
+{
+  "id": "9f2c4e6a8b0d1f35",
+  "outputFile": "C:\\Users\\me\\.leash\\commands\\9f2c4e6a8b0d1f35.txt",
+  "running": false,
+  "exitCode": 1,
+  "timedOut": false,
+  "stopped": false,
+  "runMs": 95000,
+  "lines": 412,
+  "tail": "BUILD FAILED\n",
+  "leftOut": 0
+}

@@ -44,7 +44,10 @@ import kotlinx.serialization.json.put
  * local MCP calls, `ReadSkill`, Inspector file ops (`Browse`, `ReadFile`, `ReadFileChunk`), and `!` shell
  * commands on this desktop PC.
  */
-class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.defaultBaseDir()) {
+class DesktopLocalWorkspaceExecutor(
+    worktreesBase: File = DesktopLocalWorktree.defaultBaseDir(),
+    private val commands: DesktopLocalCommands = DesktopLocalCommands(),
+) {
     private val json = Json { ignoreUnknownKeys = true }
     private val worktrees = DesktopLocalWorktree(worktreesBase)
     private val jobs = DesktopLocalJobs()
@@ -58,6 +61,14 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
     fun open(req: WorkspaceRequestPush): DesktopLocalJobs.Job = jobs.open(req.id)
     fun cancel(id: String) = jobs.cancel(id)
     fun running(): List<DesktopLocalJobs.Job> = jobs.running()
+
+    /** Ends every command in the background. */
+    fun stopCommands() = commands.stopAll()
+    /** Ends those in a folder that `config` does not permit any more. */
+    fun stopCommandsOutside(config: DesktopLocalWorkspaceConfig) {
+        val roots = DesktopLocalRoots(config, worktrees)
+        commands.stopWhere { roots.validatedOrNull(it.toString()) == null }
+    }
 
     fun execute(
         req: WorkspaceRequestPush,
@@ -206,12 +217,19 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
     // MARK: - Workspace Tools
 
     private fun runWorkspaceTool(job: DesktopLocalJobs.Job, call: WorkspaceToolPayload, root: Path, shellPref: String): String = when (call.tool) {
-        WorkspaceToolKind.Read -> given(call.read).let { DesktopLocalFileTools.read(confinedPath(it.filePath, root, mustExist = true).toFile(), it) }.toProtocolJson()
+        WorkspaceToolKind.Read -> given(call.read).let {
+            val file = commands.fileOf(call.conversation, it.filePath) ?: confinedPath(it.filePath, root, mustExist = true).toFile()
+            DesktopLocalFileTools.read(file, it)
+        }.toProtocolJson()
         WorkspaceToolKind.Write -> given(call.write).let { write(it.filePath, it.content, root) }.toProtocolJson()
         WorkspaceToolKind.Edit -> edit(given(call.edit), root).toProtocolJson()
         WorkspaceToolKind.Glob -> given(call.glob).let { DesktopLocalFileTools.glob(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
         WorkspaceToolKind.Grep -> given(call.grep).let { DesktopLocalFileTools.grep(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
-        WorkspaceToolKind.Bash -> DesktopLocalShell.run(job, given(call.bash), root, shellPref).toProtocolJson()
+        WorkspaceToolKind.Bash -> given(call.bash).let {
+            if (it.background) commands.start(call.conversation, it, root, shellPref).toProtocolJson() else DesktopLocalShell.run(job, it, root, shellPref).toProtocolJson()
+        }
+        WorkspaceToolKind.CommandOutput -> commands.look(job, call.conversation, given(call.command)).toProtocolJson()
+        WorkspaceToolKind.StopCommand -> commands.stop(call.conversation, given(call.command)).toProtocolJson()
     }.toString()
 
     private fun <T : Any> given(args: T?): T = args ?: error("the call has no arguments")

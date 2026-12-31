@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
 import dev.leash.personal.core.protocol.WorkspaceBashArgs
+import dev.leash.personal.core.protocol.WorkspaceCommandArgs
 import dev.leash.personal.core.protocol.WorkspaceEditArgs
 import dev.leash.personal.core.protocol.WorkspaceGlobArgs
 import dev.leash.personal.core.protocol.WorkspaceGrepArgs
@@ -23,12 +24,21 @@ internal object ToolCalls {
         multiline: Boolean = false, onlyMatching: Boolean = false, before: Long = 0, after: Long = 0, skip: Long = 0, limit: Long = 250, maxBytes: Long = 100_000,
     ) = WorkspaceGrepArgs(pattern, path, globs, mode, ignoreCase, multiline, onlyMatching, before, after, skip, limit, maxBytes)
 
-    fun bashArgs(command: String, timeoutMs: Long = 120_000, maxBytes: Long = 30_000) = WorkspaceBashArgs(command = command, timeoutMs = timeoutMs, maxBytes = maxBytes)
+    fun bashArgs(command: String, timeoutMs: Long = 120_000, maxBytes: Long = 30_000, background: Boolean = false) =
+        WorkspaceBashArgs(command = command, timeoutMs = timeoutMs, maxBytes = maxBytes, background = background)
+
+    fun commandArgs(id: String, waitMs: Long = 0, maxBytes: Long = 8000) = WorkspaceCommandArgs(id = id, waitMs = waitMs, maxBytes = maxBytes)
 
     fun read(path: String): String = json(WorkspaceToolPayload(WorkspaceToolKind.Read, read = readArgs(path)))
     fun write(path: String, content: String): String = json(WorkspaceToolPayload(WorkspaceToolKind.Write, write = WorkspaceWriteArgs(path, content)))
     fun edit(path: String, old: String, new: String, all: Boolean = false): String = json(WorkspaceToolPayload(WorkspaceToolKind.Edit, edit = WorkspaceEditArgs(path, old, new, all)))
     fun bash(command: String): String = json(WorkspaceToolPayload(WorkspaceToolKind.Bash, bash = bashArgs(command)))
+
+    fun readIn(conversation: String, path: String): String = json(WorkspaceToolPayload(WorkspaceToolKind.Read, read = readArgs(path), conversation = conversation))
+    fun background(conversation: String, command: String): String =
+        json(WorkspaceToolPayload(WorkspaceToolKind.Bash, bash = bashArgs(command, background = true), conversation = conversation))
+    fun output(conversation: String, id: String, waitMs: Long): String =
+        json(WorkspaceToolPayload(WorkspaceToolKind.CommandOutput, command = commandArgs(id, waitMs), conversation = conversation))
 
     private fun json(payload: WorkspaceToolPayload): String = payload.toProtocolJson().toString()
 }

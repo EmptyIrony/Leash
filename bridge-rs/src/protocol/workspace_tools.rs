@@ -15,6 +15,8 @@ use typeshare_annotation::typeshare;
 pub enum WorkspaceAbility {
     /// Takes a [`WorkspaceToolPayload`] and answers with the result types of this file.
     Tools,
+    /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
+    BackgroundCommands,
 }
 
 /// The tool a [`WorkspaceToolPayload`] asks for.
@@ -32,11 +34,15 @@ pub enum WorkspaceToolKind {
     Glob,
     /// `grep`, answered with [`WorkspaceGrepResult`].
     Grep,
-    /// `bash`, answered with [`WorkspaceBashResult`].
+    /// `bash`, answered with [`WorkspaceBashResult`], or with [`WorkspaceCommandState`] when it runs in the background.
     Bash,
+    /// `command`, answered with [`WorkspaceCommandState`].
+    CommandOutput,
+    /// `command`, answered with [`WorkspaceCommandState`] once the command has ended.
+    StopCommand,
 }
 
-/// The payload of a `workspaceTool` request: `tool` and the one field of the same name.
+/// The payload of a `workspaceTool` request: `tool` and the one field it names.
 #[typeshare]
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +60,11 @@ pub struct WorkspaceToolPayload {
     pub grep: Option<WorkspaceGrepArgs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bash: Option<WorkspaceBashArgs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<WorkspaceCommandArgs>,
+    /// The conversation the call is from. Background commands and their output files belong to it; absent: it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 /// Every path in these arguments is as the agent wrote it, relative to the root or absolute. The computer resolves it and
@@ -148,6 +159,22 @@ pub struct WorkspaceBashArgs {
     pub command: String,
     pub timeout_ms: Millis,
     /// How many bytes of output to send at most: the start and the end of it.
+    pub max_bytes: Count,
+    /// Answer at once and let the command run on, with its output in a file. It outlives this request, the turn and a lost
+    /// connection to the bridge, and ends at `timeoutMs`, by `stopCommand`, when the user switches the workspace off and
+    /// when the program that hosts it quits.
+    pub background: bool,
+}
+
+/// About a command in the background of the same conversation.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCommandArgs {
+    pub id: String,
+    /// `commandOutput`: answer when the command has ended or this time has passed.
+    pub wait_ms: Millis,
+    /// How much of the end of the output to send at most.
     pub max_bytes: Count,
 }
 
@@ -254,4 +281,30 @@ pub struct WorkspaceBashResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+}
+
+/// How a command in the background stands.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCommandState {
+    pub id: String,
+    /// Where its output goes, on the computer it runs on. A `read` of exactly this path is answered although it lies outside
+    /// the root.
+    pub output_file: String,
+    pub running: bool,
+    /// Absent while it runs and when it was stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// It was stopped at its time limit.
+    pub timed_out: bool,
+    /// It was stopped by `stopCommand` or by the user.
+    pub stopped: bool,
+    pub run_ms: Millis,
+    /// Lines in the output file.
+    pub lines: Count,
+    /// The end of the output, in whole lines.
+    pub tail: String,
+    /// Bytes of a very long output that the file does not have.
+    pub left_out: Count,
 }

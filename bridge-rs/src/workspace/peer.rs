@@ -784,7 +784,7 @@ mod tests {
                 path: "C:\\Users\\me\\.claude\\skills\\win-build\\SKILL.md".into(),
                 source: "claude".into(),
             }],
-            abilities: Some(vec![WorkspaceAbility::Tools]),
+            abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands]),
         }
     }
 
@@ -860,7 +860,7 @@ mod tests {
         let r = call_tool(&peers, "Edit", obj! { "file_path" => "a.txt", "old_string" => "x", "new_string" => "y" }, &asks).unwrap();
         assert_eq!(r.get("content").idx(0).get("text").as_str(), Some("The file a.txt has been updated successfully."));
         let sent = json::parse(seen.lock().unwrap()[0].get("payload").str_or_empty()).unwrap();
-        assert_eq!(sent.to_json(), r#"{"tool":"edit","edit":{"filePath":"a.txt","oldString":"x","newString":"y","replaceAll":false}}"#);
+        assert_eq!(sent.to_json(), r#"{"tool":"edit","edit":{"filePath":"a.txt","oldString":"x","newString":"y","replaceAll":false},"conversation":"claude:s-1"}"#);
         let card = asks.lock().unwrap()[0].tool_call.clone();
         assert_eq!(card.get("title").as_str(), Some("Edit a.txt"));
         assert_eq!(card.get("content").to_json(), r#"[{"type":"diff","path":"a.txt","oldText":"x","newText":"y"}]"#);
@@ -869,6 +869,30 @@ mod tests {
         let r = call_tool(&peers, "Bash", obj! { "command" => "" }, &asks).unwrap();
         assert_eq!(r.get("isError").as_bool(), Some(true));
         assert_eq!((asks.lock().unwrap().len(), seen.lock().unwrap().len()), (1, 1));
+    }
+
+    #[test]
+    fn a_background_command_is_approved_once_and_followed_without_asking() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"C:\\o\\ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let asks = Arc::new(Mutex::new(Vec::new()));
+        let r = call_tool(&peers, "Bash", obj! { "command" => "npm run build", "run_in_background" => true }, &asks).unwrap();
+        assert!(r.get("content").idx(0).get("text").str_or_empty().contains("ID: ab12"), "{}", r.to_json());
+        assert_eq!(asks.lock().unwrap()[0].tool_call.get("title").as_str(), Some("Run in the background: npm run build"));
+        call_tool(&peers, "BashOutput", obj! { "bash_id" => "ab12", "wait" => 1000 }, &asks).unwrap();
+        call_tool(&peers, "KillShell", obj! { "shell_id" => "ab12" }, &asks).unwrap();
+        assert_eq!(asks.lock().unwrap().len(), 1);
+        let sent = |i: usize| json::parse(seen.lock().unwrap()[i].get("payload").str_or_empty()).unwrap();
+        assert_eq!((sent(0).at(&["bash", "background"]).as_bool(), sent(0).get("conversation").as_str()), (Some(true), Some("claude:s-1")));
+        assert_eq!(sent(2).to_json(), r#"{"tool":"stopCommand","command":{"id":"ab12","waitMs":0,"maxBytes":8000},"conversation":"claude:s-1"}"#);
+        assert_eq!(seen.lock().unwrap()[1].get("timeoutMs").as_u64(), Some(11_000));
+
+        // a computer without them says what to do instead, before anyone is asked
+        peers.announce(&app, WorkspaceAnnounceFrame { abilities: Some(vec![WorkspaceAbility::Tools]), ..announce_frame("win-1", "PC", true) });
+        let r = call_tool(&peers, "Bash", obj! { "command" => "x", "run_in_background" => true }, &asks).unwrap();
+        assert!(r.get("isError").as_bool() == Some(true) && r.to_json().contains("without run_in_background"), "{}", r.to_json());
+        assert_eq!((asks.lock().unwrap().len(), seen.lock().unwrap().len()), (1, 3));
     }
 
     #[test]

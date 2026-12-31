@@ -418,7 +418,7 @@ impl Hub {
                 && !tool.is_empty()
                 && ext.serves(&self.id, sid, ws_srv)
             {
-                if crate::workspace::ext::is_read_only_tool(tool) { return None; }
+                if crate::workspace::ext::needs_no_approval(tool) { return None; }
                 // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
                 // named `<ws_srv>_x` cannot match via the single-underscore prefix.
                 if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {

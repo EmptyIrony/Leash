@@ -2923,6 +2923,9 @@ enum class WorkspaceAbility(val string: String) {
     /// Takes a [`WorkspaceToolPayload`] and answers with the result types of this file.
     @SerialName("tools")
     Tools("tools"),
+    /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
+    @SerialName("backgroundCommands")
+    BackgroundCommands("backgroundCommands"),
 }
 
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
@@ -2946,7 +2949,11 @@ data class WorkspaceBashArgs (
     val command: String,
     val timeoutMs: Long,
     /// How many bytes of output to send at most: the start and the end of it.
-    val maxBytes: Long
+    val maxBytes: Long,
+    /// Answer at once and let the command run on, with its output in a file. It outlives this request, the turn and a lost
+    /// connection to the bridge, and ends at `timeoutMs`, by `stopCommand`, when the user switches the workspace off and
+    /// when the program that hosts it quits.
+    val background: Boolean
 )
 
 @Serializable
@@ -2977,6 +2984,39 @@ data class WorkspaceChangeResult (
     val replaced: Long,
     /// Something that went wrong beside the change, such as a backup file that stayed behind.
     val warning: String? = null
+)
+
+/// About a command in the background of the same conversation.
+@Serializable
+data class WorkspaceCommandArgs (
+    val id: String,
+    /// `commandOutput`: answer when the command has ended or this time has passed.
+    val waitMs: Long,
+    /// How much of the end of the output to send at most.
+    val maxBytes: Long
+)
+
+/// How a command in the background stands.
+@Serializable
+data class WorkspaceCommandState (
+    val id: String,
+    /// Where its output goes, on the computer it runs on. A `read` of exactly this path is answered although it lies outside
+    /// the root.
+    val outputFile: String,
+    val running: Boolean,
+    /// Absent while it runs and when it was stopped.
+    val exitCode: Int? = null,
+    /// It was stopped at its time limit.
+    val timedOut: Boolean,
+    /// It was stopped by `stopCommand` or by the user.
+    val stopped: Boolean,
+    val runMs: Long,
+    /// Lines in the output file.
+    val lines: Long,
+    /// The end of the output, in whole lines.
+    val tail: String,
+    /// Bytes of a very long output that the file does not have.
+    val leftOut: Long
 )
 
 @Serializable
@@ -3181,9 +3221,15 @@ enum class WorkspaceToolKind(val string: String) {
     /// `grep`, answered with [`WorkspaceGrepResult`].
     @SerialName("grep")
     Grep("grep"),
-    /// `bash`, answered with [`WorkspaceBashResult`].
+    /// `bash`, answered with [`WorkspaceBashResult`], or with [`WorkspaceCommandState`] when it runs in the background.
     @SerialName("bash")
     Bash("bash"),
+    /// `command`, answered with [`WorkspaceCommandState`].
+    @SerialName("commandOutput")
+    CommandOutput("commandOutput"),
+    /// `command`, answered with [`WorkspaceCommandState`] once the command has ended.
+    @SerialName("stopCommand")
+    StopCommand("stopCommand"),
 }
 
 @Serializable
@@ -3192,7 +3238,7 @@ data class WorkspaceWriteArgs (
     val content: String
 )
 
-/// The payload of a `workspaceTool` request: `tool` and the one field of the same name.
+/// The payload of a `workspaceTool` request: `tool` and the one field it names.
 @Serializable
 data class WorkspaceToolPayload (
     val tool: WorkspaceToolKind,
@@ -3201,7 +3247,10 @@ data class WorkspaceToolPayload (
     val edit: WorkspaceEditArgs? = null,
     val glob: WorkspaceGlobArgs? = null,
     val grep: WorkspaceGrepArgs? = null,
-    val bash: WorkspaceBashArgs? = null
+    val bash: WorkspaceBashArgs? = null,
+    val command: WorkspaceCommandArgs? = null,
+    /// The conversation the call is from. Background commands and their output files belong to it; absent: it has none.
+    val conversation: String? = null
 )
 
 /// The `workspaces` push: current online desktop workspace peers connected to this bridge.
