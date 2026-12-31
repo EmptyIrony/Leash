@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -50,11 +51,21 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.MessageItem
+import dev.leash.personal.core.NoticeItem
 import dev.leash.personal.core.Settings
+import dev.leash.personal.core.StepSegment
+import dev.leash.personal.core.ThoughtTranslationBackend
+import dev.leash.personal.core.TranslationAvailability
+import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
+import dev.leash.personal.core.protocol.CompactionCause
+import dev.leash.personal.core.protocol.ContextCompaction
+import dev.leash.personal.core.protocol.NoticeKind
 import dev.leash.personal.core.protocol.ProjectEvent
 import dev.leash.personal.core.protocol.ProjectNote
 import dev.leash.personal.core.protocol.ProjectNoteKind
 import dev.leash.personal.core.protocol.ProjectTaskStatus
+import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.desktopModel
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.chat.AnswerView
@@ -64,10 +75,16 @@ import dev.leash.personal.ui.components.LocalChatVersion
 import dev.leash.personal.ui.components.LocalTranscript
 import dev.leash.personal.ui.components.Transcript
 import dev.leash.personal.ui.design.LocalReduceMotion
+import dev.leash.personal.ui.markdown.Block
 import dev.leash.personal.ui.markdown.LocalLinkMenu
 import dev.leash.personal.ui.markdown.LocalReturnFocus
+import dev.leash.personal.ui.markdown.MarkdownParser
+import dev.leash.personal.ui.markdown.TableColumns
 import java.awt.datatransfer.DataFlavor
+import java.io.File
 import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -99,12 +116,16 @@ class MessageSelectionTest {
     }
 
     /** A transcript over a text field that stands for the composer. */
-    private inner class Chat(items: List<DisplayItem>, val height: Int = 900, running: Boolean = false, motion: Boolean = false) {
+    private inner class Chat(
+        items: List<DisplayItem>, val height: Int = 900, running: Boolean = false, motion: Boolean = false,
+        translation: ThoughtTranslationBackend = UnsupportedThoughtTranslationBackend,
+    ) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
-        private val model = desktopModel(scope, InMemorySettingsStore(Settings()))
+        val model = desktopModel(scope, InMemorySettingsStore(Settings()), translation = translation)
+        private val shell = DesktopShell(model, scope, coldIgnition = false, workspaceConfig = File("build/no-workspace.json"))
         val clipboard = FakeClipboard()
         val opened = mutableListOf<String>()
-        val store = ChatStore("s-select").apply {
+        val store = ChatStore("s-select", model.thoughtTranslator).apply {
             loading = false
             attached = true
             items.forEach { d -> (d as? DisplayItem.User)?.let { entries.add(ChatEntry.Message(it.item)) } ?: (d as? DisplayItem.Answer)?.let { entries.add(ChatEntry.Message(it.item)) } }
@@ -125,6 +146,7 @@ class MessageSelectionTest {
         private fun Content(motion: Boolean) {
             DesktopTheme(dark = false) {
                 CompositionLocalProvider(
+                    LocalDesktopShell provides shell,
                     LocalAppModel provides model,
                     LocalChatVersion provides version,
                     LocalTranscript provides Transcript("claude", store.sessionId),
@@ -132,7 +154,7 @@ class MessageSelectionTest {
                     LocalClipboard provides clipboard,
                     LocalUriHandler provides object : UriHandler { override fun openUri(uri: String) { opened += uri } },
                     LocalOpenFile provides { opened += it },
-                    LocalLinkMenu provides DesktopLinkMenu(model, store),
+                    LocalLinkMenu provides DesktopLinkMenu({ store.sessionId }, { store.agent }),
                     LocalReturnFocus provides { composer.requestFocus() },
                 ) {
                     Column {
@@ -176,6 +198,15 @@ class MessageSelectionTest {
             // just inside the outer edges, so that the letters themselves are selected
             val o = n.positionInWindow
             o + Offset(a.left + 0.5f, a.center.y) to o + Offset(b.right - 0.5f, b.center.y)
+        }
+
+        /** The slanted parts of the text that has [text] in it. */
+        fun italics(text: String): List<String> = nodes().firstNotNullOf { n ->
+            val out = mutableListOf<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
+            val input = out.firstOrNull()?.layoutInput?.takeIf { text in it.text.text } ?: return@firstNotNullOf null
+            assertFalse("the whole text is slanted: ${input.text}", input.style.fontStyle == FontStyle.Italic)
+            input.text.spanStyles.filter { it.item.fontStyle == FontStyle.Italic }.sortedBy { it.start }.map { input.text.text.substring(it.start, it.end) }
         }
 
         fun start(text: String): Offset = assertNotNull("not on screen: $text", place(text)).let { place(text)!!.first }
@@ -244,11 +275,14 @@ class MessageSelectionTest {
     private fun answer(text: String, id: String = "a-1") = DisplayItem.Answer(MessageItem(MessageItem.Role.Agent, text, id))
     private fun user(text: String, id: String = "u-1") = DisplayItem.User(MessageItem(MessageItem.Role.User, text, id))
 
-    private fun chat(vararg items: DisplayItem, height: Int = 900, running: Boolean = false, motion: Boolean = false, block: suspend Chat.() -> Unit) =
+    private fun chat(
+        vararg items: DisplayItem, height: Int = 900, running: Boolean = false, motion: Boolean = false,
+        translation: ThoughtTranslationBackend = UnsupportedThoughtTranslationBackend, block: suspend Chat.() -> Unit,
+    ) =
         runBlocking(Dispatchers.Swing) {
             val was = Locale.getDefault()
             Locale.setDefault(Locale.US)
-            val chat = Chat(items.toList(), height, running, motion)
+            val chat = Chat(items.toList(), height, running, motion, translation)
             try {
                 chat.frames()
                 delay(50)
@@ -340,6 +374,10 @@ class MessageSelectionTest {
         assertNull("a click selects nothing", copy())
         // beside the text of the line nothing is a link
         click(end("for more.") + Offset(60f, 0f))
+        assertEquals(2, opened.size)
+        // a file's own menu
+        rightClick(middle("Main.kt"))
+        assertTrue(shows("Copy Path"))
         assertEquals(2, opened.size)
     }
 
@@ -446,6 +484,147 @@ class MessageSelectionTest {
         }
     }
 
+    @Test
+    fun aTableStreamsInCalmlyUnderASelectionAndIsCopiedWithTabs() {
+        val growing = MessageItem(MessageItem.Role.Agent, "Numbers:\n\n", "a-live")
+        val head = "| Case | What it does | Count |\n|---|---|---|\n| first | short text | 1 |\n"
+        chat(user("A question"), answer("A finished answer."), DisplayItem.Answer(growing), running = true, motion = true) {
+            val places = HashMap<String, Offset>()
+            suspend fun stream(text: String) {
+                for (piece in text.chunked(3)) {
+                    growing.text += piece
+                    version++
+                    frames(3)
+                    val corner = place("Case")?.first ?: continue
+                    for (cell in listOf("What it does", "Count", "first", "short text", "second one", "a longer text")) {
+                        val at = (place(cell)?.first ?: continue) - corner
+                        val before = places.getOrPut(cell) { at }
+                        assertTrue("$cell moved from $before to $at", (at - before).getDistance() < 1f)
+                    }
+                }
+                frames(40)
+            }
+            drag(start("finished"), end("answer"))
+            stream(head + "| second one | a longer text that says more about its case | 20 |\n")
+            assertTrue("rows were drawn while they streamed", "a longer text" in places)
+            assertEquals("the message above keeps its selection", "finished answer", copy())
+
+            val firstRow = MarkdownParser.parse(head).single() as Block.Table
+            val widths = TableColumns.of(firstRow).fit(READING_WIDTH.value)
+            assertEquals("columns as the plan set them by the first row", widths[0], start("What it does").x - start("Case").x, 2f)
+
+            // cells of the table itself, with one more row coming in below them
+            drag(start("first"), end("short text"))
+            stream("| third | 中文 | 300 |\n")
+            assertEquals("first\tshort text", copy())
+            running(false)
+            frames(40)
+            drag(start("Case"), end("300"))
+            assertEquals(
+                "Case\tWhat it does\tCount\nfirst\tshort text\t1\nsecond one\ta longer text that says more about its case\t20\nthird\t中文\t300",
+                copy(),
+            )
+        }
+    }
+
+    @Test
+    fun italicsWithChineseCodeAndALinkCopyAsPlainTextAndTheLinkOpens() = chat(
+        answer("先看 *这段 emphasis 文字* 和 *带 `code` 的 words*，再看 *[文档 docs](https://example.com/z)*。"),
+    ) {
+        drag(start("先看"), end("docs。"))
+        assertEquals("先看 这段 emphasis 文字 和 带 code 的 words，再看 文档 docs。", copy())
+        assertEquals("no drag may open a link", emptyList<String>(), opened)
+        assertEquals("only the English slants", listOf("emphasis", "words", "docs"), italics("先看"))
+        click(middle("文档 docs"))
+        assertEquals(listOf("https://example.com/z"), opened)
+        assertNull(copy())
+    }
+
+    /** Translates by [words] once [go] is complete. */
+    private class PlayedTranslation(private val words: Map<String, String>) : ThoughtTranslationBackend {
+        val go = CompletableDeferred<Unit>()
+        override suspend fun isModelDownloaded(targetLanguage: String) = TranslationAvailability.Installed
+        override suspend fun downloadModel(targetLanguage: String) = Unit
+        override suspend fun translate(text: String, targetLanguage: String): String {
+            go.await()
+            return words.getValue(text)
+        }
+    }
+
+    @Test
+    fun aTranslatedThoughtAndStepAreUprightInChineseAndCanBeSelected() {
+        val backend = PlayedTranslation(
+            mapOf(
+                "Let me check whether LEASHCODE0TOKEN handles nested folders before I change the layout." to "让我先检查 LEASHCODE0TOKEN 的 layout。",
+                "I should rename the parser class now." to "现在应该 rename 解析器类。",
+            ),
+        )
+        val thought = MessageItem(MessageItem.Role.Thought, "Let me check whether `SidebarRow` handles nested folders before I change the layout.", "t-1")
+        val step = MessageItem(MessageItem.Role.Thought, "I should rename the parser class now.", "t-2")
+        val steps = UUID.randomUUID()
+        chat(DisplayItem.Thought(thought), DisplayItem.Segment(StepSegment(steps, listOf(ChatEntry.Message(step)))), translation = backend) {
+            suspend fun settle() {
+                delay(100)
+                version++
+                frames(30)
+            }
+            store.agent = "agy"
+            store.expandedGroups = setOf(steps)
+            settle()
+            assertEquals(listOf("Let me check whether", "handles nested folders before I change the layout."), italics("Let me check").map { it.trim() })
+
+            model.setTranslateTargetLang("zh")
+            model.setTranslateThoughts(true)
+            settle()
+            // the text under a selection gives way to a shorter one
+            drag(start("nested"), end("the layout."))
+            assertEquals("nested folders before I change the layout.", copy())
+            backend.go.complete(Unit)
+            settle()
+            assertTrue("translated", shows("让我先检查") && shows("现在应该"))
+            copy()
+
+            assertEquals(listOf("layout"), italics("让我先检查").map { it.trim() })
+            assertEquals(listOf("rename"), italics("现在应该").map { it.trim() })
+            drag(start("先检查"), end("layout。"))
+            assertEquals("先检查 SidebarRow 的 layout。", copy())
+            drag(start("应该"), end("解析器"))
+            assertEquals("应该 rename 解析器", copy())
+            rightClick(middle("先检查"))
+            assertTrue("our menu", shows("Select text"))
+            click(middle("Copy"))
+            assertEquals("让我先检查 `SidebarRow` 的 layout。", clipboard.text)
+            frames(20)
+
+            // the switch in Settings brings the original back
+            model.setTranslateThoughts(false)
+            settle()
+            assertTrue(shows("Let me check") && shows("I should rename"))
+            assertEquals(listOf("I should rename the parser class now."), italics("I should rename"))
+            drag(start("I should"), end("parser"))
+            assertEquals("I should rename the parser", copy())
+        }
+    }
+
+    @Test
+    fun aCompactionDividerLeavesTheSelectionOfItsNeighboursAlone() {
+        val compaction = ContextCompaction(CompactionCause.Idle, System.currentTimeMillis(), 372_000L, 19_000L, "c-1")
+        val divider = DisplayItem.Notice(NoticeItem("info", NoticeKind.ContextCompacted, null, compaction))
+        chat(answer("The message above it."), divider, answer("The message below it.", "a-2")) {
+            drag(start("above"), end("above it."))
+            assertEquals("above it.", copy())
+            drag(start("above"), middle("372k"))
+            assertEquals("a drag onto the divider ends with the message", "above it.", copy())
+            click(middle("372k"))
+            assertNull("a click on it ends the selection", copy())
+            assertTrue(composerFocused)
+            drag(end("message below"), middle("372k"))
+            assertEquals("The message below", copy())
+            drag(start("below"), end("below it."))
+            assertEquals("below it.", copy())
+        }
+    }
+
     private fun Chat.running(on: Boolean) {
         store.running = on
         version++
@@ -503,7 +682,12 @@ class MessageSelectionTest {
     }
 
     @Test
-    fun thePointerIsAHandOverALinkAndAnIBeamOverText() = runBlocking(Dispatchers.Swing) {
+    fun thePointerIsAHandOverALinkAndAnIBeamOverText() {
+        pointerOver("[aaaaaaaaaaaaaaaaaaaa](https://example.com) bbbbbbbbbbbb")
+        pointerOver("*[aaaaa中文aaaaaaaaaaa](https://example.com) bbbbbbbbbbbb*")
+    }
+
+    private fun pointerOver(text: String) = runBlocking(Dispatchers.Swing) {
         var icon: PointerIcon = PointerIcon.Default
         val context = object : PlatformContext by PlatformContext.Empty() {
             override fun setPointerIcon(pointerIcon: PointerIcon) { icon = pointerIcon }
@@ -514,7 +698,7 @@ class MessageSelectionTest {
             scene.setContent {
                 DesktopTheme(dark = false) {
                     CompositionLocalProvider(LocalOpenFile provides {}, LocalReduceMotion provides true, LocalChatVersion provides 1L) {
-                        AnswerView(MessageItem(MessageItem.Role.Agent, "[aaaaaaaaaaaaaaaaaaaa](https://example.com) bbbbbbbbbbbb", "a-1"))
+                        AnswerView(MessageItem(MessageItem.Role.Agent, text, "a-1"))
                     }
                 }
             }

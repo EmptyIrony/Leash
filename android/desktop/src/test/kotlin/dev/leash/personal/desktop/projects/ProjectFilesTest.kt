@@ -4,17 +4,24 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.InspectorTab
 import dev.leash.personal.desktop.app.InspectorTarget
+import dev.leash.personal.desktop.notify.ToastContent
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
 import java.nio.file.Files
@@ -69,6 +76,58 @@ class ProjectFilesTest {
         shell.navigation.select("demo-refactor")
         frames()
         noInspector()
+    }
+
+    @Test fun aDragOverAFileLinkSelectsAndTheNextClickStillOpensIt() = page {
+        until("the chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
+        frames()
+        click(CHAT_X, CHAT_YS) { drafts.file != null }
+        val from = pointer
+        frames()
+        scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+        frames()
+        assertNull(drafts.file)
+
+        val to = from + Offset(40f, 0f)
+        move(to)
+        val before = line(from, to)
+        drag(from, to)
+        assertNull("the drag opened the file", drafts.file)
+        assertFalse("nothing was selected", before.contentEquals(line(from, to)))
+        click(from.x.toInt(), listOf(from.y.toInt())) { drafts.file != null }
+        assertEquals(fromCoordinator, drafts.file)
+        noInspector()
+    }
+
+    @Test fun aToastAndAWaitingRowOpenTheProjectAtItsTask() = page {
+        val projectShown = { dev.leash.personal.desktop.app.DesktopNavigation.projectId(shell.navigation.selection) }
+        suspend fun away() {
+            shell.navigation.select("demo-refactor")
+            drafts.openTaskId = null
+            frames()
+            assertNull(projectShown())
+        }
+        for ((session, task) in listOf(ProjectFileDemo.TASK to "t1", ProjectFileDemo.COORDINATOR to null)) {
+            away()
+            shell.model.open(ToastContent.target("leash://session?id=" + session))
+            frames()
+            assertEquals("p1", projectShown())
+            assertEquals(task, drafts.openTaskId)
+        }
+
+        // the task asks something: its conversation comes up in the list, and leads to the task as well
+        away()
+        val store = shell.model.store(ProjectFileDemo.TASK)
+        shell.model.attach(store)
+        until("the task's conversation") { store.attached && !store.loading }
+        shell.model.send(store, "Ask me some questions about the plan")
+        until("its question") { shell.model.state.value.pendingFor(ProjectFileDemo.TASK).isNotEmpty() }
+        frames(60)
+        val title = shell.model.state.value.sessions.first { it.id == ProjectFileDemo.TASK }.title!!
+        val row = checkNotNull(place(title)) { "no row says " + title }
+        click(row.x.toInt(), listOf(row.y.toInt())) { projectShown() != null }
+        assertEquals("p1", projectShown())
+        assertEquals("t1", drafts.openTaskId)
     }
 
     @Test fun aFileOnATasksPageIsReadThroughTheTasksConversation() = page {
@@ -144,10 +203,43 @@ class ProjectFilesTest {
             throw AssertionError("waited in vain for " + what)
         }
 
+        /** Where the mouse last was. */
+        var pointer = Offset.Zero
+            private set
+
+        suspend fun move(to: Offset, pressed: Boolean = false) {
+            pointer = to
+            scene.sendPointerEvent(PointerEventType.Move, to, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = pressed))
+            frames(1)
+        }
+
+        suspend fun drag(from: Offset, to: Offset) {
+            move(from)
+            scene.sendPointerEvent(PointerEventType.Press, from, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+            frames(1)
+            for (i in 1..5) move(from + (to - from) * (i / 5f), pressed = true)
+            scene.sendPointerEvent(PointerEventType.Release, to, timeMillis = t / 1_000_000L, buttons = PointerButtons(), button = PointerButton.Primary)
+            frames()
+        }
+
+        /** The picture's pixels between [from] and [to], a line high. */
+        fun line(from: Offset, to: Offset): IntArray {
+            val pixels = scene.render(t).toComposeImageBitmap().toPixelMap()
+            return (from.y.toInt() - 9..from.y.toInt() + 9).flatMap { y -> (from.x.toInt()..to.x.toInt()).map { x -> pixels[x, y].toArgb() } }.toIntArray()
+        }
+
+        /** The middle of the first text that is [text]. */
+        fun place(text: String): Offset? {
+            fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+            return scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
+                .firstOrNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }?.boundsInWindow?.center
+        }
+
         /** Clicks down the lines [ys] at [x] until [done]: where the line is exactly depends on the fonts here. */
         suspend fun click(x: Int, ys: Iterable<Int>, done: () -> Boolean) {
             for (y in ys) {
                 val at = Offset(x.toFloat(), y.toFloat())
+                pointer = at
                 scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = t / 1_000_000L)
                 frames(1)
                 scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
