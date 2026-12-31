@@ -110,7 +110,9 @@ final class MacLocalWorkspaceController {
             home: FileManager.default.homeDirectoryForCurrentUser.path,
             roots: config.allowedRoots.map(MacLocalWorkspaceConfig.expandTilde),
             mcpServers: config.enabled ? mcpSummaries : [],
-            skills: config.enabled ? enabledSkills.map(\.wire) : []
+            skills: config.enabled ? enabledSkills.map(\.wire) : [],
+            // the executor does not take the typed tool requests yet: the bridge tells the agent so instead of sending them
+            abilities: nil
         )
         model.sendWorkspaceAnnounce(frame)
     }

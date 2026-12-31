@@ -1,0 +1,5 @@
+{
+  "instructions": "claude",
+  "maxFileChars": 40000,
+  "maxChars": 100000
+}

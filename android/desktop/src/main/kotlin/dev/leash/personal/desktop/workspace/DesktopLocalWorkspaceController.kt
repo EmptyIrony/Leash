@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.workspace
 
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.protocol.WorkspaceAbility
 import dev.leash.personal.core.protocol.WorkspaceAnnounceFrame
 import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
@@ -58,10 +59,13 @@ class DesktopLocalWorkspaceController(
             model.onBridgeReadyForWorkspace = { announceCurrentState() }
             model.onWorkspaceRequest = { req -> handleRequest(req) }
             model.onWorkspaceCancel = { c -> executor.cancel(c.id) }
-            // Without the bridge nobody waits for the answers any more, and no cancel can arrive.
+            // Without the bridge nobody waits for the answers any more, and no cancel can arrive. Commands in the background
+            // go on: they have a time limit of their own, and the agent asks about them again when the bridge is back.
             scope.launch {
                 model.state.map { it.isConnected }.distinctUntilChanged().collect { connected -> if (!connected) stopRequests() }
             }
+            // Quitting the app ends them; without this they would go on without anyone who knows about them.
+            Runtime.getRuntime().addShutdownHook(Thread { executor.stopCommands() })
             refreshAll()
         }
     }
@@ -76,6 +80,7 @@ class DesktopLocalWorkspaceController(
         DesktopLocalWorkspaceConfig.save(next, configFile)
         _state.update { it.copy(config = next) }
         if (before.enabled && !next.enabled) switchedOff()
+        else if (before.permittedRoots != next.permittedRoots) scope.launch(Dispatchers.IO) { executor.stopCommandsOutside(next) }
         if (reloadRuntime) {
             refreshAll()
         } else {
@@ -100,6 +105,7 @@ class DesktopLocalWorkspaceController(
     private fun switchedOff() {
         refreshes.incrementAndGet()
         stopRequests()
+        scope.launch(Dispatchers.IO) { executor.stopCommands() }
         mcp.stop()
         _state.update { it.copy(mcpSummaries = emptyList(), reloading = false) }
     }
@@ -163,6 +169,7 @@ class DesktopLocalWorkspaceController(
             roots = cfg.permittedRoots.map(DesktopLocalWorkspaceConfig::expandHome),
             mcpServers = if (cfg.enabled) st.mcpSummaries else emptyList(),
             skills = if (cfg.enabled) st.enabledSkills.map { it.toWire() } else emptyList(),
+            abilities = listOf(WorkspaceAbility.Tools, WorkspaceAbility.BackgroundCommands, WorkspaceAbility.ProjectContext),
         )
         model.sendWorkspaceAnnounce(frame)
     }

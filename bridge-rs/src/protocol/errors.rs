@@ -107,6 +107,9 @@ pub enum CallFailure {
     /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
     /// changed.
     MergeConflict,
+    /// Projects: a command the task started still runs in its worktree (`command`): stop it or wait for it. Nothing was
+    /// changed.
+    CommandRunning,
     /// Desktop workspace peer is offline or disconnected.
     WorkspaceOffline,
 }
@@ -195,11 +198,14 @@ pub struct CallProblem {
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub io: Option<String>,
+    /// `commandRunning`: the command, its first 200 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 impl CallProblem {
     pub fn new(kind: CallFailure) -> Self {
-        CallProblem { kind, agent: None, agent_problem: None, holder: None, feature: None, rewind: None, size: None, limit: None, path: None, io: None }
+        CallProblem { kind, agent: None, agent_problem: None, holder: None, feature: None, rewind: None, size: None, limit: None, path: None, io: None, command: None }
     }
     pub fn agent(mut self, id: &str) -> Self { self.agent = Some(id.to_string()); self }
     pub fn unsupported(agent: &str, feature: AgentFeature) -> Self { CallProblem { feature: Some(feature), ..Self::new(CallFailure::Unsupported).agent(agent) } }

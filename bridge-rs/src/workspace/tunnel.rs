@@ -693,6 +693,7 @@ pub struct TunnelClient {
     shared: Arc<TunnelClientShared>,
     log: LogFn,
     supervisor: Mutex<Option<std::thread::JoinHandle<()>>>,
+    workspace: Arc<Workspace>,
 }
 
 impl TunnelClient {
@@ -706,13 +707,16 @@ impl TunnelClient {
         let shared = Arc::new(TunnelClientShared { closed: AtomicBool::new(false), sock: Mutex::new(None) });
         let (sup_shared, sup_log) = (shared.clone(), log.clone());
         let workspace = Arc::new(workspace);
+        let served = workspace.clone();
         let handle = std::thread::Builder::new().name("workspace-tunnel-client".into()).spawn(move || {
             supervisor_loop(workspace, sup_shared, &authority, &path, &token, &peer_id, &root_text, sup_log);
         }).map_err(|e| format!("cannot start the tunnel client thread: {}", e))?;
-        Ok(TunnelClient { root: root_path, shared, log, supervisor: Mutex::new(Some(handle)) })
+        Ok(TunnelClient { root: root_path, shared, log, supervisor: Mutex::new(Some(handle)), workspace: served })
     }
 
     pub fn root(&self) -> &Path { &self.root }
+    /// Stops every command that still runs, in the background too: this program is about to end.
+    pub fn stop_commands(&self) { self.workspace.stop_commands(); }
 
     pub fn close(&self) {
         self.shared.closed.store(true, Ordering::SeqCst);

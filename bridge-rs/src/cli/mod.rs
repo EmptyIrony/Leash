@@ -11,6 +11,7 @@ use std::sync::{Arc, OnceLock};
 
 mod pair;
 mod serve;
+pub(crate) use serve::wait_until_stopped;
 
 pub const USAGE: &str = "usage: leash-bridge [serve|doctor|pair|rotate|quota|bark [key|off|encrypt [key|off]]|add-claude [--fn f|prefix…] [--repo p --home h]|add-agy [command]|add-codex|remove-claude|remove-codex|workspace --root dir [--bind addr | --connect ws-url] [--id peer] [--token token]|version]";
 

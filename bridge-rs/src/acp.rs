@@ -313,6 +313,14 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
+    fn eventually(mut cond: impl FnMut() -> bool, what: &str) {
+        for _ in 0..200 {
+            if cond() { return; }
+            rt::sleep_ms(10);
+        }
+        panic!("timed out waiting for {}", what);
+    }
+
     #[test]
     fn call_notify_exit() {
         let (tx, rx) = mpsc::channel();
@@ -365,6 +373,7 @@ mod tests {
             }
         };
         assert_eq!(sig, Some(platform::SIGKILL));
-        assert!(!p.is_alive());
+        // `on_exit` notifies the sink before storing `alive = false`, so the flag can lag the event briefly.
+        eventually(|| !p.is_alive(), "process to clear alive after Exit");
     }
 }

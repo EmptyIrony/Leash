@@ -4,15 +4,21 @@ import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.protocol.FileChunk
 import dev.leash.personal.core.protocol.FileData
 import dev.leash.personal.core.protocol.FileText
+import dev.leash.personal.core.protocol.WorkspaceChangeResult
+import dev.leash.personal.core.protocol.WorkspaceEditArgs
 import dev.leash.personal.core.protocol.WorkspacePeerPlatform
 import dev.leash.personal.core.protocol.WorkspaceRequestKind
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
 import dev.leash.personal.core.protocol.WorkspaceResponseFrame
+import dev.leash.personal.core.protocol.WorkspaceToolKind
+import dev.leash.personal.core.protocol.WorkspaceToolPayload
+import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.toProtocolJson
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.charset.CharacterCodingException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -26,10 +32,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -40,16 +44,31 @@ import kotlinx.serialization.json.put
  * local MCP calls, `ReadSkill`, Inspector file ops (`Browse`, `ReadFile`, `ReadFileChunk`), and `!` shell
  * commands on this desktop PC.
  */
-class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.defaultBaseDir()) {
+class DesktopLocalWorkspaceExecutor(
+    worktreesBase: File = DesktopLocalWorktree.defaultBaseDir(),
+    private val commands: DesktopLocalCommands = DesktopLocalCommands(),
+) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val worktrees = DesktopLocalWorktree(worktreesBase)
+    private val worktrees = DesktopLocalWorktree(worktreesBase, commands::runningIn)
     private val jobs = DesktopLocalJobs()
     private val pathLocks = ConcurrentHashMap<Path, Any>()
+
+    private companion object {
+        const val MAX_EDIT_BYTES = 16L * 1024 * 1024
+    }
 
     /** Registers a request before its work starts, so that a cancel arriving in between is not lost. */
     fun open(req: WorkspaceRequestPush): DesktopLocalJobs.Job = jobs.open(req.id)
     fun cancel(id: String) = jobs.cancel(id)
     fun running(): List<DesktopLocalJobs.Job> = jobs.running()
+
+    /** Ends every command in the background. */
+    fun stopCommands() = commands.stopAll()
+    /** Ends those in a folder that `config` does not permit any more. */
+    fun stopCommandsOutside(config: DesktopLocalWorkspaceConfig) {
+        val roots = DesktopLocalRoots(config, worktrees)
+        commands.stopWhere { roots.validatedOrNull(it.toString()) == null }
+    }
 
     fun execute(
         req: WorkspaceRequestPush,
@@ -87,9 +106,7 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
                 }
                 WorkspaceRequestKind.WorkspaceTool -> {
                     val root = roots.validated(req.root)
-                    val tool = (payloadObj["tool"] as? JsonPrimitive)?.content ?: error("missing tool")
-                    val args = (payloadObj["arguments"] as? JsonObject) ?: JsonObject(emptyMap())
-                    textResultJson(runWorkspaceTool(job, tool, args, root, config.shellPreference))
+                    runWorkspaceTool(job, decodeResult(payloadObj, "workspace tool call"), root, config.shellPreference)
                 }
                 WorkspaceRequestKind.Browse -> {
                     val root = roots.validated(req.root)
@@ -109,6 +126,12 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
                     val cmd = (payloadObj["command"] as? JsonPrimitive)?.content.orEmpty()
                     runShellJson(job, cmd, root, 120_000L, config.shellPreference).toString()
                 }
+                WorkspaceRequestKind.ProjectContext -> {
+                    val root = roots.validated(req.root)
+                    val home = File(DesktopLocalWorkspaceConfig.homeDir()).toPath()
+                    DesktopLocalContext.gather(root, home, DesktopLocalShell.shell(config.shellPreference), decodeResult(payloadObj, "project context"))
+                        .toProtocolJson().toString()
+                }
                 WorkspaceRequestKind.Worktree -> {
                     // Once started, git runs to its end (its own limits apply): killed halfway it leaves locks and half a merge.
                     worktrees.execute(payloadObj, roots)
@@ -126,10 +149,12 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
 
     internal fun confinedPath(raw: String, root: Path, mustExist: Boolean): Path {
         if (raw.isEmpty() || '\u0000' in raw) error("invalid path")
-        val p = File(raw).toPath()
+        val p = File(nativeDrive(raw) ?: raw).toPath()
         val candidate = (if (p.isAbsolute) p else root.resolve(p)).normalize()
+        // \\server\share: only looking at such a path already sends this user's Windows sign-in there
+        if (isNetwork(candidate) && !isNetwork(root)) error("path '$raw' escapes workspace root")
         val resolved = if (mustExist) {
-            if (!Files.exists(candidate)) error("file not found: $raw")
+            if (!Files.exists(candidate)) error("File does not exist: $raw")
             candidate.toRealPath()
         } else {
             // Walk up from candidate itself (using NOFOLLOW_LINKS) to the deepest existing node so existing
@@ -153,6 +178,15 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
         }
         if (!resolved.startsWith(root)) error("path '$raw' escapes workspace root")
         return resolved
+    }
+
+    private fun isNetwork(path: Path): Boolean = path.root?.toString()?.startsWith("\\\\") == true
+
+    /** `/d/work` and `/cygdrive/d/work`, as Git Bash writes a Windows path. */
+    private fun nativeDrive(raw: String): String? {
+        if (DesktopLocalWorkspaceConfig.detectPlatform() != WorkspacePeerPlatform.Windows) return null
+        val (drive, rest) = Regex("/(?:cygdrive/)?([A-Za-z])(/.*)?").matchEntire(raw)?.destructured ?: return null
+        return "$drive:" + rest.ifEmpty { "/" }
     }
 
     private fun <T> withPathLock(path: Path, block: () -> T): T {
@@ -188,93 +222,85 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
 
     // MARK: - Workspace Tools
 
-    private fun runWorkspaceTool(job: DesktopLocalJobs.Job, tool: String, args: JsonObject, root: Path, shellPref: String): String {
-        return when (tool) {
-            "Read" -> {
-                val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
-                val offset = ((args["offset"] as? JsonPrimitive)?.intOrNull ?: 1).coerceAtLeast(1)
-                val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 2000).coerceIn(1, 2000)
-                DesktopLocalFileTools.read(confinedPath(p, root, mustExist = true).toFile(), p, offset, limit)
+    private fun runWorkspaceTool(job: DesktopLocalJobs.Job, call: WorkspaceToolPayload, root: Path, shellPref: String): String = when (call.tool) {
+        WorkspaceToolKind.Read -> given(call.read).let {
+            val file = commands.fileOf(call.conversation, it.filePath) ?: confinedPath(it.filePath, root, mustExist = true).toFile()
+            DesktopLocalFileTools.read(file, it)
+        }.toProtocolJson()
+        WorkspaceToolKind.Write -> given(call.write).let { write(it.filePath, it.content, root) }.toProtocolJson()
+        WorkspaceToolKind.Edit -> edit(given(call.edit), root).toProtocolJson()
+        WorkspaceToolKind.Glob -> given(call.glob).let { DesktopLocalFileTools.glob(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
+        WorkspaceToolKind.Grep -> given(call.grep).let { DesktopLocalFileTools.grep(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
+        WorkspaceToolKind.Bash -> given(call.bash).let {
+            if (it.background) commands.start(call.conversation, it, root, shellPref).toProtocolJson() else DesktopLocalShell.run(job, it, root, shellPref).toProtocolJson()
+        }
+        WorkspaceToolKind.CommandOutput -> commands.look(job, call.conversation, given(call.command)).toProtocolJson()
+        WorkspaceToolKind.StopCommand -> commands.stop(call.conversation, given(call.command)).toProtocolJson()
+    }.toString()
+
+    private fun <T : Any> given(args: T?): T = args ?: error("the call has no arguments")
+
+    private fun searchStart(path: String?, root: Path): Path = path?.let { confinedPath(it, root, mustExist = true) } ?: root
+
+    private fun write(raw: String, content: String, root: Path): WorkspaceChangeResult =
+        withPathLock(confinedPath(raw, root, mustExist = false)) {
+            // Re-resolve inside the lock to defeat concurrent symlink swaps.
+            val target = confinedPath(raw, root, mustExist = false)
+            if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) error("Cannot write to a directory: $raw")
+            val created = !Files.exists(target)
+            target.parent?.let { Files.createDirectories(it) }
+            atomicWriteBytes(confinedPath(raw, root, mustExist = false), content.toByteArray(Charsets.UTF_8))
+            WorkspaceChangeResult(created = created, replaced = 0)
+        }
+
+    private fun edit(args: WorkspaceEditArgs, root: Path): WorkspaceChangeResult {
+        val raw = args.filePath
+        if (args.oldString.isEmpty()) {
+            val target = confinedPath(raw, root, mustExist = false).toFile()
+            if (target.isDirectory || target.length() > 0) error("Cannot create new file - file already exists.")
+            return write(raw, args.newString, root)
+        }
+        return withPathLock(confinedPath(raw, root, mustExist = true)) {
+            val target = confinedPath(raw, root, mustExist = true)
+            if (Files.isDirectory(target)) error("Cannot edit directory as file: $raw")
+            if (Files.size(target) > MAX_EDIT_BYTES) error("Cannot edit $raw: file is too large (${Files.size(target)} bytes; limit $MAX_EDIT_BYTES bytes)")
+            val original = try {
+                Files.readString(target, Charsets.UTF_8)
+            } catch (_: CharacterCodingException) {
+                error("Cannot edit $raw: it is not UTF-8 text")
             }
-            "Write" -> {
-                val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
-                val content = (args["content"] as? JsonPrimitive)?.content.orEmpty()
-                val initial = confinedPath(p, root, mustExist = false)
-                withPathLock(initial) {
-                    // Re-resolve inside the lock to defeat concurrent symlink swaps.
-                    val target = confinedPath(p, root, mustExist = false)
-                    if (Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS)) error("cannot write to a directory: $p")
-                    target.parent?.let { Files.createDirectories(it) }
-                    val finalTarget = confinedPath(p, root, mustExist = false)
-                    val bytes = content.toByteArray(Charsets.UTF_8)
-                    atomicWriteBytes(finalTarget, bytes)
-                    "Wrote ${bytes.size} bytes to $p"
+            // Read shows a CRLF file's lines without the \r, so an edit written from that output says \n: such a break
+            // matches either kind, only the exact places are replaced, and the new text gets the file's own line ends.
+            val crlf = "\r\n" in original
+            val literal = Regex(Regex.escape(args.oldString))
+            val wanted = if (!crlf || literal.containsMatchIn(original)) literal else {
+                Regex(args.oldString.replace("\r\n", "\n").split('\n').joinToString("\\r?\\n") { Regex.escape(it) })
+            }
+            val places = wanted.findAll(original).map { it.range }.toList()
+            if (places.isEmpty()) error("String to replace not found in file.\nString: ${args.oldString}")
+            if (places.size > 1 && !args.replaceAll) {
+                error(
+                    "Found ${places.size} matches of the string to replace, but replace_all is false. To replace all occurrences, set replace_all to true. " +
+                        "To replace only one occurrence, please provide more context to uniquely identify the instance.\nString: ${args.oldString}",
+                )
+            }
+            val new = if (crlf) args.newString.replace("\r\n", "\n").replace("\n", "\r\n") else args.newString
+            val updated = buildString {
+                var from = 0
+                for (place in places) {
+                    append(original, from, place.first).append(new)
+                    from = place.last + 1
                 }
+                append(original, from, original.length)
             }
-            "Edit" -> {
-                val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
-                val oldStr = (args["old_string"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("old_string required")
-                val newStr = (args["new_string"] as? JsonPrimitive)?.content ?: error("new_string required")
-                val replaceAll = (args["replace_all"] as? JsonPrimitive)?.booleanOrNull ?: false
-                val initial = confinedPath(p, root, mustExist = true)
-                withPathLock(initial) {
-                    val target = confinedPath(p, root, mustExist = true)
-                    val original = Files.readString(target, Charsets.UTF_8)
-                    val usesCrlf = "\r\n" in original
-                    val effOld = if (usesCrlf && "\r\n" !in oldStr && '\n' in oldStr) oldStr.replace("\n", "\r\n") else oldStr
-                    val effNew = if (usesCrlf && "\r\n" !in newStr && '\n' in newStr) newStr.replace("\n", "\r\n") else newStr
-                    var count = 0
-                    var idx = original.indexOf(effOld)
-                    while (idx >= 0) {
-                        count++
-                        idx = original.indexOf(effOld, idx + effOld.length)
-                    }
-                    if (count == 0) error("old_string not found in $p")
-                    if (!replaceAll && count > 1) error("old_string matched $count times in $p; set replace_all or provide more context")
-                    val updated = if (replaceAll) original.replace(effOld, effNew) else original.replaceFirst(effOld, effNew)
-                    atomicWriteBytes(target, updated.toByteArray(Charsets.UTF_8))
-                    val n = if (replaceAll) count else 1
-                    "Updated $p ($n replacement${if (n > 1) "s" else ""})"
-                }
-            }
-            "Glob" -> {
-                val pattern = (args["pattern"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: "*"
-                val baseArg = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
-                val start = if (baseArg != null) confinedPath(baseArg, root, mustExist = true) else root
-                DesktopLocalFileTools.glob(start, root, pattern, job::check)
-            }
-            "Grep" -> {
-                val pattern = (args["pattern"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("pattern required")
-                val baseArg = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
-                val globPat = (args["glob"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
-                val start = if (baseArg != null) confinedPath(baseArg, root, mustExist = true) else root
-                DesktopLocalFileTools.grep(start, root, Regex(pattern), globPat, job::check)
-            }
-            "Bash" -> {
-                val cmd = (args["command"] as? JsonPrimitive)?.content.orEmpty()
-                val timeoutMs = ((args["timeout_ms"] as? JsonPrimitive)?.longOrNull ?: 120_000L).coerceIn(5_000L, 600_000L)
-                val r = runShellJson(job, cmd, root, timeoutMs, shellPref)
-                val stdout = (r["stdout"] as? JsonPrimitive)?.content.orEmpty()
-                val stderr = (r["stderr"] as? JsonPrimitive)?.content.orEmpty()
-                val code = (r["exitCode"] as? JsonPrimitive)?.intOrNull ?: 0
-                val sb = StringBuilder(stdout)
-                if (stderr.isNotEmpty()) {
-                    if (sb.isNotEmpty()) sb.append('\n')
-                    sb.append(stderr)
-                }
-                if (code != 0) {
-                    if (sb.isNotEmpty()) sb.append('\n')
-                    sb.append("[exit code ").append(code).append(']')
-                }
-                sb.toString().ifEmpty { "(no output)" }
-            }
-            else -> error("unknown workspace tool: $tool")
+            atomicWriteBytes(target, updated.toByteArray(Charsets.UTF_8))
+            WorkspaceChangeResult(created = false, replaced = places.size.toLong())
         }
     }
 
     private fun runShellJson(job: DesktopLocalJobs.Job, command: String, root: Path, timeoutMs: Long, shellPref: String): JsonObject {
         job.check()
-        val proc = ProcessBuilder(shellCommand(command, shellPref)).directory(root.toFile()).start()
+        val proc = ProcessBuilder(DesktopLocalShell.line(command, shellPref)).directory(root.toFile()).start()
         val tree = ProcessTree(proc)
         return job.during(tree::kill) {
             try {
@@ -298,40 +324,6 @@ class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.d
                 if (proc.isAlive) tree.kill()
             }
         }
-    }
-
-    private fun shellCommand(command: String, pref: String): List<String> {
-        val platform = DesktopLocalWorkspaceConfig.detectPlatform()
-        if (platform == WorkspacePeerPlatform.Windows) {
-            val psScript = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \$OutputEncoding=[Text.Encoding]::UTF8\n$command"
-            return when (pref) {
-                "git-bash" -> {
-                    val gitBash = findGitBash()
-                    if (gitBash != null) listOf(gitBash, "-lc", command) else listOf("cmd.exe", "/S", "/C", command)
-                }
-                "powershell" -> listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", psScript)
-                "cmd" -> listOf("cmd.exe", "/S", "/C", command)
-                else -> {
-                    val gitBash = findGitBash()
-                    if (gitBash != null) listOf(gitBash, "-lc", command)
-                    else listOf("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", psScript)
-                }
-            }
-        }
-        val sh = when (pref) {
-            "bash" -> "/bin/bash"
-            "zsh" -> "/bin/zsh"
-            else -> if (File("/bin/zsh").canExecute()) "/bin/zsh" else "/bin/bash"
-        }
-        return listOf(if (File(sh).canExecute()) sh else "/bin/sh", "-lc", command)
-    }
-
-    private fun findGitBash(): String? {
-        val candidates = listOf(
-            "C:\\Program Files\\Git\\bin\\bash.exe",
-            "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
-        )
-        return candidates.firstOrNull { File(it).isFile }
     }
 
     // MARK: - Inspector Browse & Read

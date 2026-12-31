@@ -7,9 +7,15 @@
 //! adds no dependency to `Cargo.toml`.
 
 use crate::crypto;
+use crate::ext::text_result;
 use crate::json::Value;
+use crate::protocol::{
+    to_value, WorkspaceBashArgs, WorkspaceBashResult, WorkspaceChangeResult, WorkspaceEditArgs, WorkspaceGlobArgs,
+    WorkspaceGlobResult, WorkspaceGrepArgs, WorkspaceGrepFile, WorkspaceGrepLine, WorkspaceGrepMode, WorkspaceGrepResult,
+    WorkspaceReadArgs, WorkspaceReadResult, WorkspaceToolKind, WorkspaceToolPayload, WorkspaceWriteArgs,
+};
 use crate::rt;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -21,11 +27,22 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub mod agentcfg;
+mod args;
+mod brief;
+pub(crate) mod cards;
 pub mod client;
+mod commands;
+mod context;
+mod gitstate;
 mod glob;
+mod inside;
+mod kept;
 pub mod peer;
 mod regex;
+mod render;
+mod schema;
 pub mod settings;
+mod subagents;
 pub mod ext;
 pub mod tunnel;
 #[cfg(test)]
@@ -46,6 +63,14 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Must not be `"workspace"` — Claude Code >= 2.1.128 reserves `"workspace"` and silently skips it (T1).
 pub const WORKSPACE_SERVER: &str = "leash_workspace";
 
+/// The key in a tools/call's `_meta` that tells `leash-bridge workspace` which conversation the call is from: its
+/// background commands belong to it.
+pub(super) const CONVERSATION_META: &str = "leash/conversation";
+
+/// The method that asks `leash-bridge workspace` for the project's context (a `WorkspaceContextArgs`, answered with
+/// `WorkspaceContext`). Not part of MCP, and not a tool: only the bridge asks.
+pub(super) const CONTEXT_METHOD: &str = "leash/context";
+
 mod server {
     use super::*;
 
@@ -58,6 +83,7 @@ mod server {
         token: String,
         root: PathBuf,
         closed: Arc<AtomicBool>,
+        workspace: Arc<Workspace>,
     }
 
     impl WorkspaceServer {
@@ -76,6 +102,7 @@ mod server {
             let ws = Arc::new(workspace);
             let token_arc = Arc::new(token.clone());
             let closed_thread = closed.clone();
+            let workspace = ws.clone();
             rt::spawn("workspace-mcp", move || {
                 for stream in listener.incoming() {
                     if closed_thread.load(Ordering::SeqCst) { break; }
@@ -85,13 +112,15 @@ mod server {
                     rt::spawn("workspace-http", move || serve_connection(&ws, &token, stream));
                 }
             });
-            Ok(WorkspaceServer { addr, url, token, root, closed })
+            Ok(WorkspaceServer { addr, url, token, root, closed, workspace })
         }
 
         pub fn addr(&self) -> std::net::SocketAddr { self.addr }
         pub fn url(&self) -> &str { &self.url }
         pub fn token(&self) -> &str { &self.token }
         pub fn root(&self) -> &Path { &self.root }
+        /// Stops every command that still runs, in the background too: this program is about to end.
+        pub fn stop_commands(&self) { self.workspace.stop_commands(); }
 
         pub fn close(&self) {
             self.closed.store(true, Ordering::SeqCst);
@@ -140,10 +169,6 @@ mod server {
         obj! { "jsonrpc" => "2.0", "id" => id, "result" => result }
     }
 
-    fn mcp_text(text: &str, is_error: bool) -> Value {
-        obj! { "content" => arr![obj! { "type" => "text", "text" => text }], "isError" => is_error }
-    }
-
     fn handle_message(ws: &Workspace, msg: &Value, extra_cancel: Option<&rt::Cancel>) -> Result<Option<Value>, (i16, Value)> {
         if !msg.is_object() { return Err((400, jsonrpc_error(Value::Null, -32600, "Invalid Request"))); }
         let Some(method) = msg.get("method").as_str() else {
@@ -172,7 +197,11 @@ mod server {
                 }
             }
             "ping" => Value::object(),
-            "tools/list" => obj! { "tools" => tool_definitions() },
+            "tools/list" => obj! { "tools" => schema::tool_definitions() },
+            CONTEXT_METHOD => match crate::protocol::from_value(&params) {
+                Ok(a) => to_value(&context::gather(ws.root(), Path::new(&crate::platform::home_dir()), &a)),
+                Err(e) => return Ok(Some(jsonrpc_error(id, -32602, &format!("Invalid params: {}", e)))),
+            },
             "tools/call" => {
                 let name = params.get("name").as_str().unwrap_or("");
                 if !Workspace::has_tool(name) {
@@ -184,9 +213,8 @@ mod server {
                     let c = cancel.clone();
                     ext.on_cancel(move || c.cancel());
                 }
-                match ws.invoke_with_cancel(name, &args, &cancel) {
-                    Some(Ok(text)) => mcp_text(&text, false),
-                    Some(Err(text)) => mcp_text(&text, true),
+                match ws.invoke_with_cancel(name, &args, params.at(&["_meta", CONVERSATION_META]).as_str(), &cancel) {
+                    Some(answer) => answer,
                     None => return Ok(Some(jsonrpc_error(id, -32602, &format!("Unknown tool: {}", name)))),
                 }
             }
@@ -250,23 +278,13 @@ mod server {
 
 // ---------------------------------------------------------------- workspace tools
 
-const MAX_READ_BYTES: usize = 128 * 1024;
 /// Largest file Read and Edit will load whole (Grep skips larger files and says so); keeps one
 /// oversized log from exhausting the bridge's memory.
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_GREP_BYTES: usize = 128 * 1024;
 /// Longest line Grep keeps for matching (the rest of a longer line is drained, not buffered).
 const MAX_GREP_LINE_BYTES: usize = 64 * 1024;
-const MAX_GLOB_BYTES: usize = 128 * 1024;
-const MAX_BASH_BYTES: usize = 128 * 1024;
-const DEFAULT_READ_LIMIT: usize = 500;
-const MAX_READ_LIMIT: usize = 2000;
-const DEFAULT_GLOB_LIMIT: usize = 500;
-const DEFAULT_GREP_LIMIT: usize = 200;
-const MAX_RESULT_LIMIT: usize = 2000;
-const DEFAULT_BASH_TIMEOUT_MS: u64 = 30_000;
-const MIN_BASH_TIMEOUT_MS: u64 = 100;
-const MAX_BASH_TIMEOUT_MS: u64 = 300_000;
+/// Longest line Grep shows.
+const MAX_SHOWN_LINE_CHARS: usize = 2000;
 /// Maximum wall-clock time a Glob or Grep walk/scan may run before returning a timeout error.
 const SEARCH_DEADLINE_MS: u64 = 30_000;
 
@@ -325,6 +343,7 @@ struct Workspace {
     root: PathBuf,
     locks: Arc<PathLocks>,
     inflight: Arc<Mutex<HashMap<String, rt::Cancel>>>,
+    commands: Arc<commands::Commands>,
 }
 
 impl Workspace {
@@ -332,7 +351,8 @@ impl Workspace {
         let canonical = fs::canonicalize(root.as_ref()).map_err(|e| format!("cannot open workspace root {}: {}", root.as_ref().display(), e))?;
         let metadata = fs::metadata(&canonical).map_err(|e| format!("cannot stat workspace root {}: {}", canonical.display(), e))?;
         if !metadata.is_dir() { return Err(format!("workspace root is not a directory: {}", canonical.display())); }
-        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()), inflight: Arc::new(Mutex::new(HashMap::new())) })
+        let commands_dir = Path::new(&crate::platform::home_dir()).join(".leash").join("commands");
+        Ok(Workspace { root: canonical, locks: Arc::new(PathLocks::default()), inflight: Arc::new(Mutex::new(HashMap::new())), commands: Arc::new(commands::Commands::new(commands_dir)) })
     }
 
     fn root(&self) -> &Path { &self.root }
@@ -349,31 +369,65 @@ impl Workspace {
         }
     }
 
+    fn stop_commands(&self) {
+        for c in lock(&self.inflight).values().cloned().collect::<Vec<_>>() { c.cancel(); }
+        self.commands.stop_all();
+    }
+
     fn instructions(&self) -> String {
         format!(
-            "Controls the remote workspace directory {} on the machine running leash-bridge. Use these workspace MCP tools (Read, Write, Edit, Glob, Grep, Bash) for files and shell commands there; paths are relative to that root. Bash runs as the bridge user's OS account with the workspace root as its working directory unless cwd is given.",
+            "Controls the remote workspace directory {} on the machine running leash-bridge. Use these workspace MCP tools (Read, Write, Edit, Glob, Grep, Bash) for files and shell commands there; paths are relative to that root, or absolute inside it. Bash runs as the bridge user's OS account, and each command starts in the workspace root.",
             self.root.display()
         )
     }
 
-    fn has_tool(name: &str) -> bool {
-        matches!(name, "Read" | "Write" | "Edit" | "Glob" | "Grep" | "Bash")
-    }
+    fn has_tool(name: &str) -> bool { args::kind_of(name).is_some() }
 
+    /// The answer in one text, as a test reads it.
     #[cfg(test)]
     fn invoke(&self, name: &str, args: &Value) -> Option<Result<String, String>> {
-        self.invoke_with_cancel(name, args, &rt::Cancel::new())
+        let r = self.invoke_with_cancel(name, args, Some("test"), &rt::Cancel::new())?;
+        let text = r.get("content").idx(0).get("text").str_or_empty().to_string();
+        Some(if r.get("isError").as_bool() == Some(true) { Err(text) } else { Ok(text) })
     }
 
-    fn invoke_with_cancel(&self, name: &str, args: &Value, cancel: &rt::Cancel) -> Option<Result<String, String>> {
-        Some(match name {
-            "Read" => self.read(args),
-            "Write" => self.write(args),
-            "Edit" => self.edit(args),
-            "Glob" => self.glob(args, cancel, Duration::from_millis(SEARCH_DEADLINE_MS)),
-            "Grep" => self.grep(args, cancel, Duration::from_millis(SEARCH_DEADLINE_MS)),
-            "Bash" => self.bash(args, cancel),
-            _ => return None,
+    /// Runs one tools/call of `conversation` as an agent wrote it; None for a tool that does not exist.
+    fn invoke_with_cancel(&self, name: &str, args: &Value, conversation: Option<&str>, cancel: &rt::Cancel) -> Option<Value> {
+        args::kind_of(name)?;
+        let answer = args::parse(name, args).and_then(|mut call| {
+            call.payload.conversation = conversation.map(String::from);
+            render::answer(&call, &self.run(&call.payload, cancel)?)
+        });
+        Some(answer.unwrap_or_else(|e| text_result(&e, true)))
+    }
+
+    /// Runs a checked call, answered the way a desktop app answers the bridge.
+    fn run(&self, p: &WorkspaceToolPayload, cancel: &rt::Cancel) -> Result<Value, String> {
+        fn given<T>(args: &Option<T>) -> Result<&T, String> { args.as_ref().ok_or_else(|| "the call has no arguments".to_string()) }
+        let search = Duration::from_millis(SEARCH_DEADLINE_MS);
+        let conversation = p.conversation.as_deref().unwrap_or_default();
+        Ok(match p.tool {
+            WorkspaceToolKind::Read => {
+                let a = given(&p.read)?;
+                let target = match self.commands.file_of(conversation, &a.file_path) { Some(f) => f, None => self.resolve(&a.file_path)? };
+                to_value(&self.read(&target, a)?)
+            }
+            WorkspaceToolKind::Write => to_value(&self.write(given(&p.write)?)?),
+            WorkspaceToolKind::Edit => to_value(&self.edit(given(&p.edit)?)?),
+            WorkspaceToolKind::Glob => to_value(&self.glob(given(&p.glob)?, cancel, search)?),
+            WorkspaceToolKind::Grep => to_value(&self.grep(given(&p.grep)?, cancel, search)?),
+            WorkspaceToolKind::Bash => {
+                let a = given(&p.bash)?;
+                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms)?) } else { to_value(&self.bash(a, cancel)?) }
+            }
+            WorkspaceToolKind::CommandOutput => {
+                let a = given(&p.command)?;
+                to_value(&self.commands.look(conversation, &a.id, a.wait_ms, a.max_bytes as usize, cancel)?)
+            }
+            WorkspaceToolKind::StopCommand => {
+                let a = given(&p.command)?;
+                to_value(&self.commands.stop(conversation, &a.id, a.max_bytes as usize)?)
+            }
         })
     }
 
@@ -383,7 +437,6 @@ impl Workspace {
         if input.is_empty() { return Err("path must not be empty".into()); }
         if input.contains('\0') { return Err("path must not contain a NUL byte".into()); }
         let path = Path::new(input);
-        if path.is_absolute() { return Err(format!("path must be relative to the workspace root: {}", input)); }
         let mut out = PathBuf::new();
         for component in path.components() {
             match component {
@@ -393,18 +446,42 @@ impl Workspace {
                     if !out.pop() { return Err(format!("path escapes workspace root: {}", input)); }
                 }
                 Component::RootDir | Component::Prefix(_) => {
-                    return Err(format!("path must be relative to the workspace root: {}", input));
+                    return Err(format!("path escapes workspace root: {}", input));
                 }
             }
         }
         Ok(out)
     }
 
-    /// Resolves a workspace-relative path, canonicalizing the nearest existing
-    /// ancestor and rejecting `..`, absolute paths, and symlink escapes.
+    /// Whether `path` names another computer (`\\server\share`). Only looking at such a path already sends this user's
+    /// Windows sign-in there.
+    fn is_network(path: &Path) -> bool {
+        matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..)))
+    }
+
+    /// Where `input` leads by its spelling alone: from the root, or absolute. Nothing is touched on disk.
+    fn locate(&self, input: &str) -> Result<PathBuf, String> {
+        let native = if cfg!(windows) { native_drive(input) } else { None };
+        let input = native.as_deref().unwrap_or(input);
+        let path = Path::new(input);
+        if !path.is_absolute() || input.contains('\0') { return Ok(self.root.join(Self::normalize_relative(input)?)); }
+        let escapes = || format!("path escapes workspace root: {}", input);
+        if Self::is_network(path) && !Self::is_network(&self.root) { return Err(escapes()); }
+        let mut out = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => if !out.pop() { return Err(escapes()); },
+                other => out.push(other.as_os_str()),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolves a path relative to the root or absolute, canonicalizing the nearest existing
+    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink.
     fn resolve(&self, input: &str) -> Result<PathBuf, String> {
-        let rel = Self::normalize_relative(input)?;
-        let candidate = self.root.join(rel);
+        let candidate = self.locate(input)?;
         let mut probe = candidate.clone();
         let mut missing: Vec<std::ffi::OsString> = Vec::new();
         loop {
@@ -445,8 +522,9 @@ impl Workspace {
         parts.join("/")
     }
 
-    fn is_skipped_dir(name: &OsStr) -> bool {
-        name.to_str().is_some_and(|s| s.eq_ignore_ascii_case(".git") || s.eq_ignore_ascii_case("target") || s.eq_ignore_ascii_case("node_modules"))
+    /// Folders of files nobody wrote, left out of a search unless its pattern (`asked`) names them.
+    fn is_skipped_dir(name: &OsStr, asked: &str) -> bool {
+        name.to_str().is_some_and(|s| [".git", "target", "node_modules"].iter().any(|d| s.eq_ignore_ascii_case(d)) && !asked.contains(s))
     }
 
     fn check_search_budget(cancel: &rt::Cancel, deadline: Instant) -> Result<(), String> {
@@ -455,7 +533,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn walk_files(&self, base: &Path, out: &mut Vec<PathBuf>, cancel: &rt::Cancel, deadline: Instant) -> Result<(), String> {
+    fn walk_files(&self, base: &Path, asked: &str, out: &mut Vec<PathBuf>, cancel: &rt::Cancel, deadline: Instant) -> Result<(), String> {
         Self::check_search_budget(cancel, deadline)?;
         let metadata = fs::metadata(base).map_err(|e| format!("cannot stat {}: {}", base.display(), e))?;
         if metadata.is_file() { out.push(base.to_path_buf()); return Ok(()); }
@@ -473,7 +551,7 @@ impl Workspace {
                 if file_type.is_symlink() { continue; } // never follow symlinks while walking
                 let path = entry.path();
                 if file_type.is_dir() {
-                    if Self::is_skipped_dir(&entry.file_name()) { continue; }
+                    if Self::is_skipped_dir(&entry.file_name(), asked) { continue; }
                     stack.push(path);
                 } else if file_type.is_file() {
                     out.push(path);
@@ -483,36 +561,7 @@ impl Workspace {
         Ok(())
     }
 
-    // ---------- argument helpers ----------
-
-    fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
-        args.get(key).as_str().ok_or_else(|| format!("missing or invalid string argument '{}'", key))
-    }
-
-    fn non_empty_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
-        let s = Self::string_arg(args, key)?;
-        if s.is_empty() { return Err(format!("argument '{}' must not be empty", key)); }
-        Ok(s)
-    }
-
-    fn optional_path<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
-        match args.get(key) {
-            Value::Null => Ok("."),
-            Value::String(s) if !s.is_empty() => Ok(s),
-            Value::String(_) => Err(format!("argument '{}' must not be empty", key)),
-            _ => Err(format!("argument '{}' must be a string", key)),
-        }
-    }
-
-    fn int_arg(args: &Value, key: &str, default: u64, min: u64, max: u64) -> Result<u64, String> {
-        let value = args.get(key);
-        if value.is_null() { return Ok(default); }
-        let n = value.as_f64().ok_or_else(|| format!("argument '{}' must be a number", key))?;
-        if !n.is_finite() || n.fract() != 0.0 || n < min as f64 || n > max as f64 {
-            return Err(format!("argument '{}' must be an integer between {} and {}", key, min, max));
-        }
-        Ok(n as u64)
-    }
+    // ---------- file helpers ----------
 
     fn decode_text(bytes: &[u8], display: &str) -> Result<String, String> {
         if bytes.iter().take(8192).any(|&b| b == 0) {
@@ -647,18 +696,16 @@ impl Workspace {
         Ok(Some(truncated))
     }
 
-    fn read(&self, args: &Value) -> Result<String, String> {
-        let input = Self::non_empty_arg(args, "path")?;
-        let target = self.resolve(input)?;
-        let metadata = fs::metadata(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
-        if metadata.is_dir() { return Err(format!("Cannot read directory as file: {}", input)); }
+    fn read(&self, target: &Path, a: &WorkspaceReadArgs) -> Result<WorkspaceReadResult, String> {
+        let input = a.file_path.as_str();
+        let metadata = fs::metadata(target).map_err(|e| missing_or(input, &e, "read"))?;
+        if metadata.is_dir() { return Err(format!("{} is a directory, not a file. Use Glob, or ls through Bash, to see what is in it.", input)); }
         if !metadata.is_file() { return Err(format!("Cannot read {}: not a regular file", input)); }
         if metadata.len() > MAX_FILE_BYTES as u64 {
-            return Err(format!("File is too large to read ({} bytes; limit {} bytes)", metadata.len(), MAX_FILE_BYTES));
+            return Err(format!("File is too large to read ({} bytes; limit {} bytes). Use Grep, or a command that prints a part of it.", metadata.len(), MAX_FILE_BYTES));
         }
-        let offset = Self::int_arg(args, "offset", 1, 1, 100_000_000)? as usize;
-        let limit = Self::int_arg(args, "limit", DEFAULT_READ_LIMIT as u64, 1, MAX_READ_LIMIT as u64)? as usize;
-        let mut file = fs::File::open(&target).map_err(|e| format!("cannot read {}: {}", input, e))?;
+        let max_bytes = a.max_bytes as usize;
+        let mut file = fs::File::open(target).map_err(|e| format!("cannot read {}: {}", input, e))?;
         // binary check on the first 8192 bytes, then stream the rest line by line (never loading the whole file)
         let mut prefix = Vec::with_capacity(8192);
         let mut chunk = [0u8; 8192];
@@ -668,92 +715,59 @@ impl Workspace {
             if n == 0 { break; }
             prefix.extend_from_slice(&chunk[..n]);
         }
-        if prefix.iter().any(|&b| b == 0) { return Err(format!("Refusing to read binary file: {}", input)); }
+        if prefix.contains(&0) { return Err(format!("Refusing to read binary file: {}", input)); }
         let mut reader = BufReader::with_capacity(8192, std::io::Cursor::new(prefix).chain(file));
         let mut total_bytes: u64 = 0;
-        let mut line_no: usize = 0;
-        let mut out = String::new();
-        let mut shown = 0usize;
-        let mut more_lines = false;
-        let mut stopped_at: Option<usize> = None;
+        let mut line_no: u64 = 0;
+        let mut out = WorkspaceReadResult { text: String::new(), lines: 0, total_lines: None, more: false, image: None };
         let mut line: Vec<u8> = Vec::new();
         loop {
-            let got = Self::read_line_bounded(&mut reader, &mut line, MAX_READ_BYTES, &mut total_bytes, MAX_FILE_BYTES as u64)
+            let got = Self::read_line_bounded(&mut reader, &mut line, max_bytes, &mut total_bytes, MAX_FILE_BYTES as u64)
                 .map_err(|e| format!("cannot read {}: {}", input, e))?;
-            let Some(line_truncated) = got else { break; };
+            let Some(line_truncated) = got else {
+                out.total_lines = Some(line_no);
+                break;
+            };
             line_no += 1;
-            if line_no < offset { continue; }
-            // Check truncation before UTF-8 decoding: a multi-byte UTF-8 character cut at MAX_READ_BYTES
-            // is still a valid UTF-8 file, just one whose line exceeded the output byte cap.
-            if line_truncated {
-                stopped_at = Some(line_no);
+            if line_no < a.offset { continue; }
+            // Truncation comes before decoding: a character cut at the limit does not make the file invalid.
+            if out.lines >= a.limit || line_truncated || out.text.len() + line.len() + 1 > max_bytes {
+                out.more = true;
                 break;
             }
             let text = std::str::from_utf8(&line).map_err(|_| format!("File is not valid UTF-8 text: {}", input))?;
-            let formatted = format!("{}\t{}", line_no, text);
-            if out.len() + formatted.len() + 1 > MAX_READ_BYTES {
-                stopped_at = Some(line_no);
-                break;
-            }
-            if shown > 0 { out.push('\n'); }
-            out.push_str(&formatted);
-            shown += 1;
-            if shown >= limit {
-                // peek one more line so a file that ends right at `limit` is not reported as truncated
-                let more = Self::read_line_bounded(&mut reader, &mut line, MAX_READ_BYTES, &mut total_bytes, MAX_FILE_BYTES as u64)
-                    .map_err(|e| format!("cannot read {}: {}", input, e))?;
-                more_lines = more.is_some();
-                break;
-            }
-        }
-        let note = if let Some(before) = stopped_at {
-            if shown == 0 {
-                Some(format!("[truncated: output byte cap reached before line {}]", before))
-            } else {
-                Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
-            }
-        } else if more_lines {
-            Some(format!("[truncated: showed lines {}-{}; more lines follow]", offset, offset.saturating_add(shown).saturating_sub(1)))
-        } else if shown == 0 && offset > line_no && line_no > 0 {
-            Some(format!("[truncated: offset {} is past the last line ({})]", offset, line_no))
-        } else {
-            None
-        };
-        if let Some(note) = note {
-            if !out.is_empty() { out.push('\n'); }
-            out.push_str(&note);
+            if out.lines > 0 { out.text.push('\n'); }
+            out.text.push_str(text);
+            out.lines += 1;
         }
         Ok(out)
     }
 
-    fn write(&self, args: &Value) -> Result<String, String> {
-        let input = Self::non_empty_arg(args, "path")?;
-        let content = Self::string_arg(args, "content")?;
+    fn write(&self, a: &WorkspaceWriteArgs) -> Result<WorkspaceChangeResult, String> {
+        let input = a.file_path.as_str();
         let initial = self.resolve(input)?;
         self.locks.with_lock(&initial, || {
             // Re-resolve inside the lock so a concurrent symlink swap between initial resolve and I/O is caught.
             let target = self.resolve(input)?;
-            if let Ok(metadata) = fs::metadata(&target) {
-                if metadata.is_dir() { return Err(format!("Cannot write to a directory: {}", input)); }
-            }
+            let before = fs::metadata(&target);
+            if before.as_ref().is_ok_and(|m| m.is_dir()) { return Err(format!("Cannot write to a directory: {}", input)); }
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("cannot create parent directory for {}: {}", input, e))?;
             }
             let target = self.resolve(input)?;
-            let note = Self::atomic_write(&target, content.as_bytes())?;
-            Ok(format!("Wrote {} bytes to {}{}", content.len(), self.rel_string(&target), note.map(|n| format!(" ({})", n)).unwrap_or_default()))
+            let warning = Self::atomic_write(&target, a.content.as_bytes())?;
+            Ok(WorkspaceChangeResult { created: before.is_err(), replaced: 0, warning })
         })
     }
 
-    /// Finds `needle` in `haystack` where every `\n` in `needle` matches either `\n` or `\r\n` in `haystack`
-    /// (so an Edit written from `Read`'s LF output matches a CRLF file). Returns (match count, first byte range).
-    fn find_newline_flexible(haystack: &str, needle: &str) -> (usize, Option<(usize, usize)>) {
+    /// The places of `needle` in `haystack`, where every `\n` in `needle` matches either `\n` or `\r\n` in `haystack`
+    /// (so an Edit written from `Read`'s LF output matches a CRLF file).
+    fn find_newline_flexible(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
         let hb = haystack.as_bytes();
         let nb = needle.as_bytes();
         let (n, m) = (hb.len(), nb.len());
-        if m == 0 { return (0, None); }
-        let mut count = 0usize;
-        let mut first = None;
+        let mut places = Vec::new();
+        if m == 0 { return places; }
         let mut i = 0usize;
         while i < n {
             let starts = hb[i] == nb[0] || (nb[0] == b'\n' && hb[i] == b'\r' && i + 1 < n && hb[i + 1] == b'\n');
@@ -773,25 +787,23 @@ impl Workspace {
                     }
                 }
                 if ni == m {
-                    count += 1;
-                    if first.is_none() { first = Some((i, hi)); }
+                    places.push((i, hi));
                     i = hi.max(i + 1);
                     continue;
                 }
             }
             i += 1;
         }
-        (count, first)
+        places
     }
 
-    fn edit(&self, args: &Value) -> Result<String, String> {
-        let input = Self::non_empty_arg(args, "path")?;
-        let old_string = Self::non_empty_arg(args, "old_string")?;
-        let new_string = Self::string_arg(args, "new_string")?;
+    fn edit(&self, a: &WorkspaceEditArgs) -> Result<WorkspaceChangeResult, String> {
+        let input = a.file_path.as_str();
+        if a.old_string.is_empty() { return self.create_by_edit(a); }
         let initial = self.resolve(input)?;
         self.locks.with_lock(&initial, || {
             let target = self.resolve(input)?;
-            let metadata = fs::metadata(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
+            let metadata = fs::metadata(&target).map_err(|e| missing_or(input, &e, "edit"))?;
             if metadata.is_dir() { return Err(format!("Cannot edit directory as file: {}", input)); }
             if !metadata.is_file() { return Err(format!("Cannot edit {}: not a regular file", input)); }
             if metadata.len() > MAX_FILE_BYTES as u64 {
@@ -799,113 +811,93 @@ impl Workspace {
             }
             let raw = fs::read(&target).map_err(|e| format!("cannot edit {}: {}", input, e))?;
             let original = Self::decode_text(&raw, input)?;
-            let exact = original.matches(old_string).count();
-            let (line, updated) = if exact == 1 {
-                let pos = original.find(old_string).unwrap_or(0);
-                let line = 1 + original[..pos].matches('\n').count();
-                // Keep CRLF consistent when replacing a single-line match with multi-line LF text.
-                let replacement = if original.contains("\r\n") && new_string.contains('\n') && !new_string.contains("\r\n") {
-                    std::borrow::Cow::Owned(new_string.replace('\n', "\r\n"))
-                } else {
-                    std::borrow::Cow::Borrowed(new_string)
-                };
-                (line, original.replacen(old_string, &replacement, 1))
-            } else if exact == 0 && old_string.contains('\n') && !old_string.contains("\r\n") && original.contains("\r\n") {
-                // Read shows a CRLF file's lines without the \r, so multi-line edits written from that output
-                // use \n. Match newline-flexibly and replace only the exact byte range, keeping every other
-                // CRLF in the file untouched; the replacement text gets this file's \r\n line endings.
-                match Self::find_newline_flexible(&original, old_string) {
-                    (0, _) => return Err(format!("old_string not found in {}", input)),
-                    (1, Some((start, end))) => {
-                        let line = 1 + original[..start].matches('\n').count();
-                        let new_crlf = new_string.replace("\r\n", "\n").replace('\n', "\r\n");
-                        let mut updated = String::with_capacity(original.len() + new_crlf.len());
-                        updated.push_str(&original[..start]);
-                        updated.push_str(&new_crlf);
-                        updated.push_str(&original[end..]);
-                        (line, updated)
-                    }
-                    (n, _) => return Err(format!("old_string matched {} times in {}; provide more surrounding context so it is unique", n, input)),
-                }
-            } else if exact > 1 {
-                return Err(format!("old_string matched {} times in {}; provide more surrounding context so it is unique", exact, input));
+            // Read shows a CRLF file's lines without the \r, so an edit written from that output says \n: such a break
+            // matches either kind, only the exact places are replaced, and the new text gets the file's own line ends.
+            let crlf = original.contains("\r\n");
+            let places: Vec<(usize, usize)> = if original.contains(&a.old_string) || !crlf || a.old_string.contains("\r\n") {
+                original.match_indices(&a.old_string).map(|(i, s)| (i, i + s.len())).collect()
             } else {
-                return Err(format!("old_string not found in {}", input));
+                Self::find_newline_flexible(&original, &a.old_string)
             };
-            let note = Self::atomic_write(&target, updated.as_bytes())?;
-            Ok(format!("Edited {} (line {}){}", self.rel_string(&target), line, note.map(|n| format!(" ({})", n)).unwrap_or_default()))
+            if places.is_empty() { return Err(format!("String to replace not found in file.\nString: {}", a.old_string)); }
+            if places.len() > 1 && !a.replace_all {
+                return Err(format!("Found {} matches of the string to replace, but replace_all is false. To replace all occurrences, set replace_all to true. To replace only one occurrence, please provide more context to uniquely identify the instance.\nString: {}", places.len(), a.old_string));
+            }
+            let new = if crlf { a.new_string.replace("\r\n", "\n").replace('\n', "\r\n") } else { a.new_string.clone() };
+            let mut updated = String::with_capacity(original.len() + new.len());
+            let mut from = 0;
+            for (start, end) in &places {
+                updated.push_str(&original[from..*start]);
+                updated.push_str(&new);
+                from = *end;
+            }
+            updated.push_str(&original[from..]);
+            let warning = Self::atomic_write(&target, updated.as_bytes())?;
+            Ok(WorkspaceChangeResult { created: false, replaced: places.len() as u64, warning })
         })
     }
 
-    fn glob(&self, args: &Value, cancel: &rt::Cancel, budget: Duration) -> Result<String, String> {
-        let deadline = Instant::now() + budget;
-        Self::check_search_budget(cancel, deadline)?;
-        let pattern = Self::non_empty_arg(args, "pattern")?;
-        let compiled = glob::CompiledGlob::new(pattern).map_err(|e| format!("invalid glob '{}': {}", pattern, e))?;
-        let base_arg = Self::optional_path(args, "path")?;
-        let base = self.resolve(base_arg)?;
-        let metadata = fs::metadata(&base).map_err(|e| format!("cannot stat {}: {}", base_arg, e))?;
-        if !metadata.is_dir() { return Err(format!("Glob base path is not a directory: {}", base_arg)); }
-        let limit = Self::int_arg(args, "limit", DEFAULT_GLOB_LIMIT as u64, 1, MAX_RESULT_LIMIT as u64)? as usize;
-        let mut files = Vec::new();
-        self.walk_files(&base, &mut files, cancel, deadline)?;
-        let mut matches = Vec::new();
-        for file in files {
-            Self::check_search_budget(cancel, deadline)?;
-            let rel_base = Self::rel_to(&base, &file);
-            if rel_base.is_empty() { continue; }
-            if compiled.matches(&rel_base) {
-                matches.push(self.rel_string(&file));
-            }
-        }
-        matches.sort();
-        let total = matches.len();
-        let mut out: Vec<String> = Vec::new();
-        let mut bytes = 0usize;
-        let mut truncated = false;
-        for (i, rel) in matches.into_iter().enumerate() {
-            if i >= limit || bytes + rel.len() + 1 > MAX_GLOB_BYTES { truncated = true; break; }
-            bytes += rel.len() + 1;
-            out.push(rel);
-        }
-        if truncated { out.push(format!("[truncated: showed {} of {} matches]", out.len(), total)); }
-        Ok(out.join("\n"))
+    /// An Edit without an `old_string` creates the file, as Claude Code's does.
+    fn create_by_edit(&self, a: &WorkspaceEditArgs) -> Result<WorkspaceChangeResult, String> {
+        let target = self.resolve(&a.file_path)?;
+        if fs::metadata(&target).is_ok_and(|m| m.len() > 0 || m.is_dir()) { return Err("Cannot create new file - file already exists.".into()); }
+        self.write(&WorkspaceWriteArgs { file_path: a.file_path.clone(), content: a.new_string.clone() })
     }
 
-    fn grep(&self, args: &Value, cancel: &rt::Cancel, budget: Duration) -> Result<String, String> {
+    /// The files under `base` that the search asks for, each with its path from there.
+    fn searched(&self, base: &Path, asked: &str, cancel: &rt::Cancel, deadline: Instant, keep: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
+        let mut files = Vec::new();
+        self.walk_files(base, asked, &mut files, cancel, deadline)?;
+        let mut kept = Vec::new();
+        for file in files {
+            Self::check_search_budget(cancel, deadline)?;
+            let rel = Self::rel_to(base, &file);
+            // the base is a file itself: it was asked for by name
+            if rel.is_empty() || keep(&rel) { kept.push(file); }
+        }
+        Ok(kept)
+    }
+
+    fn newest_first(files: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut dated: Vec<_> = files.into_iter().map(|f| (fs::metadata(&f).and_then(|m| m.modified()).ok(), f)).collect();
+        dated.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        dated.into_iter().map(|(_, f)| f).collect()
+    }
+
+    fn glob(&self, a: &WorkspaceGlobArgs, cancel: &rt::Cancel, budget: Duration) -> Result<WorkspaceGlobResult, String> {
         let deadline = Instant::now() + budget;
         Self::check_search_budget(cancel, deadline)?;
-        let pattern = Self::non_empty_arg(args, "pattern")?;
-        let case_insensitive = args.get("case_insensitive").as_bool().unwrap_or(false);
-        let re = regex::Regex::new(pattern, case_insensitive).map_err(|e| format!("invalid regex '{}': {}", pattern, e))?;
-        let base_arg = Self::optional_path(args, "path")?;
+        let filter = FileFilter::new(std::slice::from_ref(&a.pattern))?;
+        let base_arg = a.path.as_deref().unwrap_or(".");
         let base = self.resolve(base_arg)?;
-        let metadata = fs::metadata(&base).map_err(|e| format!("cannot stat {}: {}", base_arg, e))?;
-        let base_is_dir = metadata.is_dir();
-        if !base_is_dir && !metadata.is_file() { return Err(format!("not a regular file or directory: {}", base_arg)); }
-        let filter = match args.get("glob") {
-            Value::Null => None,
-            Value::String(s) if !s.is_empty() => Some((s.as_str(), glob::CompiledGlob::new(s).map_err(|e| format!("invalid glob '{}': {}", s, e))?)),
-            Value::String(_) => return Err("argument 'glob' must not be empty".into()),
-            _ => return Err("argument 'glob' must be a string".into()),
-        };
-        let limit = Self::int_arg(args, "limit", DEFAULT_GREP_LIMIT as u64, 1, MAX_RESULT_LIMIT as u64)? as usize;
-        let mut files = Vec::new();
-        self.walk_files(&base, &mut files, cancel, deadline)?;
-        files.sort();
-        let mut hits: Vec<String> = Vec::new();
-        let mut total_bytes = 0usize;
-        let mut truncated = false;
-        let mut skipped_large = 0usize;
-        'files: for file in files {
+        let metadata = fs::metadata(&base).map_err(|e| missing_or(base_arg, &e, "search"))?;
+        if !metadata.is_dir() { return Err(format!("Path is not a directory: {}", base_arg)); }
+        let found = Self::newest_first(self.searched(&base, &a.pattern, cancel, deadline, |rel| filter.takes(rel))?);
+        let limit = a.limit as usize;
+        Ok(WorkspaceGlobResult { files: found.iter().take(limit).map(|f| self.rel_string(f)).collect(), more: found.len() > limit, unfinished: false })
+    }
+
+    fn grep(&self, a: &WorkspaceGrepArgs, cancel: &rt::Cancel, budget: Duration) -> Result<WorkspaceGrepResult, String> {
+        let deadline = Instant::now() + budget;
+        Self::check_search_budget(cancel, deadline)?;
+        if a.multiline || a.only_matching {
+            return Err("This workspace runs in leash-bridge workspace, whose Grep has neither `multiline` nor `-o`. Search line by line, or use a command through Bash.".into());
+        }
+        let re = regex::Regex::new(&a.pattern, a.ignore_case).map_err(|e| format!("invalid regex '{}': {}", a.pattern, e))?;
+        let base_arg = a.path.as_deref().unwrap_or(".");
+        let base = self.resolve(base_arg)?;
+        let metadata = fs::metadata(&base).map_err(|e| missing_or(base_arg, &e, "search"))?;
+        if !metadata.is_dir() && !metadata.is_file() { return Err(format!("not a regular file or directory: {}", base_arg)); }
+        let filter = FileFilter::new(&a.globs)?;
+        let content = a.mode == WorkspaceGrepMode::Content;
+        let mut files = self.searched(&base, &a.globs.join(" "), cancel, deadline, |rel| filter.takes(rel))?;
+        if a.mode == WorkspaceGrepMode::Files { files = Self::newest_first(files); } else { files.sort(); }
+        let mut out = WorkspaceGrepResult { lines: vec![], files: vec![], more: false, too_large: 0, unfinished: false };
+        let mut page = Page { skip: a.skip, left: if a.limit == 0 { u64::MAX } else { a.limit }, bytes_left: a.max_bytes as usize };
+        for file in files {
             Self::check_search_budget(cancel, deadline)?;
-            if let Some((raw, ref compiled)) = filter {
-                let rel_base = Self::rel_to(&base, &file);
-                let target = if raw.contains('/') { rel_base } else { file.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string() };
-                if !compiled.matches(&target) { continue; }
-            }
             let Ok(meta) = fs::metadata(&file) else { continue };
-            if meta.len() > MAX_FILE_BYTES as u64 { skipped_large += 1; continue; }
+            if meta.len() > MAX_FILE_BYTES as u64 { out.too_large += 1; continue; }
             let Ok(mut f) = fs::File::open(&file) else { continue };
             // binary check on the first 8192 bytes, then stream the file line by line
             let mut prefix = Vec::with_capacity(8192);
@@ -916,57 +908,121 @@ impl Workspace {
                 if n == 0 { break; }
                 prefix.extend_from_slice(&buf[..n]);
             }
-            if prefix.iter().any(|&b| b == 0) { continue; }
+            if prefix.contains(&0) { continue; }
             let mut reader = BufReader::with_capacity(8192, std::io::Cursor::new(prefix).chain(f));
             let mut total_read: u64 = 0;
             let mut line: Vec<u8> = Vec::new();
-            let rel_root = self.rel_string(&file);
-            let mut index = 0usize;
-            loop {
+            let name = self.rel_string(&file);
+            let mut index = 0u64;
+            let mut count = 0u64;
+            // lines that may turn out to stand before a match, and how many after the last match are still to show
+            let mut before: VecDeque<(u64, String)> = VecDeque::new();
+            let mut after = 0u64;
+            // Err: the file grew past the limit or cannot be read further; stop this file, keep going with the next
+            while let Ok(Some(cut)) = Self::read_line_bounded(&mut reader, &mut line, MAX_GREP_LINE_BYTES, &mut total_read, MAX_FILE_BYTES as u64) {
                 Self::check_search_budget(cancel, deadline)?;
-                let got = match Self::read_line_bounded(&mut reader, &mut line, MAX_GREP_LINE_BYTES, &mut total_read, MAX_FILE_BYTES as u64) {
-                    Ok(g) => g,
-                    Err(_) => break, // file grew past the limit or a read error: stop this file, keep going
-                };
-                let Some(line_truncated) = got else { break };
                 index += 1;
                 let text = String::from_utf8_lossy(&line);
-                if !re.is_match_checked(&text, || Self::check_search_budget(cancel, deadline))? { continue; }
-                let entry = if line_truncated { format!("{}:{}:{} …[line truncated]", rel_root, index, text) } else { format!("{}:{}:{}", rel_root, index, text) };
-                if hits.len() >= limit || total_bytes + entry.len() + 1 > MAX_GREP_BYTES {
-                    truncated = true;
-                    break 'files;
+                let matched = re.is_match_checked(&text, || Self::check_search_budget(cancel, deadline))?;
+                if matched { count += 1; }
+                if matched && a.mode == WorkspaceGrepMode::Files { break; }
+                if !content { continue; }
+                if !matched && after == 0 {
+                    if a.before > 0 {
+                        if before.len() as u64 >= a.before { before.pop_front(); }
+                        before.push_back((index, shown_line(&text, cut)));
+                    }
+                    continue;
                 }
-                total_bytes += entry.len() + 1;
-                hits.push(entry);
+                let mut show = |line: u64, text: String, matched: bool| {
+                    let fits = page.take(name.len() + text.len() + 8);
+                    if fits == Fit::Yes { out.lines.push(WorkspaceGrepLine { file: name.clone(), line, text, matched }); }
+                    fits != Fit::Full
+                };
+                let room = before.drain(..).all(|(n, t)| show(n, t, false)) && show(index, shown_line(&text, cut), matched);
+                if !room { out.more = true; return Ok(out); }
+                after = if matched { a.after } else { after - 1 };
+            }
+            if content || count == 0 { continue; }
+            match page.take(name.len() + 8) {
+                Fit::Yes => out.files.push(WorkspaceGrepFile { file: name, count }),
+                Fit::Skipped => {}
+                Fit::Full => { out.more = true; return Ok(out); }
             }
         }
-        if truncated { hits.push(format!("[truncated: showed {} lines]", hits.len().min(limit))); }
-        if skipped_large > 0 { hits.push(format!("[skipped {} file(s) larger than {} MiB]", skipped_large, MAX_FILE_BYTES / (1024 * 1024))); }
-        Ok(hits.join("\n"))
+        Ok(out)
     }
 
-    fn bash(&self, args: &Value, cancel: &rt::Cancel) -> Result<String, String> {
-        if cancel.is_cancelled() { return Err("cancelled: true".into()); }
-        let command = Self::non_empty_arg(args, "command")?;
-        let cwd_arg = Self::optional_path(args, "cwd")?;
-        let cwd = self.resolve(cwd_arg)?;
-        let metadata = fs::metadata(&cwd).map_err(|e| format!("cannot stat Bash cwd {}: {}", cwd_arg, e))?;
-        if !metadata.is_dir() { return Err(format!("Bash cwd is not a directory: {}", cwd_arg)); }
-        let timeout_ms = Self::int_arg(args, "timeout_ms", DEFAULT_BASH_TIMEOUT_MS, MIN_BASH_TIMEOUT_MS, MAX_BASH_TIMEOUT_MS)?;
-        let run = run_shell(command, &cwd, timeout_ms, cancel)?;
-        let mut parts = vec![format!("exitCode: {}", run.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "null".into()))];
-        if run.timed_out { parts.push("timedOut: true".into()); }
-        if run.cancelled { parts.push("cancelled: true".into()); }
-        for note in &run.notes { parts.push(format!("note: {}", note)); }
-        if !run.stdout.is_empty() { parts.push(format!("stdout:\n{}", run.stdout)); }
-        if !run.stderr.is_empty() { parts.push(format!("stderr:\n{}", run.stderr)); }
-        let text = parts.join("\n");
-        if run.timed_out || run.cancelled || run.exit_code != Some(0) { Err(text) } else { Ok(text) }
+    fn bash(&self, a: &WorkspaceBashArgs, cancel: &rt::Cancel) -> Result<WorkspaceBashResult, String> {
+        if cancel.is_cancelled() { return Err("cancelled".into()); }
+        let run = run_shell(&a.command, &self.root, a.timeout_ms, a.max_bytes as usize, cancel)?;
+        if run.cancelled { return Err("cancelled".into()); }
+        let mut result = run.output.into_result(run.exit_code, run.timed_out);
+        for note in &run.notes { result.output.push_str(&format!("\n[{}]", note)); }
+        Ok(result)
     }
 }
 
-struct ShellRun { stdout: String, stderr: String, exit_code: Option<i32>, timed_out: bool, cancelled: bool, notes: Vec<String> }
+/// `/d/work` and `/cygdrive/d/work`, as Git Bash writes a Windows path: `d:/work`.
+fn native_drive(input: &str) -> Option<String> {
+    let rest = input.strip_prefix("/cygdrive/").or_else(|| input.strip_prefix('/'))?;
+    let mut chars = rest.chars();
+    let drive = chars.next().filter(|c| c.is_ascii_alphabetic())?;
+    let tail = chars.as_str();
+    (tail.is_empty() || tail.starts_with('/')).then(|| format!("{}:{}", drive, if tail.is_empty() { "/" } else { tail }))
+}
+
+fn missing_or(input: &str, e: &std::io::Error, verb: &str) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound { format!("File does not exist: {}", input) } else { format!("cannot {} {}: {}", verb, input, e) }
+}
+
+fn shown_line(text: &str, cut: bool) -> String {
+    let mut out: String = text.chars().take(MAX_SHOWN_LINE_CHARS).collect();
+    if cut || out.len() < text.len() { out.push_str(" …[line truncated]"); }
+    out
+}
+
+/// Which files a search takes: one of the patterns must fit, and none of those with a `!` before them. A pattern without
+/// a `/` is about the name alone, as ripgrep has it.
+struct FileFilter { take: Vec<(bool, glob::CompiledGlob)>, leave: Vec<(bool, glob::CompiledGlob)> }
+
+impl FileFilter {
+    fn new(globs: &[String]) -> Result<FileFilter, String> {
+        let mut f = FileFilter { take: vec![], leave: vec![] };
+        for g in globs {
+            let g = g.replace('\\', "/");
+            let (list, pattern) = match g.strip_prefix('!') { Some(p) => (&mut f.leave, p), None => (&mut f.take, g.as_str()) };
+            let pattern = pattern.strip_prefix("./").or_else(|| pattern.strip_prefix('/')).unwrap_or(pattern);
+            let compiled = glob::CompiledGlob::new(pattern).map_err(|e| format!("invalid glob '{}': {}", pattern, e))?;
+            list.push((pattern.contains('/'), compiled));
+        }
+        Ok(f)
+    }
+
+    fn takes(&self, rel: &str) -> bool {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        let fits = |list: &[(bool, glob::CompiledGlob)]| list.iter().any(|(whole, g)| g.matches(if *whole { rel } else { name }));
+        (self.take.is_empty() || fits(&self.take)) && !fits(&self.leave)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fit { Yes, Skipped, Full }
+
+/// The part of a Grep's entries that is asked for and fits.
+struct Page { skip: u64, left: u64, bytes_left: usize }
+
+impl Page {
+    fn take(&mut self, bytes: usize) -> Fit {
+        if self.skip > 0 { self.skip -= 1; return Fit::Skipped; }
+        if self.left == 0 || bytes > self.bytes_left { return Fit::Full; }
+        self.left -= 1;
+        self.bytes_left -= bytes;
+        Fit::Yes
+    }
+}
+
+struct ShellRun { output: Captured, exit_code: Option<i32>, timed_out: bool, cancelled: bool, notes: Vec<String> }
 
 /// How long to wait for a timed-out shell to exit after the kill request (never an unbounded wait).
 const REAP_AFTER_KILL_MS: u64 = 2_000;
@@ -974,28 +1030,60 @@ const REAP_AFTER_KILL_MS: u64 = 2_000;
 #[cfg(windows)]
 const KILL_TOOL_TIMEOUT_MS: u64 = 1_500;
 
-struct CappedRead { bytes: Vec<u8>, truncated: bool }
+/// The start and the end of what a command wrote, at most `cap` bytes in all.
+#[derive(Clone)]
+struct Captured { cap: usize, head: Vec<u8>, tail: VecDeque<u8>, total: u64 }
 
-/// Reads `reader` on its own thread up to `cap` bytes (keeping draining after the cap so the child never blocks on a
-/// full pipe). The buffer is shared so a still-running reader can be read without joining it forever.
-fn read_capped<R: Read + Send + 'static>(mut reader: R, cap: usize) -> (Arc<Mutex<CappedRead>>, std::thread::JoinHandle<()>) {
-    let shared = Arc::new(Mutex::new(CappedRead { bytes: Vec::new(), truncated: false }));
+impl Captured {
+    fn new(cap: usize) -> Captured { Captured { cap, head: Vec::new(), tail: VecDeque::new(), total: 0 } }
+
+    fn add(&mut self, mut bytes: &[u8]) {
+        self.total += bytes.len() as u64;
+        let first = self.cap / 2;
+        if self.head.len() < first {
+            let take = (first - self.head.len()).min(bytes.len());
+            self.head.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+        }
+        self.tail.extend(bytes);
+        let over = self.tail.len().saturating_sub(self.cap - first);
+        self.tail.drain(..over);
+    }
+
+    fn into_result(self, exit_code: Option<i32>, timed_out: bool) -> WorkspaceBashResult {
+        let kept = (self.head.len() + self.tail.len()) as u64;
+        let (mut head, mut tail) = (self.head, Vec::from(self.tail));
+        if kept == self.total {
+            head.append(&mut tail);
+            return WorkspaceBashResult { output: String::from_utf8_lossy(&head).into_owned(), tail: None, left_out: 0, exit_code, timed_out };
+        }
+        // a character cut in two at either end of the gap is left out whole
+        let whole = match std::str::from_utf8(&head) { Err(e) if e.error_len().is_none() => e.valid_up_to(), _ => head.len() };
+        head.truncate(whole);
+        let torn = tail.iter().take(3).take_while(|b| **b & 0xC0 == 0x80).count();
+        tail.drain(..torn);
+        WorkspaceBashResult {
+            left_out: self.total - (head.len() + tail.len()) as u64,
+            output: String::from_utf8_lossy(&head).into_owned(),
+            tail: Some(String::from_utf8_lossy(&tail).into_owned()),
+            exit_code,
+            timed_out,
+        }
+    }
+}
+
+/// Reads `reader` on its own thread to its end, keeping at most `cap` bytes (so the child never blocks on a full pipe).
+/// The buffer is shared so a still-running reader can be read without joining it forever.
+fn read_captured<R: Read + Send + 'static>(mut reader: R, cap: usize) -> (Arc<Mutex<Captured>>, std::thread::JoinHandle<()>) {
+    let shared = Arc::new(Mutex::new(Captured::new(cap)));
     let out = shared.clone();
     let handle = std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) => {
-                    let mut g = out.lock().unwrap();
-                    if g.bytes.len() < cap {
-                        let take = (cap - g.bytes.len()).min(n);
-                        g.bytes.extend_from_slice(&buf[..take]);
-                        if take < n { g.truncated = true; }
-                    } else {
-                        g.truncated = true;
-                    }
-                }
+                Ok(n) => lock(&out).add(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => break,
             }
         }
@@ -1004,21 +1092,12 @@ fn read_capped<R: Read + Send + 'static>(mut reader: R, cap: usize) -> (Arc<Mute
 }
 
 /// Waits up to `grace_ms` for the reader thread to finish, then takes what it has. A background process the shell
-/// left behind can keep the pipe open after the shell exits; the thread is then detached and its output marked
-/// truncated instead of hanging the whole call.
-fn finish_reader(shared: &Arc<Mutex<CappedRead>>, handle: std::thread::JoinHandle<()>, grace_ms: u64) -> CappedRead {
+/// left behind can keep the pipe open after the shell exits; the thread is then detached instead of hanging the whole call.
+fn finish_reader(shared: &Arc<Mutex<Captured>>, handle: std::thread::JoinHandle<()>, grace_ms: u64) -> Captured {
     let start = Instant::now();
     while !handle.is_finished() && start.elapsed() < Duration::from_millis(grace_ms) { rt::sleep_ms(5); }
-    let finished = handle.is_finished();
-    if finished { let _ = handle.join(); }
-    let g = shared.lock().unwrap();
-    CappedRead { bytes: g.bytes.clone(), truncated: g.truncated || !finished }
-}
-
-fn capped_text(capped: CappedRead, label: &str) -> String {
-    let mut text = String::from_utf8_lossy(&capped.bytes).into_owned();
-    if capped.truncated { text.push_str(&format!("\n...[{} truncated]", label)); }
-    text
+    if handle.is_finished() { let _ = handle.join(); }
+    lock(shared).clone()
 }
 
 #[cfg(windows)]
@@ -1109,17 +1188,77 @@ fn is_workspace_env_key(key: &std::ffi::OsStr) -> bool {
     is_workspace_env_key_mode(key, cfg!(windows))
 }
 
-fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) -> Result<ShellRun, String> {
-    run_shell_with_extra_env(command, cwd, timeout_ms, cancel, &[])
+fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, max_bytes: usize, cancel: &rt::Cancel) -> Result<ShellRun, String> {
+    run_shell_with_extra_env(command, cwd, timeout_ms, max_bytes, cancel, &[])
 }
 
 fn run_shell_with_extra_env(
     command: &str,
     cwd: &Path,
     timeout_ms: u64,
+    max_bytes: usize,
     cancel: &rt::Cancel,
     extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)],
 ) -> Result<ShellRun, String> {
+    let (reader, mut child) = spawn_shell(command, cwd, extra_env)?;
+    let (shared, thread) = read_captured(reader, max_bytes);
+    let end = wait_for_end(&mut child, timeout_ms, cancel, 10)?;
+    Ok(ShellRun { output: finish_reader(&shared, thread, 1000), exit_code: end.exit_code(), timed_out: end.timed_out, cancelled: end.cancelled, notes: end.notes })
+}
+
+/// How a command ended. `notes` say what went wrong while it was stopped.
+struct End { status: Option<std::process::ExitStatus>, timed_out: bool, cancelled: bool, notes: Vec<String> }
+
+impl End {
+    /// None for a command that was stopped.
+    fn exit_code(&self) -> Option<i32> { if self.timed_out || self.cancelled { None } else { self.status.and_then(|s| s.code()) } }
+}
+
+/// Waits for `child`, looking every `every_ms`, and stops it with all it started at its time limit or on `cancel`.
+fn wait_for_end(child: &mut Child, timeout_ms: u64, cancel: &rt::Cancel, every_ms: u64) -> Result<End, String> {
+    let start = Instant::now();
+    let mut timed_out = false;
+    let mut cancelled = false;
+    let mut notes: Vec<String> = Vec::new();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                let hit_cancel = cancel.is_cancelled();
+                let hit_timeout = !hit_cancel && start.elapsed() >= Duration::from_millis(timeout_ms);
+                if hit_cancel || hit_timeout {
+                    if hit_cancel { cancelled = true; } else { timed_out = true; }
+                    notes.extend(kill_process_tree(child));
+                    match wait_exit_bounded(child, REAP_AFTER_KILL_MS) {
+                        Ok(Some(status)) => break Some(status),
+                        Ok(None) => {
+                            notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS));
+                            break None;
+                        }
+                        Err(e) => {
+                            notes.push(format!("could not check the shell process after the kill request: {}", e));
+                            break None;
+                        }
+                    }
+                }
+                rt::sleep_ms(every_ms);
+            }
+            Err(e) => {
+                notes.extend(kill_process_tree(child));
+                match wait_exit_bounded(child, REAP_AFTER_KILL_MS) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS)),
+                    Err(we) => notes.push(format!("could not check the shell process after the kill request: {}", we)),
+                }
+                return Err(format!("failed to wait for command: {}{}", e, if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) }));
+            }
+        }
+    };
+    Ok(End { status, timed_out, cancelled, notes })
+}
+
+/// Starts `command` in the workspace's shell. Its stdout and stderr come out of one pipe, in the order they are written.
+fn spawn_shell(command: &str, cwd: &Path, extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)]) -> Result<(std::io::PipeReader, Child), String> {
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
@@ -1151,166 +1290,12 @@ fn run_shell_with_extra_env(
             cmd.env(k, v);
         }
     }
-    cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
-    let stdout = child.stdout.take().ok_or_else(|| "failed to capture stdout".to_string())?;
-    let stderr = child.stderr.take().ok_or_else(|| "failed to capture stderr".to_string())?;
-    let (stdout_shared, stdout_thread) = read_capped(stdout, MAX_BASH_BYTES);
-    let (stderr_shared, stderr_thread) = read_capped(stderr, MAX_BASH_BYTES);
-    let start = Instant::now();
-    let mut timed_out = false;
-    let mut cancelled = false;
-    let mut notes: Vec<String> = Vec::new();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {
-                let hit_cancel = cancel.is_cancelled();
-                let hit_timeout = !hit_cancel && start.elapsed() >= Duration::from_millis(timeout_ms);
-                if hit_cancel || hit_timeout {
-                    if hit_cancel { cancelled = true; } else { timed_out = true; }
-                    notes.extend(kill_process_tree(&mut child));
-                    match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
-                        Ok(Some(status)) => break Some(status),
-                        Ok(None) => {
-                            notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS));
-                            break None;
-                        }
-                        Err(e) => {
-                            notes.push(format!("could not check the shell process after the kill request: {}", e));
-                            break None;
-                        }
-                    }
-                }
-                rt::sleep_ms(10);
-            }
-            Err(e) => {
-                notes.extend(kill_process_tree(&mut child));
-                match wait_exit_bounded(&mut child, REAP_AFTER_KILL_MS) {
-                    Ok(Some(_)) => {}
-                    Ok(None) => notes.push(format!("the shell process did not exit within {} ms after the kill request", REAP_AFTER_KILL_MS)),
-                    Err(we) => notes.push(format!("could not check the shell process after the kill request: {}", we)),
-                }
-                return Err(format!("failed to wait for command: {}{}", e, if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) }));
-            }
-        }
-    };
-    let stdout = finish_reader(&stdout_shared, stdout_thread, 1000);
-    let stderr = finish_reader(&stderr_shared, stderr_thread, 1000);
-    Ok(ShellRun {
-        stdout: capped_text(stdout, "stdout"),
-        stderr: capped_text(stderr, "stderr"),
-        exit_code: if timed_out || cancelled { None } else { status.and_then(|s| s.code()) },
-        timed_out,
-        cancelled,
-        notes,
-    })
-}
-
-// ---------------------------------------------------------------- tool schemas
-
-pub(super) fn default_tool_definitions() -> Vec<Value> { tool_definitions() }
-
-fn tool_definitions() -> Vec<Value> {
-    vec![
-        obj! {
-            "name" => "Read",
-            "title" => "Read workspace file",
-            "description" => "Read a UTF-8 text file within the workspace with 1-based line numbers.",
-            "inputSchema" => obj! {
-                "type" => "object",
-                "properties" => obj! {
-                    "path" => obj! { "type" => "string", "description" => "File path relative to the workspace root" },
-                    "offset" => obj! { "type" => "integer", "minimum" => 1, "description" => "1-based starting line number (default 1)" },
-                    "limit" => obj! { "type" => "integer", "minimum" => 1, "maximum" => 2000, "description" => "Maximum number of lines to return (default 500)" }
-                },
-                "required" => arr!["path"],
-                "additionalProperties" => false
-            },
-            "annotations" => obj! { "readOnlyHint" => true, "idempotentHint" => true }
-        },
-        obj! {
-            "name" => "Write",
-            "title" => "Write workspace file",
-            "description" => "Create or overwrite a UTF-8 file inside the workspace, creating parent directories as needed.",
-            "inputSchema" => obj! {
-                "type" => "object",
-                "properties" => obj! {
-                    "path" => obj! { "type" => "string", "description" => "File path relative to the workspace root" },
-                    "content" => obj! { "type" => "string", "description" => "Full UTF-8 file contents to write" }
-                },
-                "required" => arr!["path", "content"],
-                "additionalProperties" => false
-            },
-            "annotations" => obj! { "readOnlyHint" => false, "destructiveHint" => true }
-        },
-        obj! {
-            "name" => "Edit",
-            "title" => "Edit workspace file",
-            "description" => "Replace one exact, unique occurrence of old_string with new_string in a UTF-8 workspace file.",
-            "inputSchema" => obj! {
-                "type" => "object",
-                "properties" => obj! {
-                    "path" => obj! { "type" => "string", "description" => "File path relative to the workspace root" },
-                    "old_string" => obj! { "type" => "string", "description" => "Exact substring to replace; must occur exactly once" },
-                    "new_string" => obj! { "type" => "string", "description" => "Replacement substring" }
-                },
-                "required" => arr!["path", "old_string", "new_string"],
-                "additionalProperties" => false
-            },
-            "annotations" => obj! { "readOnlyHint" => false, "destructiveHint" => true }
-        },
-        obj! {
-            "name" => "Glob",
-            "title" => "Find workspace files",
-            "description" => "Find files matching a glob pattern inside the workspace. Skipped by default: .git, target, node_modules; symlinks are not followed.",
-            "inputSchema" => obj! {
-                "type" => "object",
-                "properties" => obj! {
-                    "pattern" => obj! { "type" => "string", "description" => "Glob pattern relative to path, e.g. **/*.rs or src/*.ts" },
-                    "path" => obj! { "type" => "string", "description" => "Optional subdirectory relative to the workspace root (default .)" },
-                    "limit" => obj! { "type" => "integer", "minimum" => 1, "maximum" => 2000, "description" => "Maximum number of paths to return (default 500)" }
-                },
-                "required" => arr!["pattern"],
-                "additionalProperties" => false
-            },
-            "annotations" => obj! { "readOnlyHint" => true, "idempotentHint" => true }
-        },
-        obj! {
-            "name" => "Grep",
-            "title" => "Search workspace files",
-            "description" => "Search text files inside the workspace with a small regular expression (literals, ., ^, $, \\b, \\B, *, +, ?, {m,n}, (...), |, [classes], \\d \\w \\s). Returns path:line:text.",
-            "inputSchema" => obj! {
-                "type" => "object",
-                "properties" => obj! {
-                    "pattern" => obj! { "type" => "string", "description" => "Regular expression to search for within each line" },
-                    "path" => obj! { "type" => "string", "description" => "Optional file or directory relative to the workspace root (default .)" },
-                    "glob" => obj! { "type" => "string", "description" => "Optional file glob filter; without / it matches basenames, with / it matches paths relative to path" },
-                    "case_insensitive" => obj! { "type" => "boolean", "description" => "Case-insensitive search (default false)" },
-                    "limit" => obj! { "type" => "integer", "minimum" => 1, "maximum" => 2000, "description" => "Maximum number of matching lines to return (default 200)" }
-                },
-                "required" => arr!["pattern"],
-                "additionalProperties" => false
-            },
-            "annotations" => obj! { "readOnlyHint" => true }
-        },
-        obj! {
-            "name" => "Bash",
-            "title" => "Run workspace shell command",
-            "description" => "Execute a shell command in the workspace (sh -c on Unix, cmd /S /C on Windows). Truncates stdout/stderr at 128 KiB and reports the exit code.",
-            "inputSchema" => obj! {
-                "type" => "object",
-                "properties" => obj! {
-                    "command" => obj! { "type" => "string", "description" => "Shell command to execute" },
-                    "cwd" => obj! { "type" => "string", "description" => "Working directory relative to the workspace root (default .)" },
-                    "timeout_ms" => obj! { "type" => "integer", "minimum" => 100, "maximum" => 300000, "description" => "Execution timeout in milliseconds (default 30000)" }
-                },
-                "required" => arr!["command"],
-                "additionalProperties" => false
-            },
-            "annotations" => obj! { "readOnlyHint" => false, "destructiveHint" => true }
-        },
-    ]
+    let (reader, writer) = std::io::pipe().map_err(|e| format!("failed to capture the output: {}", e))?;
+    let second = writer.try_clone().map_err(|e| format!("failed to capture the output: {}", e))?;
+    cmd.current_dir(cwd).stdin(Stdio::null()).stdout(writer).stderr(second);
+    let child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
+    // `cmd` holds the pipe's writing ends: they close with it here, so the reading ends when the command's do
+    Ok((reader, child))
 }
 
 // ---------------------------------------------------------------- CLI
@@ -1419,7 +1404,9 @@ pub fn cli_main(args: &[String]) -> i32 {
             None => crate::cli::out(format!("token: {}", token)),
             Some(src) => crate::cli::out(format!("token: (from {}; not printed)", src)),
         }
-        loop { std::thread::park(); }
+        crate::cli::wait_until_stopped();
+        client.stop_commands();
+        return 0;
     }
     let server = match WorkspaceServer::start(&options.root, &options.bind, supplied_token) {
         Ok(s) => s,
@@ -1433,5 +1420,7 @@ pub fn cli_main(args: &[String]) -> i32 {
         None => crate::cli::out(format!("token: {}", server.token())),
         Some(src) => crate::cli::out(format!("token: (from {}; not printed)", src)),
     }
-    loop { std::thread::park(); }
+    crate::cli::wait_until_stopped();
+    server.stop_commands();
+    0
 }

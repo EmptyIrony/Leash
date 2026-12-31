@@ -204,10 +204,14 @@ impl Projects {
         }
         self.changed(&mut st);
         let r = to_value(&ProjectsResult { board: self.board_of(&st) });
+        let conversations: Vec<(String, String)> = st.by_session.iter().filter(|(_, (p, _))| p == pid)
+            .filter_map(|(k, _)| k.split_once(' ')).map(|(agent, sid)| (agent.to_string(), sid.to_string())).collect();
         drop(st);
         for c in cancels { c.cancel(); }
         for sid in handing { self.asker.abort(&sid, "the project was archived"); }
         for (agent, sid) in busy { if let Some(h) = self.hubs.get(&agent).filter(|h| h.is_busy(&sid)) { let _ = h.cancel(&sid); } }
+        // after the turns, which could start another command
+        for (agent, sid) in conversations { if let Some(h) = self.hubs.get(&agent) { h.abandoned(&sid, None); } }
         Ok(r)
     }
 }

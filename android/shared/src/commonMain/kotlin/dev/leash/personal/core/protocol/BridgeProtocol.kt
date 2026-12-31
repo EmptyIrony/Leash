@@ -1386,6 +1386,10 @@ enum class CallFailure(val string: String) {
     /// changed.
     @SerialName("mergeConflict")
     MergeConflict("mergeConflict"),
+    /// Projects: a command the task started still runs in its worktree (`command`): stop it or wait for it. Nothing was
+    /// changed.
+    @SerialName("commandRunning")
+    CommandRunning("commandRunning"),
     /// Desktop workspace peer is offline or disconnected.
     @SerialName("workspaceOffline")
     WorkspaceOffline("workspaceOffline"),
@@ -1469,7 +1473,9 @@ data class CallProblem (
     /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far).
     val path: String? = null,
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
-    val io: String? = null
+    val io: String? = null,
+    /// `commandRunning`: the command, its first 200 characters.
+    val command: String? = null
 )
 
 /// `session/cancel` params: Stop. The queue stays for the user to send, edit or drop. The result is an `OkResult`.
@@ -2916,6 +2922,21 @@ data class UsageReport (
     val pricing: UsagePricingStatus
 )
 
+/// What a computer that hosts a workspace can do beyond the oldest requests (`WorkspaceAnnounceFrame.abilities`). The
+/// bridge asks only for what was announced and tells the agent plainly when something is missing.
+@Serializable
+enum class WorkspaceAbility(val string: String) {
+    /// Takes a [`WorkspaceToolPayload`] and answers with the result types of this file.
+    @SerialName("tools")
+    Tools("tools"),
+    /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
+    @SerialName("backgroundCommands")
+    BackgroundCommands("backgroundCommands"),
+    /// Answers `WorkspaceRequestKind::ProjectContext`.
+    @SerialName("projectContext")
+    ProjectContext("projectContext"),
+}
+
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
 /// WebSocket connection.
 @Serializable
@@ -2927,7 +2948,34 @@ data class WorkspaceAnnounceFrame (
     val home: String,
     val roots: List<String>,
     val mcpServers: List<WorkspaceMcpServerInfo>,
-    val skills: List<WorkspaceSkillInfo>
+    val skills: List<WorkspaceSkillInfo>,
+    /// What this computer can do for a conversation; absent: none of it, and the bridge says so instead of asking.
+    val abilities: List<WorkspaceAbility>? = null
+)
+
+@Serializable
+data class WorkspaceBashArgs (
+    val command: String,
+    val timeoutMs: Long,
+    /// How many bytes of output to send at most: the start and the end of it.
+    val maxBytes: Long,
+    /// Answer at once and let the command run on, with its output in a file. It outlives this request, the turn and a lost
+    /// connection to the bridge, and ends at `timeoutMs`, by `stopCommand`, when the user switches the workspace off and
+    /// when the program that hosts it quits.
+    val background: Boolean
+)
+
+@Serializable
+data class WorkspaceBashResult (
+    /// What the command wrote to stdout and stderr, in the order it came.
+    val output: String,
+    /// The end of what it wrote, when that was more than `maxBytes`: `output` is only the start then.
+    val tail: String? = null,
+    /// The bytes missing between `output` and `tail`.
+    val leftOut: Long,
+    /// Absent when the command was stopped.
+    val exitCode: Int? = null,
+    val timedOut: Boolean
 )
 
 /// The `workspace_cancel` push, to one desktop peer: abort an in-flight [`WorkspaceRequestPush`] (such as a running shell command).
@@ -2936,10 +2984,274 @@ data class WorkspaceCancelPush (
     val id: String
 )
 
+/// What Write and Edit did.
+@Serializable
+data class WorkspaceChangeResult (
+    /// The file did not exist before.
+    val created: Boolean,
+    /// Edit: how many places were replaced.
+    val replaced: Long,
+    /// Something that went wrong beside the change, such as a backup file that stayed behind.
+    val warning: String? = null
+)
+
+/// About a command in the background of the same conversation.
+@Serializable
+data class WorkspaceCommandArgs (
+    val id: String,
+    /// `commandOutput`: answer when the command has ended or this time has passed.
+    val waitMs: Long,
+    /// How much of the end of the output to send at most.
+    val maxBytes: Long
+)
+
+/// How a command in the background stands.
+@Serializable
+data class WorkspaceCommandState (
+    val id: String,
+    /// Where its output goes, on the computer it runs on. A `read` of exactly this path is answered although it lies outside
+    /// the root.
+    val outputFile: String,
+    val running: Boolean,
+    /// Absent while it runs and when it was stopped.
+    val exitCode: Int? = null,
+    /// It was stopped at its time limit.
+    val timedOut: Boolean,
+    /// It was stopped by `stopCommand` or by the user.
+    val stopped: Boolean,
+    val runMs: Long,
+    /// Lines in the output file.
+    val lines: Long,
+    /// The end of the output, in whole lines.
+    val tail: String,
+    /// Bytes of a very long output that the file does not have.
+    val leftOut: Long
+)
+
+/// How the shell of `bash` reads a command.
+@Serializable
+enum class WorkspaceShellKind(val string: String) {
+    /// sh, bash or zsh; on Windows Git Bash.
+    @SerialName("posix")
+    Posix("posix"),
+    @SerialName("powerShell")
+    PowerShell("powerShell"),
+    @SerialName("cmd")
+    Cmd("cmd"),
+}
+
+@Serializable
+data class WorkspaceGitState (
+    /// Absent: no branch is checked out.
+    val branch: String? = null,
+    /// `git status --short` from the top of the repository, the first lines. Absent: left out, because the repository's own
+    /// configuration names a program that git status would run, or because git took too long.
+    val status: List<String>? = null,
+    /// How many more lines there are.
+    val moreStatus: Long,
+    /// The last commits, newest first: hash and subject.
+    val commits: List<String>
+)
+
+/// Whose instructions a file holds.
+@Serializable
+enum class WorkspaceInstructionScope(val string: String) {
+    /// The user's own, for every project.
+    @SerialName("user")
+    User("user"),
+    /// The project's, or of a folder around it.
+    @SerialName("project")
+    Project("project"),
+    /// The user's own for this project (`CLAUDE.local.md`).
+    @SerialName("local")
+    Local("local"),
+}
+
+@Serializable
+data class WorkspaceInstructionFile (
+    /// Absolute.
+    val path: String,
+    val scope: WorkspaceInstructionScope,
+    val text: String,
+    /// The file goes on after `text`.
+    val cut: Boolean,
+    /// The `paths` of a rule that is only for some files, as it is written there.
+    val onlyFor: String? = null
+)
+
+@Serializable
+data class WorkspaceContext (
+    /// The workspace folder as this computer writes it.
+    val root: String,
+    /// The name and the version of the system.
+    val system: String,
+    val shell: WorkspaceShellKind,
+    val shellProgram: String,
+    /// Absent: the root is not in a git repository, or git's own files lead to another computer and were not read.
+    val git: WorkspaceGitState? = null,
+    val files: List<WorkspaceInstructionFile>,
+    /// Instruction files that were found and left out: too much text, not readable, or outside of where they may lead.
+    val omitted: List<String>
+)
+
+/// Which instruction files an agent reads.
+@Serializable
+enum class WorkspaceInstructionSet(val string: String) {
+    /// As Claude Code finds them, in this order: `~/.claude/CLAUDE.md` and `~/.claude/rules`, then for every folder from
+    /// the top of the disk down to the root `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and `CLAUDE.local.md`, each
+    /// followed by the files it imports with `@path`. A folder without a `CLAUDE.md` gives its `AGENTS.md`.
+    @SerialName("claude")
+    Claude("claude"),
+    /// `AGENTS.md` of every folder from the top of the repository down to the root.
+    @SerialName("agents")
+    Agents("agents"),
+    /// The same with `~/.codex/AGENTS.md` first, and `AGENTS.override.md` in place of an `AGENTS.md` beside it.
+    @SerialName("codex")
+    Codex("codex"),
+}
+
+/// The payload of a `projectContext` request, answered with [`WorkspaceContext`].
+@Serializable
+data class WorkspaceContextArgs (
+    val instructions: WorkspaceInstructionSet,
+    /// Characters of one file and of all files at most.
+    val maxFileChars: Long,
+    val maxChars: Long
+)
+
+@Serializable
+data class WorkspaceEditArgs (
+    val filePath: String,
+    /// Empty: create the file, which must not exist or be empty.
+    val oldString: String,
+    val newString: String,
+    val replaceAll: Boolean
+)
+
+@Serializable
+data class WorkspaceGlobArgs (
+    val pattern: String,
+    /// The folder to look in; absent: the root.
+    val path: String? = null,
+    val limit: Long
+)
+
+/// Files are named relative to the root, with `/`.
+@Serializable
+data class WorkspaceGlobResult (
+    /// Newest first.
+    val files: List<String>,
+    /// There are more than `limit`.
+    val more: Boolean,
+    /// The folder is too large: not every file was looked at.
+    val unfinished: Boolean
+)
+
+/// What a Grep answers with.
+@Serializable
+enum class WorkspaceGrepMode(val string: String) {
+    /// The matching lines (`WorkspaceGrepResult.lines`).
+    @SerialName("content")
+    Content("content"),
+    /// The files with a match, newest first (`WorkspaceGrepResult.files`).
+    @SerialName("files")
+    Files("files"),
+    /// The files with the number of their matching lines (`WorkspaceGrepResult.files`).
+    @SerialName("count")
+    Count("count"),
+}
+
+@Serializable
+data class WorkspaceGrepArgs (
+    /// A regular expression.
+    val pattern: String,
+    /// The file or folder to search; absent: the root.
+    val path: String? = null,
+    /// Only files that match one of these; empty: every file. One that starts with `!` leaves files out.
+    val globs: List<String>,
+    val mode: WorkspaceGrepMode,
+    val ignoreCase: Boolean,
+    /// Match across lines, with `.` for a line break too.
+    val multiline: Boolean,
+    /// `content`: the matched parts only, one per line.
+    val onlyMatching: Boolean,
+    /// `content`: lines to show before and after a match.
+    val before: Long,
+    val after: Long,
+    /// Entries (lines or files) to leave out at the start.
+    val skip: Long,
+    /// Entries at most; 0: as many as `maxBytes` holds.
+    val limit: Long,
+    val maxBytes: Long
+)
+
+@Serializable
+data class WorkspaceGrepFile (
+    val file: String,
+    val count: Long
+)
+
+@Serializable
+data class WorkspaceGrepLine (
+    val file: String,
+    val line: Long,
+    val text: String,
+    /// False for a line around a match.
+    val matched: Boolean
+)
+
+@Serializable
+data class WorkspaceGrepResult (
+    val lines: List<WorkspaceGrepLine>,
+    val files: List<WorkspaceGrepFile>,
+    /// There are more entries than `limit` or `maxBytes` allow.
+    val more: Boolean,
+    /// Files left out because they are too large to search.
+    val tooLarge: Long,
+    /// The folder is too large: not every file was looked at.
+    val unfinished: Boolean
+)
+
+/// An image a Read found.
+@Serializable
+data class WorkspaceImage (
+    val mimeType: String,
+    /// Base64.
+    val data: String
+)
+
+/// Every path in these arguments is as the agent wrote it, relative to the root or absolute. The computer resolves it and
+/// refuses what lies outside the root.
+@Serializable
+data class WorkspaceReadArgs (
+    val filePath: String,
+    /// The first line to read, from 1.
+    val offset: Long,
+    /// How many lines at most.
+    val limit: Long,
+    /// How many bytes of text at most; whole lines are left out beyond it.
+    val maxBytes: Long
+)
+
+@Serializable
+data class WorkspaceReadResult (
+    /// The lines from `offset` on, joined with `\n` and without numbers.
+    val text: String,
+    /// How many lines `text` holds.
+    val lines: Long,
+    /// How many lines the file has, when the reading got to its end.
+    val totalLines: Long? = null,
+    /// The file goes on after `text`.
+    val more: Boolean,
+    /// The file is an image; `text` is empty.
+    val image: WorkspaceImage? = null
+)
+
 /// What a [`WorkspaceRequestPush`] asks a desktop peer to execute.
 @Serializable
 enum class WorkspaceRequestKind(val string: String) {
-    /// Core confined workspace tool (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`).
+    /// One of the workspace's file and shell tools: a `WorkspaceToolPayload`, answered
+    /// with the result type of its tool.
     @SerialName("workspaceTool")
     WorkspaceTool("workspaceTool"),
     /// Return full MCP `tools/list` definitions for the requested local MCP server(s).
@@ -2966,6 +3278,10 @@ enum class WorkspaceRequestKind(val string: String) {
     /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
     @SerialName("worktree")
     Worktree("worktree"),
+    /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
+    /// only of a peer that announced `projectContext`.
+    @SerialName("projectContext")
+    ProjectContext("projectContext"),
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a
@@ -2989,6 +3305,56 @@ data class WorkspaceResponseFrame (
     val payload: String? = null,
     /// Error detail when `ok` is false.
     val error: String? = null
+)
+
+/// The tool a [`WorkspaceToolPayload`] asks for.
+@Serializable
+enum class WorkspaceToolKind(val string: String) {
+    /// `read`, answered with [`WorkspaceReadResult`].
+    @SerialName("read")
+    Read("read"),
+    /// `write`, answered with [`WorkspaceChangeResult`].
+    @SerialName("write")
+    Write("write"),
+    /// `edit`, answered with [`WorkspaceChangeResult`].
+    @SerialName("edit")
+    Edit("edit"),
+    /// `glob`, answered with [`WorkspaceGlobResult`].
+    @SerialName("glob")
+    Glob("glob"),
+    /// `grep`, answered with [`WorkspaceGrepResult`].
+    @SerialName("grep")
+    Grep("grep"),
+    /// `bash`, answered with [`WorkspaceBashResult`], or with [`WorkspaceCommandState`] when it runs in the background.
+    @SerialName("bash")
+    Bash("bash"),
+    /// `command`, answered with [`WorkspaceCommandState`].
+    @SerialName("commandOutput")
+    CommandOutput("commandOutput"),
+    /// `command`, answered with [`WorkspaceCommandState`] once the command has ended.
+    @SerialName("stopCommand")
+    StopCommand("stopCommand"),
+}
+
+@Serializable
+data class WorkspaceWriteArgs (
+    val filePath: String,
+    val content: String
+)
+
+/// The payload of a `workspaceTool` request: `tool` and the one field it names.
+@Serializable
+data class WorkspaceToolPayload (
+    val tool: WorkspaceToolKind,
+    val read: WorkspaceReadArgs? = null,
+    val write: WorkspaceWriteArgs? = null,
+    val edit: WorkspaceEditArgs? = null,
+    val glob: WorkspaceGlobArgs? = null,
+    val grep: WorkspaceGrepArgs? = null,
+    val bash: WorkspaceBashArgs? = null,
+    val command: WorkspaceCommandArgs? = null,
+    /// The conversation the call is from. Background commands and their output files belong to it; absent: it has none.
+    val conversation: String? = null
 )
 
 /// The `workspaces` push: current online desktop workspace peers connected to this bridge.

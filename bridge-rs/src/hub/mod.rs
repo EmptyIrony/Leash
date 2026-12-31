@@ -102,6 +102,8 @@ pub trait ExtensionsApi: Send + Sync {
     fn owns(&self, server_id: &str) -> bool;
     /// Gives an existing conversation one of the extensions (the Team's tools), from its next load on.
     fn grant(&self, _hub_id: &str, _session_id: &str, _name: &str, _binding: Value) {}
+    /// Nobody goes on with the conversation, or with the part of it that `gone` finds texts in (ext/mod.rs).
+    fn abandoned(&self, _hub_id: &str, _session_id: &str, _gone: Option<&dyn Fn(&str) -> bool>) {}
     fn handle(&self, hub_id: &str, params: Value, cancel: Cancel) -> RpcResult;
 }
 
