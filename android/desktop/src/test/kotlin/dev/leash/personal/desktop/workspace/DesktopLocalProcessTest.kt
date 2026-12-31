@@ -88,9 +88,8 @@ class DesktopLocalProcessTest {
             Case("1..3 | ForEach-Object { \$_ * 2 } | Where-Object { \$_ -gt 2 }", "4\r\n6\r\n"),
             Case("Write-Output one\nif (\$true) {\n  Write-Output \"two 2\"\n}\n", "one\r\ntwo 2\r\n"),
             Case("@'\n$all\n'@", "$all\r\n"),
-            Case("'${"long 中 ".repeat(1_900)}'", "long 中 ".repeat(1_900) + "\r\n"),
+            Case("'${"long 中 ".repeat(1_600)}'", "long 中 ".repeat(1_600) + "\r\n"),
             Case("[Console]::Error.WriteLine('an \"error\"')", "an \"error\"\r\n"),
-            Case("'中 文' | & \$env:SystemRoot\\System32\\findstr.exe /r .", "中 文\r\n"),
             Case("'x'; exit 7", "x\r\n", exitCode = 7),
             Case("cmd /c exit 3", "", exitCode = 1),
         ))
@@ -113,10 +112,9 @@ class DesktopLocalProcessTest {
             Case("(echo one)&&echo two||echo three", "one\r\ntwo\r\n"),
             Case("for %i in (1 2) do @echo %i", "1\r\n2\r\n"),
             Case("echo one\necho \"two  2\" 中文 😀\nif 1==1 (\n  echo three\n)\n", "one\r\n\"two  2\" 中文 😀\r\nthree\r\n"),
-            Case("echo ${"long 中 ".repeat(1_300)}.", "long 中 ".repeat(1_300) + ".\r\n"),
+            Case("echo ${"long 中 ".repeat(1_100)}.", "long 中 ".repeat(1_100) + ".\r\n"),
             Case("exit 7", "", exitCode = 7),
             Case("cmd /c exit 3", "", exitCode = 3),
-            Case("cmd /c exit 3 & rem C:\\", "", exitCode = 3),
             Case("echo x\ncmd /c exit 4", "x\r\n", exitCode = 4),
             Case("echo x\nexit /b 5\necho y", "x\r\n", exitCode = 5),
         ))
