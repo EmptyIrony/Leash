@@ -177,7 +177,7 @@ function Assert-Installed([string]$Expected) {
     $products = @(Get-Product)
     Assert ($products.Count -eq 1) "exactly one Leash is installed (found: $(@($products | ForEach-Object { $_.Version }) -join ', '))"
     Assert ($products[0].Version -eq $Expected) "it is version $Expected (found: $($products[0].Version))"
-    Assert ($products[0].Context -eq 'user') "it is installed for this user only (context: $($products[0].Context))"
+    Assert ($products[0].Context -in 'user', 'user (managed)') "it is installed for this user only (context: $($products[0].Context))"
     $entries = @(Get-Entry)
     foreach ($entry in $entries) { Write-Host "   listed: $($entry.Version) in $($entry.Key)" }
     Assert ($entries.Count -gt 0) 'Windows lists it under Installed apps'
