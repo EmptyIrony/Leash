@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.desktop.app.DesktopAppMenuButton
@@ -56,10 +59,12 @@ import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.ShellCommand
 import dev.leash.personal.desktop.app.TOOLBAR_HEIGHT
 import dev.leash.personal.desktop.app.run
+import dev.leash.personal.desktop.projects.ProjectTintBadge
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.empty_filter
 import dev.leash.personal.desktop.res.no_results
 import dev.leash.personal.desktop.res.no_results_hint
+import dev.leash.personal.desktop.res.proj_sidebar
 import dev.leash.personal.desktop.res.section_needs_approval
 import dev.leash.personal.desktop.res.section_working_now
 import dev.leash.personal.desktop.res.show_all_agents
@@ -89,6 +94,8 @@ internal sealed interface SidebarLine {
     val key: String
 
     data class Page(val item: SidebarItem) : SidebarLine { override val key = "page:" + item }
+    data object ProjectsPage : SidebarLine { override val key = "page:projects" }
+    data class ProjectItem(val project: Project) : SidebarLine { override val key = "project:" + project.id }
     data object Status : SidebarLine { override val key = "status" }
     data object NeedsLabel : SidebarLine { override val key = "needs" }
     data class Needs(val session: SessionSummary) : SidebarLine { override val key = "needs:" + session.id }
@@ -106,7 +113,7 @@ internal sealed interface SidebarLine {
 }
 
 /**
- * The window's sidebar (ios Sidebar/MacSidebarView): Home, Team and Usage, what waits on the user, Active Threads, what is at work,
+ * The window's sidebar (ios Sidebar/MacSidebarView): Home, Team, Projects and Usage, what waits on the user, Active Threads, what is at work,
  * and every conversation under its folder (capped, with "show all" and a hover "+"). One row ([SidebarRow]) on one grid
  * ([SidebarMetrics]); a bar under the list says how the agents and the connection are. Up / Down walk the rows while the list has
  * focus.
@@ -137,6 +144,7 @@ internal fun DesktopSidebar(shell: DesktopShell, state: AppState, board: TeamBoa
     val selection = nav.selection
     val snap = remember(state, board, selection, search) { SidebarSections.snapshot(state, board.activeSessionIds, selection, search) }
     val openThreads = board.open
+    val projectsBoard = state.projectsBoard
     val firstFolder = snap.folders.firstOrNull()?.id
     LaunchedEffect(firstFolder, state.settingsLoaded) {
         if (!expansionLoaded && state.settingsLoaded) {
@@ -148,9 +156,15 @@ internal fun DesktopSidebar(shell: DesktopShell, state: AppState, board: TeamBoa
         if (expansionLoaded) model.setExpandedFolders(SidebarSections.saveExpansion(next))
     }
 
-    val lines = remember(snap, openThreads, threadsExpanded, expanded, searching, uncapped) {
+    val lines = remember(snap, openThreads, projectsBoard, threadsExpanded, expanded, searching, uncapped) {
         buildList {
-            listOf(SidebarItem.Home, SidebarItem.Team, SidebarItem.Usage).forEach { add(SidebarLine.Page(it)) }
+            add(SidebarLine.Page(SidebarItem.Home))
+            add(SidebarLine.Page(SidebarItem.Team))
+            if (projectsBoard != null) {
+                add(SidebarLine.ProjectsPage)
+                projectsBoard.projects.forEach { add(SidebarLine.ProjectItem(it)) }
+            }
+            add(SidebarLine.Page(SidebarItem.Usage))
             add(SidebarLine.Status)
             if (snap.needsYou.isNotEmpty()) { add(SidebarLine.NeedsLabel); snap.needsYou.forEach { add(SidebarLine.Needs(it)) } }
             if (openThreads.isNotEmpty()) {
@@ -217,6 +231,34 @@ internal fun DesktopSidebar(shell: DesktopShell, state: AppState, board: TeamBoa
                     val glide = Modifier.animateItem(Motion.quick(), Motion.disclose(), Motion.quick())
                     when (line) {
                         is SidebarLine.Page -> PageRow(ctx, line.item)
+                        SidebarLine.ProjectsPage -> SidebarRow(
+                            title = stringResource(Res.string.proj_sidebar),
+                            selected = DesktopNavigation.isProjects(nav.selection),
+                            onClick = { ctx.select(DesktopNavigation.PROJECTS_TAG) },
+                            icon = { SidebarSymbol(Icons.Outlined.Workspaces) },
+                            trailing = {
+                                val waiting = projectsBoard?.waiting ?: 0L
+                                if (waiting > 0L) CountBadge(waiting.toInt())
+                            },
+                        )
+                        is SidebarLine.ProjectItem -> Box(glide) {
+                            val p = line.project
+                            val tag = DesktopNavigation.projectTag(p.id)
+                            val waiting = p.counts.waiting + if (p.coordinator.pending > 0L) 1L else 0L
+                            SidebarRow(
+                                title = p.name,
+                                selected = nav.selection == tag,
+                                onClick = { ctx.select(tag) },
+                                level = 1,
+                                icon = { ProjectTintBadge(p.tint, p.name, size = 16.dp) },
+                                trailing = {
+                                    if (p.workspace != null) {
+                                        Icon(Icons.Outlined.Computer, null, Modifier.size(12.dp), tint = Leash.colors.textTertiary)
+                                    }
+                                    if (waiting > 0L) CountBadge(waiting.toInt())
+                                },
+                            )
+                        }
                         SidebarLine.Status -> StatusCard(ctx)
                         SidebarLine.NeedsLabel -> Box(glide) { SidebarLabel(stringResource(Res.string.section_needs_approval), snap.needsYou.size) }
                         is SidebarLine.Needs -> ConversationLine(ctx, line.session, listed = true, glide)

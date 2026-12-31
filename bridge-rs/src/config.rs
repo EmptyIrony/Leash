@@ -106,32 +106,25 @@ pub fn claude_agent_config(prefix: Option<Vec<String>>, shell_function: Option<S
 
 // ------------------------------------------------------------ network interfaces
 
+/// True for Unix loopback interface names (`lo`, `lo0`, `lo1`, …) so private aliases on loopback are not advertised as LAN IPs (BR N7).
+fn is_loopback_iface(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "lo" || lower.strip_prefix("lo").is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// (interface name, IPv4 address, internal) for every interface up.
 #[cfg(unix)]
 pub fn ipv4_interfaces() -> Vec<(String, [u8; 4], bool)> {
-    #[repr(C)]
-    struct IfAddrs { next: *mut IfAddrs, name: *const std::ffi::c_char, flags: std::ffi::c_uint, addr: *const u8, netmask: *const u8, dst: *const u8, data: *const u8 }
-    unsafe extern "C" { fn getifaddrs(out: *mut *mut IfAddrs) -> i32; fn freeifaddrs(p: *mut IfAddrs); }
-    const IFF_LOOPBACK: u32 = 0x8;
-    let mut out = Vec::new();
-    let mut head: *mut IfAddrs = std::ptr::null_mut();
-    if unsafe { getifaddrs(&mut head) } != 0 { return out; }
-    let mut p = head;
-    while !p.is_null() {
-        let ifa = unsafe { &*p };
-        if !ifa.addr.is_null() {
-            // sockaddr: BSDs (macOS) lead with a length byte, Linux with a 16-bit family
-            let family = if cfg!(any(target_os = "macos", target_os = "ios", target_os = "freebsd")) { (unsafe { *ifa.addr.add(1) }) as u16 } else { unsafe { *(ifa.addr as *const u16) } };
-            if family == 2 {
-                let a = unsafe { [*ifa.addr.add(4), *ifa.addr.add(5), *ifa.addr.add(6), *ifa.addr.add(7)] };
-                let name = unsafe { std::ffi::CStr::from_ptr(ifa.name) }.to_string_lossy().into_owned();
-                out.push((name, a, ifa.flags & IFF_LOOPBACK != 0));
+    if_addrs::get_if_addrs().map(|ifs| ifs.into_iter().filter_map(|i| {
+        let if_addrs::Interface { name, addr, .. } = i;
+        match addr {
+            if_addrs::IfAddr::V4(a) => {
+                let internal = a.ip.is_loopback() || is_loopback_iface(&name);
+                Some((name, a.ip.octets(), internal))
             }
+            if_addrs::IfAddr::V6(_) => None,
         }
-        p = ifa.next;
-    }
-    unsafe { freeifaddrs(head) };
-    out
+    }).collect()).unwrap_or_default()
 }
 
 /// Windows: what `ipconfig` prints (no adapter API without a crate).
@@ -161,10 +154,12 @@ pub fn tailscale_ips() -> Vec<String> {
     dedup(ipv4_interfaces().into_iter().filter(|(_, a, _)| a[0] == 100 && (64..=127).contains(&a[1])).map(|(_, a, _)| dotted(a)).collect())
 }
 
-/// Private LAN IPv4 addresses (192.168/16, 10/8, 172.16/12), excluding Tailscale; en0 / en1 (Wi-Fi / Ethernet on macOS) first.
-pub fn lan_ips() -> Vec<String> {
-    let mut v: Vec<(String, [u8; 4])> = ipv4_interfaces().into_iter()
-        .filter(|(_, a, internal)| !internal && (a[0] == 10 || (a[0] == 192 && a[1] == 168) || (a[0] == 172 && (16..=31).contains(&a[1]))))
+/// Private LAN IPv4 addresses (192.168/16, 10/8, 172.16/12), excluding Tailscale and loopback interfaces; en0 / en1 first.
+pub fn lan_ips() -> Vec<String> { lan_ips_from(ipv4_interfaces()) }
+
+fn lan_ips_from(ifs: Vec<(String, [u8; 4], bool)>) -> Vec<String> {
+    let mut v: Vec<(String, [u8; 4])> = ifs.into_iter()
+        .filter(|(n, a, internal)| !internal && !is_loopback_iface(n) && (a[0] == 10 || (a[0] == 192 && a[1] == 168) || (a[0] == 172 && (16..=31).contains(&a[1]))))
         .map(|(n, a, _)| (n, a)).collect();
     v.sort_by(|a, b| (!a.0.starts_with("en")).cmp(&!b.0.starts_with("en")).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
     dedup(v.into_iter().map(|(_, a)| dotted(a)).collect())
@@ -237,5 +232,17 @@ mod tests {
         assert!(!ipv4_interfaces().is_empty());
         let e = claude_agent_config(Some(vec!["ssh".into(), "-T".into(), "box".into()]), None, Some("/r".into()), Some("/h".into()), false).unwrap();
         assert_eq!(e.to_json(), r#"{"id":"claude","label":"Claude Code","command":"ssh","args":["-T","box","/r/bridge/remote/run-acp.sh"],"helper":["ssh","-T","box","node","/r/bridge/remote/helper.mjs"],"home":"/h","quota":"helper","maxListed":200}"#);
+    }
+
+    #[test]
+    fn lan_ips_skips_private_aliases_on_loopback_interfaces() {
+        let ifs = vec![
+            ("lo0".into(), [127, 0, 0, 1], true),
+            ("lo0".into(), [10, 200, 10, 1], false),
+            ("lo".into(), [10, 0, 0, 1], false),
+            ("en0".into(), [192, 168, 1, 20], false),
+            ("eth0".into(), [10, 0, 1, 5], false),
+        ];
+        assert_eq!(lan_ips_from(ifs), vec!["192.168.1.20", "10.0.1.5"]);
     }
 }

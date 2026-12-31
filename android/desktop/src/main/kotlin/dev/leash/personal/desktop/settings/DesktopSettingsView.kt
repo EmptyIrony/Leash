@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Memory
@@ -38,6 +39,7 @@ import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.set_tab_agents
 import dev.leash.personal.desktop.res.set_tab_connection
 import dev.leash.personal.desktop.res.set_tab_general
+import dev.leash.personal.desktop.res.set_tab_local
 import dev.leash.personal.desktop.res.set_tab_shortcuts
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.deskHover
@@ -52,10 +54,11 @@ enum class SettingsTab(val title: StringResource, val icon: ImageVector) {
     General(Res.string.set_tab_general, Icons.Outlined.Settings),
     Agents(Res.string.set_tab_agents, Icons.Outlined.Memory),
     Connection(Res.string.set_tab_connection, Icons.Outlined.Lan),
+    Local(Res.string.set_tab_local, Icons.Outlined.Computer),
     Shortcuts(Res.string.set_tab_shortcuts, Icons.Outlined.Keyboard),
 }
 
-/** The Settings window's content (Ctrl+,; ios MacSettingsView): General, Agents, Connection and Shortcuts. */
+/** The Settings window's content (Ctrl+,; ios MacSettingsView): General, Agents, Connection, Local and Shortcuts. */
 @Composable
 fun DesktopSettingsView() = DesktopSettingsView(null)
 
@@ -88,6 +91,7 @@ internal fun DesktopSettingsView(initialTab: SettingsTab?, scrolledToEnd: Boolea
                         SettingsTab.General -> GeneralSettingsTab()
                         SettingsTab.Agents -> AgentsSettingsTab()
                         SettingsTab.Connection -> ConnectionSettingsTab()
+                        SettingsTab.Local -> LocalWorkspaceSettingsTab()
                         SettingsTab.Shortcuts -> ShortcutsSettingsTab()
                     }
                 }

@@ -33,6 +33,7 @@ pub struct RouterOptions {
     /// where who-read-what is kept (reads.rs); None: only in memory
     pub read_file: Option<String>,
     pub usage: Option<UsageStore>,
+    pub workspace_peers: Option<Arc<crate::workspace::WorkspacePeers>>,
     pub note_timeout_ms: u64,
     pub session_sync_ms: u64,
     pub session_sync_soon_ms: u64,
@@ -40,7 +41,7 @@ pub struct RouterOptions {
 
 impl RouterOptions {
     pub fn new(hubs: Vec<Hub>) -> Self {
-        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, projects_dir: None, projects_timing: Timing::default(), read_file: None, usage: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
+        RouterOptions { hubs, log: Arc::new(|_| {}), team_file: None, projects_dir: None, projects_timing: Timing::default(), read_file: None, usage: None, workspace_peers: None, note_timeout_ms: NOTE_TIMEOUT_MS, session_sync_ms: SESSION_SYNC_MS, session_sync_soon_ms: SESSION_SYNC_SOON_MS }
     }
 }
 
@@ -65,6 +66,7 @@ pub struct RouterCore {
     pub team: Team,
     pub projects: Projects,
     pub usage: UsageStore,
+    pub workspace_peers: Arc<crate::workspace::WorkspacePeers>,
     /// read state shared by every client (unread dots)
     pub reads: Reads,
     soon_ms: u64,
@@ -86,13 +88,16 @@ impl Router {
         // threads that agents pass between them (the Team board), across every hub
         let team = Team::new(TeamOptions { file: o.team_file, log: o.log.clone(), note_timeout_ms: o.note_timeout_ms,
             broadcast: Arc::new(move |m| c2.send_all(&m)), places: places.clone(), ..TeamOptions::new(o.hubs.clone()) });
+        let workspace_peers = o.workspace_peers
+            .or_else(|| o.hubs.iter().find_map(|h| h.workspace_peers.clone()))
+            .unwrap_or_else(|| crate::workspace::WorkspacePeers::new(None));
         // coordinators and the tasks they hand out; the Team keeps the folders both have learned
         let projects = Projects::new(ProjectsOptions { dir: o.projects_dir, log: o.log.clone(), broadcast: Arc::new(move |m| c3.send_all(&m)), places,
-            timing: Timing { note_ms: o.note_timeout_ms, ..o.projects_timing }, ..ProjectsOptions::new(o.hubs.clone()) });
+            timing: Timing { note_ms: o.note_timeout_ms, ..o.projects_timing }, workspace_peers: Some(workspace_peers.clone()), ..ProjectsOptions::new(o.hubs.clone()) });
         let usage = o.usage.or_else(|| o.hubs.iter().find_map(|h| h.usage.clone())).unwrap_or_else(UsageStore::memory);
         let r = Router(Arc::new(RouterCore {
             hubs: o.hubs.iter().map(|h| (h.id.clone(), h.clone())).collect(), order: o.hubs.iter().map(|h| h.id.clone()).collect(),
-            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, projects, usage, reads: Reads::new(o.read_file), soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
+            clients, owner: Mutex::new(HashMap::new()), log: o.log, team, projects, usage, workspace_peers, reads: Reads::new(o.read_file), soon_ms: o.session_sync_soon_ms, sync: Mutex::new(Sync::default()),
             timers: Mutex::new(Vec::new()),
         }));
         // the session list, pushed ({op: 'sessions'}) when it changed: every session_sync_ms, and soon after something here
@@ -157,6 +162,7 @@ impl Router {
 
     pub fn info(&self) -> BridgeInfo {
         let hubs: Vec<&Hub> = self.order.iter().map(|id| &self.hubs[id]).collect();
+        let peers = self.workspace_peers.peers();
         BridgeInfo {
             bridge: BridgeHost { multi_agent: true, team: true, usage: true, ..self.default_hub().bridge_host() },
             agents: hubs.iter().map(|h| h.agent_summary()).collect(),
@@ -164,6 +170,7 @@ impl Router {
             running: hubs.iter().flat_map(|h| h.running_ids()).collect(),
             team: Some(self.team.board_wire()),
             projects: Some(self.projects.board()),
+            workspaces: if peers.is_empty() { None } else { Some(peers) },
             desk: self.desk_attended(),
         }
     }
@@ -240,7 +247,7 @@ impl Router {
         if method == "session/list" {
             for s in r.get("sessions").items() { owner.insert(s.get("sessionId").to_js_string(), hub.id.clone()); }
             drop(owner);
-            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); self.projects.mark(list); self.reads.mark(list); }
+            if let Some(list) = r.get_mut("sessions") { self.team.mark(list); self.projects.mark(list); self.reads.mark(list); self.workspace_peers.mark_sessions(list); }
             return Ok(r);
         }
         if (method == "bridge/attach" || method == "session/load") && rest.get("sessionId").truthy() { owner.insert(rest.get("sessionId").to_js_string(), hub.id.clone()); }
@@ -282,6 +289,7 @@ impl Router {
         self.team.mark(&mut list);
         self.projects.mark(&mut list);
         self.reads.mark(&mut list);
+        self.workspace_peers.mark_sessions(&mut list);
         let sessions = list.items().iter().filter_map(|s| {
             let e = list::session_entry(s);
             if e.is_none() { (self.log)(format!("session/list: an item without a sessionId left out: {}", s.to_json())); }
@@ -297,6 +305,11 @@ impl Router {
         self.projects.stop();
         for id in &self.order { self.hubs[id].stop(); }
     }
+
+    /// Whether any hub still has an agent child running (used during shutdown to let SIGKILL escalation finish).
+    pub fn any_agent_alive(&self) -> bool {
+        self.order.iter().any(|id| self.hubs[id].has_live_agent())
+    }
 }
 
 impl Front for Router {
@@ -310,6 +323,9 @@ impl Front for Router {
         self.clients.remove(c);
         if self.clients.is_empty() { self.sync.lock().unwrap().synced = None; }
         for id in &self.order { self.hubs[id].remove_client(c); }
+        if self.workspace_peers.on_disconnect(c.id) {
+            self.broadcast(&self.workspace_peers.push_frame());
+        }
         // the Mac went away (closed, asleep, its socket timed out)
         self.desk_changed();
     }
@@ -330,6 +346,19 @@ impl Front for Router {
             s.last_desk = now;
         }
         self.broadcast(&protocol::push("desk", &DeskPush { attended: now }));
+    }
+
+    fn workspace_announce(&self, c: &ClientRef, frame: crate::protocol::WorkspaceAnnounceFrame) {
+        let peer_id = frame.peer_id.clone();
+        let enabled = frame.enabled;
+        if self.workspace_peers.announce(c, frame) {
+            (self.log)(format!("workspace peer '{}' {}", peer_id, if enabled { "online" } else { "offline" }));
+            self.broadcast(&self.workspace_peers.push_frame());
+        }
+    }
+
+    fn workspace_response(&self, c: &ClientRef, frame: crate::protocol::WorkspaceResponseFrame) {
+        self.workspace_peers.on_response(c.id, frame);
     }
 
     fn health(&self) -> Map {

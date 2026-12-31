@@ -1,8 +1,13 @@
 # Automated multi-platform release for Leash:
 #   - leash-bridge (macOS arm64, Linux x86_64/arm64 static musl, Windows x86_64), with the Bun runtime embedded
 #   - Android APK (arm64-v8a with built-in Tailscale; signed when ANDROID_KEYSTORE_BASE64 secret is set)
+#   - Windows app installer (MSI, x64, unsigned; built and tried by windows-installer.yml)
 #   - macOS App DMG (LeashMac, ad-hoc signed)
 #   - iOS unsigned IPA (Leash with built-in Tailscale, ready for sideloading / self-signing)
+#
+# Every job runs on Linux/Windows GitHub-hosted runners (no macOS runners): Apple targets use
+# owngoal-dev/xcodebuild-linux-action-arm64 on ubuntu-24.04-arm (Apple SDK + ld64.lld + rcodesign
+# cross-compilation, and headless Xcode 27.3 via tiann/iDroid for xcodebuild).
 #
 # Triggered automatically when pushing a version tag (v*), or manually via workflow_dispatch.
 name: release
@@ -38,6 +43,7 @@ jobs:
       tag: ${{ steps.info.outputs.tag }}
       version: ${{ steps.info.outputs.version }}
       build_number: ${{ steps.info.outputs.build_number }}
+      installer_version: ${{ steps.info.outputs.installer_version }}
       publish: ${{ steps.info.outputs.publish }}
       draft: ${{ steps.info.outputs.draft }}
     steps:
@@ -76,7 +82,16 @@ jobs:
             BUILD_NUM="${GITHUB_RUN_NUMBER}"
           fi
 
+          # Windows Installer compares MAJOR.MINOR.BUILD only: a release keeps its own number; a dry run or a
+          # pre-release (v0.6.0-rc.1) is 0.1.<run number>, below every release, so the final one still replaces it.
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            INSTALLER_VERSION="$VERSION"
+          else
+            INSTALLER_VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "installer_version=${INSTALLER_VERSION}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "build_number=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
           echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
@@ -89,7 +104,7 @@ jobs:
       matrix:
         include:
           - asset: leash-bridge-macos-arm64.tar.gz
-            os: macos-latest
+            os: ubuntu-24.04-arm
             target: aarch64-apple-darwin
             ext: ''
             archive: tar.gz
@@ -116,6 +131,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up macOS cross-compilation toolchain (Apple SDK, ld64.lld, rcodesign)
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
+        with:
+          accept-apple-sdk-license: "true"
+          deployment-target: "13.0"
+
       - name: Install Rust toolchain & target
         run: |
           rustup update stable --no-self-update
@@ -123,7 +145,7 @@ jobs:
           rustup target add "${{ matrix.target }}"
 
       - name: Install musl linker tools (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && contains(matrix.target, 'linux')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Fetch the Bun runtime to embed (pinned, SHA-256 checked)
@@ -138,6 +160,9 @@ jobs:
         run: cargo build --release --target "${{ matrix.target }}"
 
       - name: Smoke-test binary
+        # A Darwin arm64 Mach-O cannot execute on Linux; the aarch64-apple-darwin build gets the
+        # Mach-O/signature verification step below instead.
+        if: matrix.target != 'aarch64-apple-darwin'
         run: |
           set -euo pipefail
           BIN="$PWD/bridge-rs/target/${{ matrix.target }}/release/leash-bridge${{ matrix.ext }}"
@@ -150,6 +175,25 @@ jobs:
           BUN="$(ls "$H"/.leash/runtime/*/bun* | head -n 1)"
           "$BUN" --version
           "$BUN" -e "const r = await fetch('https://github.com'); if (!r.ok) process.exit(1)"
+
+      - name: Ad-hoc sign macOS arm64 binary (cross-compiled on Linux)
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="$PWD/bridge-rs/target/${{ matrix.target }}/release/leash-bridge"
+          file "$BIN"
+          file "$BIN" | grep -q 'Mach-O 64-bit'
+          # Apple Silicon only executes signed arm64 code; ad-hoc sign the way Xcode's linker does on a Mac.
+          codesign --force --sign - "$BIN"
+
+      - name: Verify macOS arm64 Mach-O & ad-hoc signature
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/verify@v1
+        with:
+          path: bridge-rs/target/aarch64-apple-darwin/release/leash-bridge
+          arches: arm64
+          require-signed: "true"
 
       - name: Package archive
         run: |
@@ -261,56 +305,75 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+  build-windows:
+    needs: meta
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      installer_version: ${{ needs.meta.outputs.installer_version }}
+      file_name: Leash-Windows-${{ needs.meta.outputs.tag }}-x64.msi
+
   build-macos:
     needs: meta
-    # MACOSX_DEPLOYMENT_TARGET = 26.0 requires Xcode 26 SDK on macOS 26.
-    runs-on: macos-26
-    timeout-minutes: 45
+    # No macOS runner: xcodebuild runs with Xcode 27.3 inside headless macOS (tiann/iDroid) on ARM64 Linux,
+    # then the .app is ad-hoc signed (rcodesign) and packed into a UDZO .dmg on Linux.
+    # MACOSX_DEPLOYMENT_TARGET = 26.0 requires the Xcode 26+ SDK (iDroid toolchain ships Xcode 27.3 / MacOSX 27.3).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show Xcode version
-        run: xcodebuild -version
+      - name: Build LeashMac (Release) with Xcode inside iDroid
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          timeout: "2700"
+          command: |
+            set -euo pipefail
+            xcodebuild -version
+            xcodebuild \
+              -project ios/Leash.xcodeproj \
+              -scheme LeashMac \
+              -configuration Release \
+              -destination 'generic/platform=macOS' \
+              -derivedDataPath build/macos \
+              MARKETING_VERSION="${{ needs.meta.outputs.version }}" \
+              CURRENT_PROJECT_VERSION="${{ needs.meta.outputs.build_number }}" \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+            ls -la build/macos/Build/Products/Release/
 
-      - name: Build LeashMac (Release)
-        run: |
-          set -euo pipefail
-          xcodebuild \
-            -project ios/Leash.xcodeproj \
-            -scheme LeashMac \
-            -configuration Release \
-            -destination 'generic/platform=macOS' \
-            -derivedDataPath build/macos \
-            MARKETING_VERSION="${{ needs.meta.outputs.version }}" \
-            CURRENT_PROJECT_VERSION="${{ needs.meta.outputs.build_number }}" \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+      - name: Unmount guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+      - name: Install Linux signing tools (rcodesign + codesign shim, no Apple SDK)
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
+        with:
+          skip-sdk: "true"
+
+      - name: Prepare output directory
+        run: mkdir -p dist
 
       - name: Ad-hoc sign & package DMG
-        run: |
-          set -euo pipefail
-          APP="build/macos/Build/Products/Release/Leash.app"
-          codesign --force --deep --sign - \
-            --entitlements ios/Config/LeashMac.entitlements \
-            "$APP"
-          codesign --verify --deep --strict "$APP"
-
-          rm -rf build/dmg-stage
-          mkdir -p build/dmg-stage dist
-          cp -R "$APP" build/dmg-stage/Leash.app
-          ln -s /Applications build/dmg-stage/Applications
-          rm -rf build/macos
-
-          # Explicit -size avoids hdiutil -srcfolder under-sizing APFS images for small app bundles (ENOSPC on /Volumes/Leash).
-          STAGE_KB=$(du -sk build/dmg-stage | awk '{print $1}')
-          DMG_MB=$(( STAGE_KB / 1024 * 2 + 64 ))
-          hdiutil create \
-            -volname "Leash" \
-            -srcfolder build/dmg-stage \
-            -size "${DMG_MB}m" \
-            -fs APFS \
-            -ov -format UDZO \
-            "dist/Leash-macOS-${{ needs.meta.outputs.tag }}.dmg"
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@v1
+        with:
+          app-name: Leash
+          bundle-id: dev.leash.personal
+          version: ${{ needs.meta.outputs.version }}
+          build-number: ${{ needs.meta.outputs.build_number }}
+          min-macos-version: "26.0"
+          app-bundle: build/macos/Build/Products/Release/Leash.app
+          entitlements: ios/Config/LeashMac.entitlements
+          codesign-identity: adhoc
+          strip-symbols: "false"
+          build-dmg: "true"
+          dmg-out: dist/Leash-macOS-${{ needs.meta.outputs.tag }}.dmg
+          out-dir: dist-macos
+          verify: "true"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
@@ -321,31 +384,61 @@ jobs:
 
   build-ios:
     needs: meta
-    # IPHONEOS_DEPLOYMENT_TARGET = 26.0 requires Xcode 26 SDK on macOS 26.
-    runs-on: macos-26
-    timeout-minutes: 45
+    # No macOS runner: Tailnet.xcframework (gomobile) and Leash are built with Xcode 27.3 inside headless
+    # macOS (tiann/iDroid) on ARM64 Linux; the unsigned IPA is zipped on Linux.
+    # IPHONEOS_DEPLOYMENT_TARGET = 26.0 requires the Xcode 26+ SDK (iDroid toolchain ships Xcode 27.3 / iPhoneOS 27.3).
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      - name: Set up Go (pinned by tailnet/go.mod)
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: tailnet/go.mod
-          cache: true
-          cache-dependency-path: tailnet/go.sum
-
-      - name: Build Tailnet.xcframework (built-in Tailscale)
+      - name: Download macOS arm64 Go toolchain for the iDroid guest (pinned by tailnet/go.mod)
+        shell: bash
         run: |
           set -euo pipefail
-          cd tailnet
-          ./build-ios.sh
+          GO_VERSION="$(awk '$1 == "go" { print $2; exit }' tailnet/go.mod)"
+          [ -n "$GO_VERSION" ] || { echo "error: go version not found in tailnet/go.mod" >&2; exit 1; }
+          echo "Using go${GO_VERSION}.darwin-arm64.tar.gz"
+          curl -fsSL --retry 3 --proto '=https' --tlsv1.2 \
+            "https://go.dev/dl/go${GO_VERSION}.darwin-arm64.tar.gz" \
+            -o "$RUNNER_TEMP/go-darwin-arm64.tar.gz"
+          ls -lh "$RUNNER_TEMP/go-darwin-arm64.tar.gz"
 
-      - name: Build Leash iOS (Release, unsigned)
+      - name: Provision Apple Xcode 27.3 in headless macOS (iDroid)
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+
+      - name: Extract Go toolchain into the guest rootfs
+        shell: bash
         run: |
           set -euo pipefail
+          ROOT="${{ steps.xcode.outputs.root }}"
+          rm -rf "$ROOT/work/go"
+          tar -xzf "$RUNNER_TEMP/go-darwin-arm64.tar.gz" -C "$ROOT/work"
+          ls -la "$ROOT/work/go/bin"
+
+      - name: Build Tailnet.xcframework and Leash iOS inside iDroid
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "${{ steps.xcode.outputs.root }}/work/leash-ios.sh" <<'SCRIPT'
+          #!/bin/bash
+          set -euo pipefail
+          export GOROOT=/work/go
+          export GOPATH=/work/gopath
+          export GOCACHE=/work/gocache
+          export GOBIN=/work/gopath/bin
+          export PATH="/work/go/bin:/work/gopath/bin:$PATH"
+          export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          echo "=== toolchain ==="
+          go version
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          cd /work/workspace
+          echo "=== build Tailnet.xcframework (gomobile bind) ==="
+          (cd tailnet && ./build-ios.sh)
+          echo "=== build Leash iOS (Release, unsigned) ==="
           xcodebuild \
             -project ios/Leash.xcodeproj \
             -scheme Leash \
@@ -356,13 +449,30 @@ jobs:
             CURRENT_PROJECT_VERSION="${{ needs.meta.outputs.build_number }}" \
             CODE_SIGNING_ALLOWED=NO \
             build
+          ls -la build/ios/Build/Products/Release-iphoneos/
+          SCRIPT
+          chmod +x "${{ steps.xcode.outputs.root }}/work/leash-ios.sh"
+          "${{ steps.xcode.outputs.runner }}" \
+            --root "${{ steps.xcode.outputs.root }}" \
+            --ikernel "${{ steps.xcode.outputs.ikernel }}" \
+            --timeout 2700 \
+            -- /bin/bash /work/leash-ios.sh
+
+      - name: Unmount guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
 
       - name: Package unsigned IPA
+        shell: bash
         run: |
           set -euo pipefail
+          rm -rf build/ipa
           mkdir -p build/ipa/Payload dist
           cp -R build/ios/Build/Products/Release-iphoneos/Leash.app build/ipa/Payload/
           (cd build/ipa && zip -qr "../../dist/Leash-iOS-${{ needs.meta.outputs.tag }}-unsigned.ipa" Payload)
+          ls -lh dist/
 
       - name: Upload iOS artifact
         uses: actions/upload-artifact@v4
@@ -372,7 +482,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    needs: [meta, build-bridge, build-android, build-macos, build-ios]
+    needs: [meta, build-bridge, build-android, build-windows, build-macos, build-ios]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -432,6 +542,7 @@ jobs:
           | Platform | File | Notes |
           |---|---|---|
           | **Android** | \`${ANDROID_FILE}\` | arm64-v8a with built-in Tailscale |
+          | **Windows** | \`Leash-Windows-${TAG}-x64.msi\` | Windows 10/11 x64, unsigned — if SmartScreen stops it, choose **More info → Run anyway**. Installs for your user only, no administrator needed. To update, quit Leash from its tray icon and run the newer installer; settings are kept |
           | **macOS** | \`Leash-macOS-${TAG}.dmg\` | macOS 26+, ad-hoc signed — after dragging \`Leash.app\` to \`/Applications\`, run \`xattr -cr /Applications/Leash.app\` before opening |
           | **iOS (iPhone)** | \`Leash-iOS-${TAG}-unsigned.ipa\` | iOS 26+ with built-in Tailscale, unsigned — install with SideStore, AltStore, Sideloadly, or your own signing tool |
 

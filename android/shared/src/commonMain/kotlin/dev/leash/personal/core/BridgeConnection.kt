@@ -391,6 +391,8 @@ class BridgeConnection(
         runCatching { sendRaw(PresenceFrame(visible, desk, deskWhy).toProtocolJson().withField("op", JsonPrimitive("presence"))) }
     }
 
+    override fun send(frame: JsonElement) = sendRaw(frame)
+
     private fun sendRaw(obj: JsonElement) {
         val s = socket
         if (s == null || state != LinkState.Connected) throw BridgeError.notConnected()

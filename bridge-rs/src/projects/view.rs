@@ -68,7 +68,7 @@ impl Projects {
         let c = &p.coordinator;
         let pending = c.session_id.as_deref().and_then(|s| Some(self.hubs.get(&p.agent)?.pending_of(s).len())).unwrap_or(0) as u64;
         Project {
-            id: p.id.clone(), name: p.name.clone(), tint: p.tint, agent: p.agent.clone(), cwd: p.cwd.clone(),
+            id: p.id.clone(), name: p.name.clone(), tint: p.tint, agent: p.agent.clone(), cwd: p.cwd.clone(), workspace: p.workspace.clone(),
             coordinator: ProjectCoordinator {
                 session_id: c.session_id.clone(), since: c.since, running: self.is_busy(&p.agent, c.session_id.as_deref()), pending, step: c.step.clone(),
                 context_used: c.context_used, context_size: c.context_size,

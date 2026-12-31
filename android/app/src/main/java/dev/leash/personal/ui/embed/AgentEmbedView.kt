@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.leash.personal.R
+import dev.leash.personal.core.fileSession
 import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.LeashFullScreen
 import dev.leash.personal.ui.components.LocalAppModel
@@ -77,9 +78,10 @@ private const val INLINE_MAX_DP = 800f
 /** Fetches the widget file through bridge/readFile; null text means the bridge says it is not usable (the message says why). */
 private class EmbedFile(val text: String?, val error: String?)
 
-private suspend fun loadEmbed(model: dev.leash.personal.core.AppModel, src: String, agent: String, tooBig: String, notHtml: String, unsupported: String): EmbedFile {
+/** [sessionId]: the conversation whose desktop folder has the file; null reads it on the bridge's computer. */
+private suspend fun loadEmbed(model: dev.leash.personal.core.AppModel, src: String, agent: String, sessionId: String?, tooBig: String, notHtml: String, unsupported: String): EmbedFile {
     val path = AgentEmbed.localPath(src) ?: return EmbedFile(null, unsupported)
-    val (text, truncated, binary) = model.readFile(path, agent)
+    val (text, truncated, binary) = model.readFile(path, agent, sessionId)
     if (binary || text == null) return EmbedFile(null, notHtml)
     if (truncated) return EmbedFile(null, tooBig)
     return EmbedFile(text, null)
@@ -94,7 +96,9 @@ fun AgentEmbedView(src: String, modifier: Modifier = Modifier) {
     val model = LocalAppModel.current
     val transcript = LocalTranscript.current
     val grew = LocalContentGrew.current
-    val key = transcript.agent + "|" + src
+    // two desktops can have different files at the same path, so the conversation is part of the key there
+    val fileSession = remember(src, transcript) { AgentEmbed.localPath(src)?.let { model?.state?.value?.fileSession(it, transcript.sessionId) } }
+    val key = listOfNotNull(transcript.agent, fileSession, src).joinToString("|")
     val errors = errorWords()
     var html by remember(key) { mutableStateOf(EmbedCache.html[key]) }
     var error by remember(key) { mutableStateOf<String?>(null) }
@@ -109,7 +113,7 @@ fun AgentEmbedView(src: String, modifier: Modifier = Modifier) {
         val m = model ?: return@LaunchedEffect
         error = null
         try {
-            val r = loadEmbed(m, src, transcript.agent, tooBig, notHtml, unsupported)
+            val r = loadEmbed(m, src, transcript.agent, fileSession, tooBig, notHtml, unsupported)
             if (r.text == null) { error = r.error; html = null; return@LaunchedEffect }
             EmbedCache.html[key] = r.text
             if (html != r.text) html = r.text
@@ -144,12 +148,12 @@ fun AgentEmbedView(src: String, modifier: Modifier = Modifier) {
             else -> Box(Modifier.fillMaxWidth().height(maxOf(height, 120f).coerceAtMost(INLINE_MAX_DP).dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
         }
     }
-    if (fullscreen && html != null) EmbedFullscreen(key, src, transcript.agent, html!!) { fullscreen = false }
+    if (fullscreen && html != null) EmbedFullscreen(key, src, transcript.agent, fileSession, html!!) { fullscreen = false }
 }
 
 /** The phone counterpart of agy's side-pane artifact view: the widget on the whole page, reloadable. */
 @Composable
-private fun EmbedFullscreen(key: String, src: String, agent: String, initial: String, onClose: () -> Unit) {
+private fun EmbedFullscreen(key: String, src: String, agent: String, sessionId: String?, initial: String, onClose: () -> Unit) {
     val model = LocalAppModel.current
     var html by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -162,7 +166,7 @@ private fun EmbedFullscreen(key: String, src: String, agent: String, initial: St
     LaunchedEffect(reload) {
         val m = model ?: return@LaunchedEffect
         try {
-            val r = loadEmbed(m, src, agent, tooBig, notHtml, unsupported)
+            val r = loadEmbed(m, src, agent, sessionId, tooBig, notHtml, unsupported)
             if (r.text == null) { error = r.error; return@LaunchedEffect }
             error = null
             if (html != r.text) { html = r.text; EmbedCache.html[key] = r.text }

@@ -13,6 +13,11 @@ extension MacSidebarView {
                                            showThreadSessions: showThreadSessions, selection: selection)
             },
             folder: { s in
+                if let ws = s.workspace {
+                    let cleanRoot = ws.root.trimmingCharacters(in: CharacterSet(charactersIn: "/\\"))
+                    let title = s.folderName.isEmpty ? ws.root : s.folderName
+                    return .init(id: "peer:\(ws.peerId):\(cleanRoot)", title: title)
+                }
                 let name = model.folderTitle(s.cwd, agent: s.agent)
                 // one "General": every agent's home directory
                 if name.isGeneral { return .init(id: "leash.general", title: name.title, isGeneral: true) }
@@ -192,9 +197,11 @@ extension MacSidebarView {
     }
 
     private func folderRow(_ folder: MacSidebarOutline.Folder, all: [MacSidebarOutline.Folder]) -> some View {
-        let canCreate = model.isReady(folder.agent) && creatingIn == nil
+        let peerOnline = folder.workspace.map { ws in model.workspacePeers.contains { $0.peerId == ws.peerId && $0.online } } ?? true
+        let canCreate = model.isReady(folder.agent) && creatingIn == nil && peerOnline
         return MacSidebarFolderRow(
             folder: folder,
+            peerOnline: peerOnline,
             unread: folder.items.contains { model.isUnread($0) },
             creating: creatingIn == folder.id,
             canCreate: canCreate,
@@ -323,7 +330,7 @@ extension MacSidebarView {
         Task {
             defer { creatingIn = nil }
             do {
-                let id = try await model.newSession(cwd: folder.path, agent: folder.agent)
+                let id = try await model.newSession(cwd: folder.path, agent: folder.agent, workspace: folder.workspace)
                 navigation.openConversation(id, fallbackSplitId: splitSessionId)
                 MacToastCenter.shared.show(String(localized: "New chat in \(folder.title)"), systemImage: "sparkles")
             } catch {

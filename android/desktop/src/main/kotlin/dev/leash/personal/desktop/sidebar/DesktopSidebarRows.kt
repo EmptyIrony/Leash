@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ import dev.leash.personal.desktop.res.row_mark_read
 import dev.leash.personal.desktop.res.row_mark_unread
 import dev.leash.personal.desktop.res.row_open_in_split
 import dev.leash.personal.desktop.res.show_more
+import dev.leash.personal.desktop.res.ws_peer_offline
 import dev.leash.personal.desktop.res.thread_approve
 import dev.leash.personal.desktop.res.thread_handing_off
 import dev.leash.personal.desktop.res.thread_unassigned
@@ -254,6 +256,8 @@ internal fun SidebarFolderRow(
     onQuickNew: () -> Unit,
     onCollapseAll: () -> Unit,
     onExpandAll: () -> Unit,
+    workspacePeerName: String? = null,
+    peerOnline: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val c = Leash.colors
@@ -262,6 +266,7 @@ internal fun SidebarFolderRow(
     var menu by remember { mutableStateOf(false) }
     val reduced = LocalReduceMotion.current
     val help = stringResource(Res.string.folder_new_help, title)
+    val isLocalWs = workspacePeerName != null
     Box(
         modifier.fillMaxWidth().onRightClick { menu = true }.semantics {
             heading()
@@ -274,8 +279,38 @@ internal fun SidebarFolderRow(
             onClick = onToggle,
             weight = FontWeight.SemiBold,
             source = source,
-            icon = { SidebarSymbol(if (isGeneral) LeashIcons.general else LeashIcons.folder, if (isGeneral) c.textSecondary else c.accent.copy(alpha = 0.88f)) },
+            icon = {
+                val sym = when {
+                    isLocalWs -> androidx.compose.material.icons.Icons.Outlined.Computer
+                    isGeneral -> LeashIcons.general
+                    else -> LeashIcons.folder
+                }
+                val tint = when {
+                    isLocalWs -> if (peerOnline) c.accent.copy(alpha = 0.92f) else c.textTertiary
+                    isGeneral -> c.textSecondary
+                    else -> c.accent.copy(alpha = 0.88f)
+                }
+                SidebarSymbol(sym, tint)
+            },
             trailing = {
+                if (isLocalWs) {
+                    val peerLabel = workspacePeerName.orEmpty()
+                    if (!peerOnline) {
+                        DeskTooltip(stringResource(Res.string.ws_peer_offline, peerLabel)) {
+                            Box(Modifier.size(6.dp).background(c.attention.copy(alpha = 0.85f), CircleShape))
+                        }
+                    }
+                    if (!hovered && peerLabel.isNotEmpty()) {
+                        Text(
+                            peerLabel,
+                            style = DeskType.of(10f, FontWeight.Medium),
+                            color = c.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 68.dp),
+                        )
+                    }
+                }
                 AnimatedVisibility(unread && !open, enter = Motion.popEnter(reduced), exit = Motion.popExit(reduced)) {
                     Box(Modifier.size(6.dp).background(c.accent, CircleShape))
                 }

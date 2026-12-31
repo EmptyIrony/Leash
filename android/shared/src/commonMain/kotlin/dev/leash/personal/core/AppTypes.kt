@@ -11,11 +11,13 @@ import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.core.protocol.UndoMode
 import dev.leash.personal.core.protocol.UsagePeriod
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.protocol.UsageReport
+import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import kotlinx.serialization.json.JsonElement
 
 /** A native update still going (the bridge is updating the CLI or starting the agent again). */
@@ -83,13 +85,16 @@ data class SessionSummary(
     val markedUnread: Boolean = false,
     /** Team thread title when this conversation is one agent's part of a thread. */
     val thread: String? = null,
+    /** Desktop local workspace binding when this conversation works on a desktop client's local folder. */
+    val workspace: SessionWorkspaceRef? = null,
 ) {
     companion object {
         /** A listed conversation (the `sessions` push, session/list) as the screens keep it. */
         fun of(e: SessionEntry) = SessionSummary(
-            id = e.sessionId, agent = e.agent, cwd = e.cwd ?: "", title = e.title, updatedAtMs = parseIsoMillis(e.updatedAt),
+            id = e.sessionId, agent = e.agent, cwd = e.workspace?.root ?: e.cwd ?: "", title = e.title, updatedAtMs = parseIsoMillis(e.updatedAt),
             running = e.running || e.subagents > 0, pendingCount = e.pending.toInt(), lockedBy = e.lockedBy, lastStopReason = e.stopReason,
             turnEndedAtMs = e.turnEndedAt, seenAtMs = e.seenAt, markedUnread = e.markedUnread, thread = e.thread?.title?.takeIf { it.isNotEmpty() },
+            workspace = e.workspace,
         )
         /** True when [path] is Leash's task worktree root (`~/.leash/worktrees`) or inside it. */
         fun isTaskWorktreePath(path: String): Boolean {
@@ -101,10 +106,11 @@ data class SessionSummary(
         }
     }
 
+    val isLocalWorkspace: Boolean get() = workspace != null
     /** Null for a conversation with no title yet (the UI says "Conversation" and a piece of its id, see [shortId]). */
     val displayTitle: String? get() = title?.takeIf { it.isNotEmpty() }
     val shortId: String get() = id.take(8)
-    val folderName: String get() = cwd.trimEnd('/').substringAfterLast('/')
+    val folderName: String get() = cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
     /** True when this conversation runs in a task worktree (`~/.leash/worktrees/...`). */
     val isTaskWorktree: Boolean get() = isTaskWorktreePath(cwd)
 }
@@ -228,6 +234,8 @@ data class AppState(
     val teamBoardError: Problem? = null,
     /** The bridge's latest Projects board (`ready`, `{op: "projects"}`), used for alert routing. */
     val projectsBoard: ProjectsBoard? = null,
+    /** Connected desktop local workspace peers (`ready.workspaces`, `{op: "workspaces"}`). */
+    val workspacePeers: List<WorkspacePeerSummary> = emptyList(),
     val teamTabs: Boolean = false,
     val showThreadSessions: Boolean = false,
     val teamSampleBoard: Boolean = false,
@@ -247,6 +255,7 @@ data class AppState(
     /** at least one agent can take work */
     val agentReady: Boolean get() = isConnected && (if (agents.isEmpty()) agentState == "ready" else agents.any { it.isReady })
     fun agent(id: String): AgentInfo? = agents.firstOrNull { it.id == id }
+    fun workspacePeer(peerId: String): WorkspacePeerSummary? = workspacePeers.firstOrNull { it.peerId == peerId }
     fun isReady(agentId: String): Boolean = isConnected && (agent(agentId)?.isReady ?: (agentId == "agy" && agentState == "ready"))
     fun steers(agentId: String) = agent(agentId)?.steering ?: false
     fun hasTurbo(agentId: String) = agent(agentId)?.turbo ?: false
@@ -271,11 +280,26 @@ data class AppState(
         val h = home(agent)
         return if (h != null && p.startsWith(h)) "~" + p.substring(h.length) else p
     }
+    fun shortLocalPath(p: String, home: String?): String {
+        if (home.isNullOrEmpty()) return p
+        return if (p.startsWith(home)) "~" + p.substring(home.length) else p
+    }
     fun recentFolders(agent: String): List<String> {
         val seen = mutableSetOf<String>()
         val out = mutableListOf<String>()
         for (s in sessions) {
-            if (s.agent == agent && s.cwd.isNotEmpty() && !s.isTaskWorktree && seen.add(s.cwd)) {
+            if (s.agent == agent && !s.isLocalWorkspace && s.cwd.isNotEmpty() && !s.isTaskWorktree && seen.add(s.cwd)) {
+                out += s.cwd
+                if (out.size >= 12) break
+            }
+        }
+        return out
+    }
+    fun recentLocalFolders(peerId: String): List<String> {
+        val seen = mutableSetOf<String>()
+        val out = mutableListOf<String>()
+        for (s in sessions) {
+            if (s.workspace?.peerId == peerId && s.cwd.isNotEmpty() && !s.isTaskWorktree && seen.add(s.cwd)) {
                 out += s.cwd
                 if (out.size >= 12) break
             }

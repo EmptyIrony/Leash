@@ -117,6 +117,8 @@ pub struct Session {
     pub unlisted: Option<Unlisted>,
     pub synth_user_text: String,
     pub auto_approve: bool,
+    /// Tool keys (`leash_workspace:Write`, `local_mcp:db__write`, …) the user chose `allow_always` for in this conversation.
+    pub allowed_tools: HashSet<String>,
     pub queue: Vec<QueueItem>,
     /// the queue outlived a rewind: what the user writes in place of the undone message goes before it
     pub queue_rewound: bool,
@@ -165,7 +167,7 @@ impl Session {
             media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, last_error: None, agent_gone: false, config_options: Value::Null,
             modes: Value::Null, chosen_mode: None, title: Value::Null, title_source: TitleSource::None, last_list_title: None, updated_at: Value::Null, unlisted: None,
-            synth_user_text: String::new(), auto_approve: false, queue: Vec::new(), queue_rewound: false, steer_after_pending: false, hold_queue: false, accum_usage: None,
+            synth_user_text: String::new(), auto_approve: false, allowed_tools: HashSet::new(), queue: Vec::new(), queue_rewound: false, steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
             context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
             turn_start: 0, turn_first_output: 0, speed_clock: crate::usage::TurnSpeedClock::default(), subscribers: Vec::new(), commands: None, prompt_suggestions: None, last_active: 0, ext_baseline: None,
@@ -280,6 +282,9 @@ pub struct Pending {
     pub subagent: Option<crate::protocol::RequestSubagent>,
     pub created_at: u64,
     pub noticed_at: Option<u64>,
+    /// Set for a permission the bridge itself asks for (a bridge-run mutating tool): the waiting thread gets the final
+    /// outcome here; `rpc_id` is null so nothing is answered on the agent's connection.
+    pub bridge_waiter: Option<std::sync::mpsc::Sender<Value>>,
 }
 
 pub struct LocksCache { pub at: u64, pub value: Value }

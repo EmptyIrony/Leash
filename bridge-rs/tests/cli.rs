@@ -91,8 +91,9 @@ fn serve_takes_a_phone_and_stops_on_sigterm() {
     // SIGTERM: a clean shutdown
     #[cfg(unix)]
     {
-        unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-        unsafe { kill(child.0.id() as i32, 15); }
+        use nix::sys::signal::{kill, Signal};
+        use nix::unistd::Pid;
+        kill(Pid::from_raw(child.0.id() as i32), Signal::SIGTERM).unwrap();
         let rest: Vec<String> = std::iter::from_fn(|| lines.recv_timeout(Duration::from_secs(20)).ok()).collect();
         assert!(rest.iter().any(|l| l.contains("shutting down")), "{:?}", rest);
         assert!(child.0.wait().unwrap().success());
@@ -129,4 +130,59 @@ fn doctor_pair_and_bad_commands() {
     assert_eq!(u.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&u.stderr).starts_with("usage: leash-bridge"));
     let _ = std::fs::remove_dir_all(&h);
+}
+
+#[cfg(unix)]
+#[test]
+fn sigterm_shutdown_waits_for_sigkill_escalation_on_stuck_agent() {
+    use nix::sys::signal::{kill, Signal};
+    use nix::unistd::Pid;
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = std::env::temp_dir().join(format!("leash-cli-stuck-{}", std::process::id())).to_string_lossy().into_owned();
+    let _ = std::fs::remove_dir_all(&h);
+    std::fs::create_dir_all(format!("{}/.leash", h)).unwrap();
+    let pid_file = format!("{}/pids.txt", h);
+    let script = format!("{}/stuck-agent.sh", h);
+    // Ignores SIGTERM (and ignores stdin EOF) while holding a grandchild sleep so only the 2 s SIGKILL escalation kills it.
+    std::fs::write(&script, format!(
+        "#!/bin/sh\ntrap '' TERM\nsleep 60 &\nGC=$!\necho \"$$ $GC\" > \"{}\"\nwhile true; do sleep 1; done\n",
+        pid_file
+    )).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cfg = serde_json::json!({"token": "sekrit", "port": 8787, "bind": "127.0.0.1",
+        "agents": [{"id": "stuck", "label": "Stuck", "command": "/bin/sh", "args": [script]}]});
+    std::fs::write(format!("{}/.leash/config.json", h), cfg.to_string()).unwrap();
+
+    let mut child = Kill(cmd(&h, &["serve"]).env("LEASH_PORT", free_port().to_string()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap());
+    let (tx, lines) = std::sync::mpsc::channel::<String>();
+    let stdout = child.0.stdout.take().unwrap();
+    std::thread::spawn(move || { for l in BufReader::new(stdout).lines().map_while(Result::ok) { if tx.send(l).is_err() { break; } } });
+    let start = Instant::now();
+    let mut ready = false;
+    while !ready && start.elapsed() < Duration::from_secs(15) {
+        if let Ok(l) = lines.recv_timeout(Duration::from_millis(200)) && l.contains("listening on") { ready = true; }
+    }
+    assert!(ready, "bridge did not start listening");
+    let wait_pids = Instant::now();
+    while !std::path::Path::new(&pid_file).exists() && wait_pids.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let raw = std::fs::read_to_string(&pid_file).expect("stuck agent wrote pids");
+    let parts: Vec<i32> = raw.split_whitespace().map(|s| s.parse().unwrap()).collect();
+    let (agent_pid, gc_pid) = (parts[0], parts[1]);
+    assert!(kill(Pid::from_raw(agent_pid), None).is_ok());
+    assert!(kill(Pid::from_raw(gc_pid), None).is_ok());
+
+    // SIGTERM the bridge: serve() must wait for SIGKILL escalation (~2 s) so neither child nor grandchild outlives it.
+    kill(Pid::from_raw(child.0.id() as i32), Signal::SIGTERM).unwrap();
+    assert!(child.0.wait().unwrap().success());
+    std::thread::sleep(Duration::from_millis(100));
+    let agent_alive = kill(Pid::from_raw(agent_pid), None).is_ok();
+    let gc_alive = kill(Pid::from_raw(gc_pid), None).is_ok();
+    if agent_alive { let _ = kill(Pid::from_raw(agent_pid), Signal::SIGKILL); }
+    if gc_alive { let _ = kill(Pid::from_raw(gc_pid), Signal::SIGKILL); }
+    let _ = std::fs::remove_dir_all(&h);
+    assert!(!agent_alive, "stuck agent pid {} survived bridge shutdown", agent_pid);
+    assert!(!gc_alive, "grandchild pid {} survived bridge shutdown", gc_pid);
 }

@@ -48,6 +48,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
+import dev.leash.personal.core.WorkspacePick
+import dev.leash.personal.core.permits
+import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import dev.leash.personal.core.toProblem
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
@@ -67,6 +70,11 @@ import dev.leash.personal.desktop.res.newsession_start
 import dev.leash.personal.desktop.res.newsession_starting
 import dev.leash.personal.desktop.res.newsession_subtitle
 import dev.leash.personal.desktop.res.newsession_title
+import dev.leash.personal.desktop.res.ws_choose_folder
+import dev.leash.personal.desktop.res.ws_no_recent_local_hint
+import dev.leash.personal.desktop.res.ws_not_permitted
+import dev.leash.personal.desktop.res.ws_peer_offline
+import dev.leash.personal.desktop.settings.pickLocalDirectory
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.DesktopSheet
@@ -88,17 +96,18 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The New Conversation sheet (ios MacNewSessionSheet), in New Thread's grammar: agent pods with live state, a folder field
- * that takes a typed or pasted path (~ is the agent's home), and a well of that agent's recent folders. One click picks a
- * folder, a double click (or Enter) starts there; Up / Down walk the list and Ctrl+1…9 pick an agent, so Ctrl+N then Enter
- * starts a conversation in the most recent folder. [onCreated] gets the new session's id.
+ * The New Conversation sheet (ios MacNewSessionSheet), in New Thread's grammar: agent pods with live state, an optional
+ * Location switcher (This Computer / online desktop peers vs Cloud/Bridge), a folder field that takes a typed or pasted path,
+ * and a well of recent folders. One click picks a folder, a double click (or Enter) starts there; Up / Down walk the list and
+ * Ctrl+1…9 pick an agent, so Ctrl+N then Enter starts a conversation in the most recent folder. [onCreated] gets the new session's id.
  */
 @Composable
 fun DesktopNewSessionSheet(visible: Boolean, onCreated: (String) -> Unit, onDismiss: () -> Unit) {
     var browsing by remember { mutableStateOf<BrowseRequest?>(null) }
     var picked by remember { mutableStateOf<String?>(null) }
+    var broadAsk by remember { mutableStateOf<BroadFolderAsk?>(null) }
     DesktopSheet(visible, onDismiss, maxWidth = 564.dp) {
-        NewSessionContent(onCreated, onDismiss, onBrowse = { browsing = it }, browsedFolder = picked, onBrowsedTaken = { picked = null })
+        NewSessionContent(onCreated, onDismiss, onBrowse = { browsing = it }, onBroadFolder = { broadAsk = it }, browsedFolder = picked, onBrowsedTaken = { picked = null })
     }
     val req = browsing
     DesktopFolderBrowserSheet(
@@ -108,6 +117,7 @@ fun DesktopNewSessionSheet(visible: Boolean, onCreated: (String) -> Unit, onDism
         onPick = { picked = it },
         onDismiss = { browsing = null },
     )
+    DesktopBroadFolderDialog(broadAsk.takeIf { visible }) { broadAsk = null }
 }
 
 /** What the folder browser opens on. */
@@ -119,14 +129,33 @@ private fun NewSessionContent(
     onCreated: (String) -> Unit,
     onDismiss: () -> Unit,
     onBrowse: (BrowseRequest) -> Unit,
+    onBroadFolder: (BroadFolderAsk) -> Unit,
     browsedFolder: String?,
     onBrowsedTaken: () -> Unit,
 ) {
     val shell = LocalDesktopShell.current
     val model = shell.model
     val state by model.state.collectAsState()
+    val localWs by shell.localWorkspace.state.collectAsState()
     val c = Leash.colors
     val scope = rememberCoroutineScope()
+    val chooseFolderTitle = stringResource(Res.string.ws_choose_folder)
+
+    val localPeerId = localWs.config.peerId
+    val onlinePeers = remember(state.workspacePeers) { state.workspacePeers.filter { it.online } }
+    var selectedPeerId by remember {
+        mutableStateOf(
+            if (localWs.config.enabled && onlinePeers.any { it.peerId == localPeerId }) localPeerId else null,
+        )
+    }
+    var lastPeer by remember { mutableStateOf<WorkspacePeerSummary?>(null) }
+    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer) { WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer) }
+    LaunchedEffect(pick) { if (pick.online) lastPeer = pick.peer }
+    val activePeer = pick.peer
+    val isLocalThisComputer = activePeer?.peerId == localPeerId
+    // What the user switched off, per computer: a fresh announcement of the same one must not switch it on again.
+    var mcpOff by remember(selectedPeerId) { mutableStateOf(emptySet<String>()) }
+    var skillsOff by remember(selectedPeerId) { mutableStateOf(emptySet<String>()) }
 
     val agentIds = if (state.agents.isEmpty()) listOf("agy") else state.agents.map { it.id }
     var agent by remember { mutableStateOf(state.lastNewAgent.takeIf { it in agentIds } ?: agentIds.first()) }
@@ -138,26 +167,48 @@ private fun NewSessionContent(
     val listFocus = remember { FocusRequester() }
     var fieldFocused by remember { mutableStateOf(false) }
 
-    val recent = state.recentFolders(agent)
+    val peerChoices = pick.choices(state.workspacePeers)
+    val recent = remember(state.sessions, agent, activePeer) {
+        if (activePeer != null) {
+            (state.recentLocalFolders(activePeer.peerId) + activePeer.roots).distinct()
+        } else {
+            state.recentFolders(agent)
+        }
+    }
     val ready = state.isReady(agent)
-    val canBrowse = state.isConnected && ready && creating == null
-    val resolvedPath = selectedFolder?.takeIf { folderPath == state.shortPath(it, agent) } ?: FolderPaths.expandHome(folderPath, state.home(agent))
-    val canStart = resolvedPath.isNotEmpty() && ready && creating == null
+    val canBrowse = if (activePeer != null) isLocalThisComputer && creating == null else state.isConnected && ready && creating == null
+    fun displayPath(cwd: String): String =
+        if (activePeer != null) state.shortLocalPath(cwd, activePeer.home) else state.shortPath(cwd, agent)
+
+    val activeHome = activePeer?.home ?: state.home(agent)
+    val resolvedPath = selectedFolder?.takeIf { folderPath == displayPath(it) } ?: FolderPaths.expandHome(folderPath, activeHome)
+    val canStart = resolvedPath.isNotEmpty() && ready && creating == null && !pick.blocked
+    val notPermitted = activePeer != null && !isLocalThisComputer && pick.online && !activePeer.permits(resolvedPath)
     // one height across agents, so switching never resizes the sheet; short only when no agent has any
-    val wellHeight = if (agentIds.any { state.recentFolders(it).isNotEmpty() }) 236.dp else 150.dp
+    val wellHeight = if (agentIds.any { state.recentFolders(it).isNotEmpty() } || recent.isNotEmpty()) 216.dp else 140.dp
 
     fun choose(cwd: String) {
         selectedFolder = cwd
-        folderPath = state.shortPath(cwd, agent)
+        folderPath = displayPath(cwd)
         error = null
     }
     fun resetFolder(st: AppState, a: String) {
-        val first = st.recentFolders(a).firstOrNull()
-        if (first != null) { selectedFolder = first; folderPath = st.shortPath(first, a) }
-        else { selectedFolder = null; folderPath = st.home(a)?.let { st.shortPath(it, a) }.orEmpty() }
+        val list = if (activePeer != null) (st.recentLocalFolders(activePeer.peerId) + activePeer.roots).distinct() else st.recentFolders(a)
+        val first = if (isLocalThisComputer) localWs.config.proposal(list) else list.firstOrNull()
+        if (first != null) {
+            selectedFolder = first
+            folderPath = displayPath(first)
+        } else if (activePeer != null) {
+            // Which folder agents get on a desktop is the user's choice.
+            selectedFolder = null
+            folderPath = ""
+        } else {
+            selectedFolder = null
+            folderPath = st.home(a)?.let { st.shortPath(it, a) }.orEmpty()
+        }
         error = null
     }
-    fun isSelected(cwd: String) = selectedFolder == cwd && folderPath == state.shortPath(cwd, agent)
+    fun isSelected(cwd: String) = selectedFolder == cwd && folderPath == displayPath(cwd)
     fun move(delta: Int): Boolean {
         if (recent.isEmpty() || creating != null) return false
         val at = recent.indexOfFirst { isSelected(it) }
@@ -170,18 +221,32 @@ private fun NewSessionContent(
         agent = id
         model.setLastNewAgent(id)
     }
+    fun triggerBrowse() {
+        if (isLocalThisComputer) {
+            val pickedDir = pickLocalDirectory(chooseFolderTitle, resolvedPath.ifEmpty { null })
+            if (pickedDir != null) choose(pickedDir)
+        } else {
+            onBrowse(BrowseRequest(resolvedPath.ifEmpty { null }, agent))
+        }
+    }
     // Enter can arrive twice (the field and the sheet), so it checks creating first
-    fun start(folder: String? = null) {
-        if (creating != null || !ready) return
+    fun start(folder: String? = null, agreed: Boolean = false) {
+        if (creating != null || !ready || pick.blocked) return
         if (folder != null) choose(folder)
         val cwd = folder ?: resolvedPath
         if (cwd.isEmpty()) return
+        if (isLocalThisComputer && !agreed && localWs.config.needsConsent(cwd)) {
+            onBroadFolder(BroadFolderAsk(cwd) { start(cwd, agreed = true) })
+            return
+        }
         val a = agent
+        val wsRef = pick.ref(cwd, mcpOff, skillsOff)
+        if (isLocalThisComputer) shell.localWorkspace.rememberPickedRoot(cwd, agreed)
         creating = cwd
         error = null
         scope.launch {
             try {
-                val id = model.newSession(cwd, a)
+                val id = model.newSession(cwd, a, workspace = wsRef)
                 creating = null
                 onCreated(id)
             } catch (e: Exception) {
@@ -191,9 +256,9 @@ private fun NewSessionContent(
         }
     }
 
-    LaunchedEffect(agent) {
+    LaunchedEffect(agent, selectedPeerId) {
         resetFolder(model.state.value, agent)
-        runCatching { if (model.state.value.recentFolders(agent).isEmpty()) fieldFocus.requestFocus() else listFocus.requestFocus() }
+        runCatching { if (recent.isEmpty()) fieldFocus.requestFocus() else listFocus.requestFocus() }
     }
     LaunchedEffect(browsedFolder) {
         if (browsedFolder != null) { choose(browsedFolder); onBrowsedTaken() }
@@ -239,12 +304,30 @@ private fun NewSessionContent(
                 }
             }
 
+            if (peerChoices.isNotEmpty()) {
+                DesktopNewSessionWorkspacePicker(
+                    peers = peerChoices,
+                    localPeerId = localPeerId,
+                    bridgeHostname = state.bridgeHostname,
+                    selectedPeerId = selectedPeerId,
+                    onSelectPeer = { selectedPeerId = it },
+                    selectedMcpIds = pick.mcpServers.mapTo(HashSet()) { it.id } - mcpOff,
+                    onToggleMcp = { id -> mcpOff = if (id in mcpOff) mcpOff - id else mcpOff + id },
+                    selectedSkillNames = activePeer?.skills.orEmpty().mapTo(HashSet()) { it.name } - skillsOff,
+                    onToggleSkill = { name -> skillsOff = if (name in skillsOff) skillsOff - name else skillsOff + name },
+                    onOpenSettings = { shell.openSettings() },
+                )
+                AnimatedVisibility(pick.blocked) {
+                    SheetBanner(stringResource(Res.string.ws_peer_offline, activePeer?.name.orEmpty()), LeashIcons.warning, c.attention)
+                }
+            }
+
             // Folder
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SheetSectionLabel(stringResource(Res.string.newsession_folder))
                     Spacer(Modifier.weight(1f))
-                    BrowseButton(stringResource(Res.string.newsession_browse), canBrowse) { onBrowse(BrowseRequest(resolvedPath.ifEmpty { null }, agent)) }
+                    BrowseButton(stringResource(Res.string.newsession_browse), canBrowse) { triggerBrowse() }
                 }
                 val hover = remember { MutableInteractionSource() }
                 val hovered by hover.collectIsHoveredAsState()
@@ -269,6 +352,9 @@ private fun NewSessionContent(
                         }
                     }
                 }
+                AnimatedVisibility(notPermitted) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, activePeer?.name.orEmpty()), LeashIcons.warning, c.attention)
+                }
             }
 
             // Recent folders
@@ -279,8 +365,15 @@ private fun NewSessionContent(
                         Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
                             Icon(LeashIcons.folder, null, Modifier.size(24.dp), tint = c.textTertiary)
                             Text(stringResource(Res.string.newsession_no_recent), style = DeskType.of(13f, FontWeight.Medium), color = c.textSecondary)
-                            Text(stringResource(Res.string.newsession_no_recent_hint, state.agentLabel(agent)), style = DeskType.of(12f), color = c.textTertiary)
-                            BrowseButton(stringResource(Res.string.newsession_browse_folders), canBrowse) { onBrowse(BrowseRequest(resolvedPath.ifEmpty { null }, agent)) }
+                            Text(
+                                if (activePeer != null) stringResource(Res.string.ws_no_recent_local_hint, activePeer.name)
+                                else stringResource(Res.string.newsession_no_recent_hint, state.agentLabel(agent)),
+                                style = DeskType.of(12f),
+                                color = c.textTertiary,
+                            )
+                            if (canBrowse) {
+                                BrowseButton(stringResource(Res.string.newsession_browse_folders), canBrowse) { triggerBrowse() }
+                            }
                         }
                     } else {
                         val list = rememberLazyListState()
@@ -297,7 +390,7 @@ private fun NewSessionContent(
                             items(recent, key = { it }) { cwd ->
                                 RecentFolderRow(
                                     name = FolderPaths.folderName(cwd),
-                                    path = state.shortPath(cwd, agent),
+                                    path = displayPath(cwd),
                                     selected = isSelected(cwd),
                                     busy = creating == cwd,
                                     onSelect = { choose(cwd); runCatching { listFocus.requestFocus() } },

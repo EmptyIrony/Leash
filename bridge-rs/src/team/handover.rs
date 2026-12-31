@@ -123,9 +123,27 @@ impl Team {
     /// "to" takes the thread: its own conversation in it carries on, or a new one starts with the note.
     pub(crate) fn give(&self, tid: &str, to: &str, dir: &str, g: Give) -> Result<(), String> {
         let h = self.hub(to).map_err(|e| e.message)?;
-        let back = { let st = self.lock(); st.threads.get(tid).is_some_and(|t| t.at(&["sessions", to]).truthy()) && !g.fresh };
+        let (back, inherited_ws) = {
+            let st = self.lock();
+            let t = st.threads.get(tid);
+            let back = t.is_some_and(|t| t.at(&["sessions", to]).truthy()) && !g.fresh;
+            let ws = t.and_then(|t| {
+                let stored = t.get("workspace");
+                if stored.is_object() { return Some(stored.clone()); }
+                // Fallback for threads started before workspace was recorded on the thread: inspect the source session.
+                let from_id = g.from.as_deref().or_else(|| t.get("holder").as_str());
+                let from_sid = from_id.and_then(|aid| t.at(&["sessions", aid]).as_str());
+                let from_hub = from_id.and_then(|aid| self.hubs.get(aid));
+                from_hub.zip(from_sid)
+                    .and_then(|(fh, fsid)| fh.workspace_peers.as_ref().and_then(|wp| wp.session_workspace(fsid)))
+                    .map(|w| crate::protocol::to_value(&w))
+            });
+            (back, ws)
+        };
         if !back {
-            let r = h.new_session(Some(&self.client), obj! { "cwd" => dir, "teamThread" => true }).map_err(|e| e.message)?;
+            let mut req = obj! { "cwd" => dir, "teamThread" => true };
+            if let Some(ref ws) = inherited_ws { req.set("workspace", ws.clone()); }
+            let r = h.new_session(Some(&self.client), req).map_err(|e| e.message)?;
             let sid = r.get("sessionId").to_js_string();
             let mut st = self.lock();
             let mut learn = None;
@@ -137,8 +155,14 @@ impl Team {
                     match t.get_mut("retired").and_then(Value::as_array_mut) { Some(a) => a.push(r), None => t.set("retired", vec![r]) }
                 }
                 t.get_mut("sessions").map(|m| m.set(to, sid.as_str()));
-                t.get_mut("cwds").map(|m| m.set(to, dir));
-                if let Some(f) = &g.from { if let Some(fd) = t.at(&["cwds", f]).as_str().filter(|d| !d.is_empty()) { learn = Some((f.clone(), fd.to_string())); } }
+                let stored_dir = inherited_ws.as_ref().and_then(|w| w.get("root").as_str()).unwrap_or(dir);
+                t.get_mut("cwds").map(|m| m.set(to, stored_dir));
+                if let Some(ref ws) = inherited_ws && !t.get("workspace").is_object() {
+                    t.set("workspace", ws.clone());
+                }
+                if inherited_ws.is_none() {
+                    if let Some(f) = &g.from { if let Some(fd) = t.at(&["cwds", f]).as_str().filter(|d| !d.is_empty()) { learn = Some((f.clone(), fd.to_string())); } }
+                }
             }
             st.by_session.insert(key(to, &sid), tid.to_string());
             if let Some((f, fd)) = learn { self.places.learn(&self.hubs, &f, &fd, to, dir); }

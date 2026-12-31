@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::{Child, Command};
+#[cfg(unix)]
+use process_wrap::std::ChildWrapper;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform { Posix, Win32 }
@@ -23,14 +25,9 @@ pub type Env = HashMap<String, String>;
 
 /// `os.hostname()`
 pub fn hostname() -> String {
-    #[cfg(unix)]
-    {
-        unsafe extern "C" { fn gethostname(name: *mut u8, len: usize) -> i32; }
-        let mut buf = [0u8; 256];
-        if unsafe { gethostname(buf.as_mut_ptr(), buf.len()) } == 0 {
-            let n = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-            return String::from_utf8_lossy(&buf[..n]).into_owned();
-        }
+    if let Ok(name) = hostname::get() {
+        let name = name.to_string_lossy().into_owned();
+        if !name.is_empty() { return name; }
     }
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "localhost".into())
 }
@@ -288,35 +285,110 @@ pub fn command_for(spec: &SpawnSpec) -> Command {
     c
 }
 
-#[cfg(unix)]
-unsafe extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
-    fn setsid() -> i32;
-    fn getpid() -> i32;
+/// A spawned child: a plain `std` child, or on Unix a `process-wrap` session child for a detached spawn.
+pub enum SpawnedChild {
+    Std(Child),
+    #[cfg(unix)]
+    Session(Box<dyn ChildWrapper>),
 }
 
-/// Put a Unix child in a session of its own, so killing the group stops what it started.
-pub fn detach(c: &mut Command) {
+impl SpawnedChild {
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            #[cfg(unix)]
+            Self::Session(c) => c.id(),
+        }
+    }
+    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        match self {
+            Self::Std(c) => c.stdin.take(),
+            #[cfg(unix)]
+            Self::Session(c) => c.stdin().take(),
+        }
+    }
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        match self {
+            Self::Std(c) => c.stdout.take(),
+            #[cfg(unix)]
+            Self::Session(c) => c.stdout().take(),
+        }
+    }
+    pub fn take_stderr(&mut self) -> Option<std::process::ChildStderr> {
+        match self {
+            Self::Std(c) => c.stderr.take(),
+            #[cfg(unix)]
+            Self::Session(c) => c.stderr().take(),
+        }
+    }
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            Self::Std(c) => c.try_wait(),
+            #[cfg(unix)]
+            Self::Session(c) => c.try_wait(),
+        }
+    }
+    pub fn kill(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Std(c) => c.kill(),
+            #[cfg(unix)]
+            Self::Session(c) => c.kill(),
+        }
+    }
+    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        match self {
+            Self::Std(c) => c.wait(),
+            #[cfg(unix)]
+            Self::Session(c) => c.wait(),
+        }
+    }
+    pub fn wait_with_output(self) -> std::io::Result<std::process::Output> {
+        match self {
+            Self::Std(c) => c.wait_with_output(),
+            #[cfg(unix)]
+            Self::Session(c) => c.wait_with_output(),
+        }
+    }
+}
+
+/// Spawn `c`; on Unix with `detached`, start it in a new session (`setsid(2)`: new session and process group, no
+/// controlling terminal) through `process-wrap`'s safe `ProcessSession` wrapper (`pre_exec` itself is unsafe, which
+/// this crate forbids), so killing the group stops everything it started.
+pub fn spawn(mut c: Command, detached: bool) -> std::io::Result<SpawnedChild> {
     #[cfg(unix)]
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        c.pre_exec(|| { setsid(); Ok(()) });
+    if detached {
+        use process_wrap::std::{CommandWrap, ProcessSession};
+        let mut wrapped = CommandWrap::from(c);
+        wrapped.wrap(ProcessSession);
+        return wrapped.spawn().map(SpawnedChild::Session);
     }
     #[cfg(not(unix))]
-    let _ = c;
+    let _ = detached;
+    c.spawn().map(SpawnedChild::Std)
 }
 
 pub fn own_pid() -> u32 {
-    #[cfg(unix)]
-    unsafe { getpid() as u32 }
-    #[cfg(not(unix))]
     std::process::id()
 }
 
-/// Send a signal to a pid (Unix) or a process group when `group` (negative pid).
+/// Send a signal to a pid (Unix) or a process group when `group`. `sig == 0` performs a POSIX existence/permission
+/// probe without delivering a signal. `pid == 0` and values outside `1..=i32::MAX` are rejected so a caller can
+/// never accidentally signal our own process group (`0`) or every process (`-1`).
 pub fn signal(pid: u32, sig: i32, group: bool) -> bool {
     #[cfg(unix)]
-    unsafe { kill(if group { -(pid as i32) } else { pid as i32 }, sig) == 0 }
+    {
+        use nix::sys::signal::{kill, killpg, Signal};
+        use nix::unistd::Pid;
+        let Some(raw_pid) = i32::try_from(pid).ok().filter(|&p| p > 0) else { return false };
+        let sig: Option<Signal> = if sig == 0 {
+            None
+        } else {
+            let Ok(s) = Signal::try_from(sig) else { return false };
+            Some(s)
+        };
+        let pid = Pid::from_raw(raw_pid);
+        if group { killpg(pid, sig).is_ok() } else { kill(pid, sig).is_ok() }
+    }
     #[cfg(not(unix))]
     { let _ = (pid, sig, group); false }
 }
@@ -458,6 +530,41 @@ mod tests {
     use super::*;
     const W: Platform = Platform::Win32;
     const P: Platform = Platform::Posix;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detached_child_leads_its_own_session() {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "sleep 30"]);
+        let mut child = spawn(c, true).unwrap();
+        // /proc/<pid>/stat: "pid (comm) state ppid pgrp session ..."; comm can hold ')' so split after the last one
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+        let rest = stat.rsplit_once(')').unwrap().1.to_string();
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        let (pgrp, session): (u32, u32) = (f[2].parse().unwrap(), f[3].parse().unwrap());
+        assert_eq!(pgrp, child.id(), "detached child must lead its own process group");
+        assert_eq!(session, child.id(), "detached child must lead its own session (setsid)");
+        assert!(signal(child.id(), SIGKILL, true));
+        let _ = child.wait();
+        // a non-detached child stays in the test process's session
+        let mut plain = Command::new("/bin/sh");
+        plain.args(["-c", "sleep 30"]);
+        let mut p = spawn(plain, false).unwrap();
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", p.id())).unwrap();
+        let rest = stat.rsplit_once(')').unwrap().1.to_string();
+        let pf: Vec<&str> = rest.split_whitespace().collect();
+        assert_ne!(pf[3].parse::<u32>().unwrap(), p.id(), "plain child shares our session");
+        assert!(signal(p.id(), SIGKILL, false));
+        let _ = p.wait();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn signal_rejects_invalid_pids_and_supports_liveness_probe() {
+        assert!(!signal(0, SIGTERM, false), "pid 0 must never signal our own process group");
+        assert!(!signal(0, SIGKILL, true), "pid 0 must never signal our own process group");
+        assert!(!signal(u32::MAX, SIGTERM, false), "pid > i32::MAX must never wrap to -1");
+        assert!(!signal((i32::MAX as u32) + 1, SIGTERM, false));
+        assert!(signal(own_pid(), 0, false), "sig == 0 probes process existence without delivering a signal");
+    }
     #[test]
     fn posix_paths() {
         assert_eq!(resolve(P, &["/home/u", "a/../b"]), "/home/u/b");

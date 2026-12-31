@@ -1,0 +1,96 @@
+# Builds the installer (MSI) of Leash for Windows (android/desktop) and tries it on the runner: install, start, update to a
+# higher version, uninstall (android/desktop/installer/check-installer.ps1). Only an installer that passed is uploaded.
+# Called by android.yml (pull requests) and release.yml. No secrets: the installer is unsigned.
+name: windows-installer
+
+on:
+  workflow_call:
+    inputs:
+      installer_version:
+        description: 'MAJOR.MINOR.BUILD for Windows Installer; see "Installer" in android/desktop/PLAN.md'
+        type: string
+        required: true
+      file_name:
+        description: 'Name of the MSI file in the artifact'
+        type: string
+        required: true
+      retention_days:
+        description: 'Days the artifact is kept (0: the repository default)'
+        type: number
+        default: 0
+
+permissions:
+  contents: read
+
+jobs:
+  msi:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      INSTALLER_VERSION: ${{ inputs.installer_version }}
+      FILE_NAME: ${{ inputs.file_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # its jpackage builds the MSI and its jlink the Java runtime inside; WiX 3.11 is fetched by the Compose Gradle plugin
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build the installer
+        working-directory: android
+        run: |
+          .\gradlew.bat --no-daemon --console=plain "-Ptailnet=off" "-PleashInstallerVersion=$env:INSTALLER_VERSION" :desktop:packageMsi :desktop:suggestRuntimeModules |
+            Tee-Object "$env:RUNNER_TEMP\build.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $built = @(Get-ChildItem desktop\build\compose\binaries\main\msi\*.msi)
+          if ($built.Count -ne 1) { throw "expected one MSI, found $($built.Count)" }
+          New-Item -ItemType Directory -Force ..\dist | Out-Null
+          Copy-Item $built[0] "..\dist\$env:FILE_NAME"
+          # what jdeps finds in the app's class path, for check-installer.ps1
+          $line = Select-String "$env:RUNNER_TEMP\build.log" -Pattern '^modules\((.*)\)' | Select-Object -Last 1
+          if (-not $line) { throw 'suggestRuntimeModules printed no module list' }
+          $modules = $line.Matches[0].Groups[1].Value -replace '[" ]', ''
+          "MODULES=$modules" | Add-Content $env:GITHUB_ENV
+
+      - name: Build a second one with a higher version, to update to
+        working-directory: android
+        run: |
+          $v = [version]$env:INSTALLER_VERSION
+          $newer = "$($v.Major).$($v.Minor + 1).0"
+          .\gradlew.bat --no-daemon --console=plain "-Ptailnet=off" "-PleashInstallerVersion=$newer" :desktop:packageMsi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item desktop\build\compose\binaries\main\msi\*.msi "$env:RUNNER_TEMP\newer.msi"
+          "NEWER_VERSION=$newer" | Add-Content $env:GITHUB_ENV
+
+      - name: Install, start, update and uninstall it
+        timeout-minutes: 25
+        run: |
+          ./android/desktop/installer/check-installer.ps1 -Msi (Resolve-Path "dist\$env:FILE_NAME").Path -Version $env:INSTALLER_VERSION `
+            -NewerMsi "$env:RUNNER_TEMP\newer.msi" -NewerVersion $env:NEWER_VERSION -Modules $env:MODULES -LogDir "$env:RUNNER_TEMP\installer-logs"
+
+      # only on failure: release.yml publishes every artifact of its run
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-logs
+          path: ${{ runner.temp }}/installer-logs/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}

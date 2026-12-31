@@ -265,7 +265,7 @@ enum MacProjectThreadStory {
 
     static func makeProject(tasks: [ProjectTask], nowMs: Double, running: Bool) -> Project {
         Project(
-            id: "proj-leash", name: "Leash", tint: .indigo, agent: "claude", cwd: "/Users/jerryzhou/workspace/Leash",
+            id: "proj-leash", name: "Leash", tint: .indigo, agent: "claude", cwd: "/Users/jerryzhou/workspace/Leash", workspace: nil,
             coordinator: ProjectCoordinator(sessionId: "coord-leash", since: nowMs - 3600_000, running: running, pending: 0, step: "思考中", contextUsed: 68_000, contextSize: 200_000, crowded: false, earlier: [], error: nil),
             tasks: tasks,
             counts: ProjectCounts(

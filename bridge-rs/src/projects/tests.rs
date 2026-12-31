@@ -957,7 +957,7 @@ fn stub_task(id: &str, agent: &str, cwd: &str) -> TaskRec {
 
 fn stub_project(id: &str, agent: &str, cwd: &str, tasks: Vec<TaskRec>) -> ProjRec {
     ProjRec {
-        id: id.into(), name: id.into(), tint: ProjectTint::Indigo, agent: agent.into(), cwd: cwd.into(),
+        id: id.into(), name: id.into(), tint: ProjectTint::Indigo, agent: agent.into(), cwd: cwd.into(), workspace: None,
         coordinator: CoordRec {
             session_id: None, cwd: cwd.into(), since: 0, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
             goal: None, used: true,
@@ -984,11 +984,11 @@ fn file_scope_checks_components_traversal_relative_windows_and_other_worktrees()
     let t1 = stub_task("t1", "mac", "/Users/me/Leash/");
     let mut t2 = stub_task("t2", "mac", "/Users/me/Leash/.claude/worktrees/t2");
     t2.task.isolation = ProjectIsolation::Worktree;
-    t2.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/Leash".into(), cwd: "/Users/me/Leash/.claude/worktrees/t2".into(), base_head: "abc".into() });
+    t2.tree = Some(Tree { agent: "mac".into(), peer_id: None, root: "/Users/me/Leash".into(), cwd: "/Users/me/Leash/.claude/worktrees/t2".into(), base_head: "abc".into() });
     t2.task.worktree = Some(ProjectWorktree { path: "/Users/me/Leash/.claude/worktrees/t2".into(), branch: "leash/t2".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
     let mut t3 = stub_task("t3", "mac", "/Users/me/.leash/worktrees/p1/t3");
     t3.task.isolation = ProjectIsolation::Worktree;
-    t3.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/Leash".into(), cwd: "/Users/me/.leash/worktrees/p1/t3".into(), base_head: "abc".into() });
+    t3.tree = Some(Tree { agent: "mac".into(), peer_id: None, root: "/Users/me/Leash".into(), cwd: "/Users/me/.leash/worktrees/p1/t3".into(), base_head: "abc".into() });
     t3.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/p1/t3".into(), branch: "leash/t3".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
 
     let p = stub_project("p1", "mac", "/Users/me/Leash/", vec![t1, t2, t3]);
@@ -1017,10 +1017,10 @@ fn file_scope_checks_components_traversal_relative_windows_and_other_worktrees()
 
     // Project whose cwd is $HOME: own worktree under ~/.leash/worktrees counts, other tasks' worktrees do not
     let mut ht1 = stub_task("ht1", "mac", "/Users/me/.leash/worktrees/ph/ht1");
-    ht1.tree = Some(Tree { agent: "mac".into(), root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht1".into(), base_head: "a".into() });
+    ht1.tree = Some(Tree { agent: "mac".into(), peer_id: None, root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht1".into(), base_head: "a".into() });
     ht1.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/ph/ht1".into(), branch: "leash/ht1".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
     let mut ht2 = stub_task("ht2", "mac", "/Users/me/.leash/worktrees/ph/ht2");
-    ht2.tree = Some(Tree { agent: "mac".into(), root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht2".into(), base_head: "a".into() });
+    ht2.tree = Some(Tree { agent: "mac".into(), peer_id: None, root: "/Users/me".into(), cwd: "/Users/me/.leash/worktrees/ph/ht2".into(), base_head: "a".into() });
     ht2.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/ph/ht2".into(), branch: "leash/ht2".into(), base: "main".into(), state: ProjectWorktreeState::Active, ahead: 0, dirty: false });
     let ph = stub_project("ph", "mac", "/Users/me", vec![ht1, ht2]);
     let sh1 = FileScope::for_task(&hubs, &places, &[ph.clone()], &ph, &ph.tasks[0], false);
@@ -1073,7 +1073,7 @@ fn project_subdir_of_git_repo_excludes_sibling_subdirs_but_counts_own_worktree()
     let places = Places::default();
     let mut t = stub_task("t1", "mac", "/Users/me/.leash/worktrees/p1/t1/apps/leash");
     t.task.isolation = ProjectIsolation::Worktree;
-    t.tree = Some(Tree { agent: "mac".into(), root: "/Users/me/mono".into(), cwd: "/Users/me/.leash/worktrees/p1/t1/apps/leash".into(), base_head: "abc".into() });
+    t.tree = Some(Tree { agent: "mac".into(), peer_id: None, root: "/Users/me/mono".into(), cwd: "/Users/me/.leash/worktrees/p1/t1/apps/leash".into(), base_head: "abc".into() });
     t.task.worktree = Some(ProjectWorktree { path: "/Users/me/.leash/worktrees/p1/t1".into(), branch: "leash/t1".into(), base: "main".into(), state: ProjectWorktreeState::Merged, ahead: 0, dirty: false });
     let p = stub_project("p1", "mac", "/Users/me/mono/apps/leash", vec![t]);
     let s = FileScope::for_task(&hubs, &places, &[p.clone()], &p, &p.tasks[0], true);
@@ -1778,4 +1778,294 @@ fn fallback_notices_fire_for_each_unavailable_coordinator_case_and_user_task_rep
     assert_eq!(t.notices().len(), before, "direct user task turn uses TurnEnd, not Notice::Through");
 
     t.done();
+}
+
+#[test]
+fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_peer() {
+    let home = std::env::temp_dir().join(format!("leash-proj-peer-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
+    std::fs::create_dir_all(format!("{}/.leash", home)).unwrap();
+
+    let peers = crate::workspace::WorkspacePeers::new(Some(&format!("{}/.leash", home)));
+    let peer_calls: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let peers_cb = peers.clone();
+    let calls_cb = peer_calls.clone();
+    let peer_client = Client::new(42, Box::new(move |msg| {
+        if msg.get("op").as_str() != Some("workspace_request") { return; }
+        let id = msg.get("id").to_js_string();
+        let kind = msg.get("kind").to_js_string();
+        let payload_str = msg.get("payload").to_js_string();
+        let payload = crate::json::parse(&payload_str).unwrap_or(Value::Null);
+        if kind != "worktree" { return; }
+        let op = payload.get("op").to_js_string();
+        let args: Vec<String> = payload.get("args").items().iter().map(Value::to_js_string).collect();
+        calls_cb.lock().unwrap().push((op.clone(), args.clone()));
+        let resp_json = match op.as_str() {
+            "create" => {
+                let project = args.get(1).cloned().unwrap_or_default();
+                let task = args.get(2).cloned().unwrap_or_default();
+                let branch = args.get(3).cloned().unwrap_or_else(|| "leash/t".into());
+                let wt = format!(r"C:\Users\me\.leash\worktrees\{}\{}", project, task);
+                obj! {
+                    "supported" => true,
+                    "root" => r"D:\Projects\Demo",
+                    "path" => wt.as_str(),
+                    "cwd" => wt.as_str(),
+                    "branch" => branch,
+                    "base" => "main",
+                    "baseHead" => "abc1234",
+                    "dirty" => false,
+                }
+            }
+            "status" => obj! {
+                "exists" => true,
+                "head" => "def5678",
+                "subject" => "feat: work",
+                "branch" => "leash/wt-task",
+                "ahead" => 1,
+                "dirty" => false,
+                "commits" => arr![obj! { "hash" => "def5678", "subject" => "feat: work" }],
+            },
+            "merge" => obj! {
+                "merged" => true,
+                "into" => "main",
+                "head" => "9999999",
+                "removed" => true,
+            },
+            "remove" => obj! {
+                "removed" => true,
+                "branchGone" => true,
+            },
+            _ => obj! { "error" => "unexpected op" },
+        };
+        let peers_reply = peers_cb.clone();
+        rt::spawn("peer-wt-reply", move || {
+            peers_reply.on_response(42, WorkspaceResponseFrame {
+                id,
+                ok: true,
+                payload: Some(resp_json.to_json()),
+                error: None,
+            });
+        });
+    }), Map::new());
+
+    assert!(peers.announce(&peer_client, WorkspaceAnnounceFrame {
+        peer_id: "win-14900k".into(),
+        name: "Win 14900K".into(),
+        platform: WorkspacePeerPlatform::Windows,
+        enabled: true,
+        home: r"C:\Users\me".into(),
+        roots: vec![r"D:\Projects\Demo".into()],
+        mcp_servers: vec![],
+        skills: vec![],
+    }));
+
+    let proj_ext = Arc::new(ProjectExtension::new());
+    let ws_host = ExtensionHost::new(HostOptions {
+        extensions: vec![
+            proj_ext.clone(),
+            Arc::new(crate::workspace::WorkspaceExtension::with_peers(None, None, peers.clone())),
+        ],
+        state_dir: Some(format!("{}/.leash", home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let claude = Hub::new(HubOptions {
+        id: "claude".into(),
+        label: "Claude Code".into(),
+        agent_command: node(),
+        agent_args: vec![here("tests/fixtures/mock-agent.mjs")],
+        log: Arc::new(|_| {}),
+        home: home.clone(),
+        locks: Locks::Off,
+        idle_close_ms: 0,
+        extensions: Some(ws_host as Arc<dyn crate::hub::ExtensionsApi>),
+        workspace_peers: Some(peers.clone()),
+        ..Default::default()
+    });
+    claude.start_agent();
+    let phone = Client::new(1, Box::new(|_| {}), Map::new());
+    claude.attach_client(&phone);
+
+    let p = Projects::new(ProjectsOptions {
+        dir: Some(format!("{}/.leash", home)),
+        timing: QUICK,
+        workspace_peers: Some(peers.clone()),
+        ..ProjectsOptions::new(vec![claude.clone()])
+    });
+    proj_ext.set_projects(&p);
+
+    // 1. Create project bound to Windows desktop peer.
+    let ws_ref = SessionWorkspaceRef {
+        peer_id: "win-14900k".into(),
+        peer_name: Some("Win 14900K".into()),
+        root: r"D:\Projects\Demo".into(),
+        mcp_servers: Some(vec!["unity".into()]),
+        skills: Some(vec!["shader".into()]),
+    };
+    let created = p.handle("projects/create", &obj! {
+        "name" => "Win Game",
+        "agent" => "claude",
+        "cwd" => r"D:\Projects\Demo",
+        "workspace" => to_value(&ws_ref),
+    }).unwrap();
+    let pid = created.at(&["project", "id"]).to_js_string();
+    let mut coord_sid = None;
+    for _ in 0..300 {
+        if let Some(proj) = p.board().projects.into_iter().find(|x| x.id == pid) {
+            if proj.coordinator.session_id.is_some() {
+                assert_eq!(proj.workspace, Some(ws_ref.clone()));
+                coord_sid = proj.coordinator.session_id;
+                break;
+            }
+        }
+        rt::sleep_ms(10);
+    }
+    let coord_sid = coord_sid.expect("coordinator started");
+
+    // Coordinator session must be bound to the desktop peer with the project's root, MCP, and Skills.
+    let coord_binding = peers.session_workspace(&coord_sid).expect("coordinator workspace binding");
+    assert_eq!(coord_binding, ws_ref);
+
+    // 2. Spawning a worktree task routes `create` to the desktop peer and binds task session to the worktree path.
+    let spawn_res = p.tool_call("claude", &coord_sid, "spawn_task", &obj! {
+        "title" => "WT Task",
+        "prompt" => "mock: say done",
+        "isolation" => "worktree",
+    });
+    assert!(!spawn_res.get("isError").truthy(), "spawn failed: {}", spawn_res.to_json());
+    let said = spawn_res.to_js_string();
+    let tid = said.split_once('[').unwrap().1.split_once(']').unwrap().0.to_string();
+
+    let mut task_done = None;
+    for _ in 0..400 {
+        let d: ProjectTaskDetail = from_value(&p.handle("projects/task", &ids(&pid, &tid)).unwrap()).unwrap();
+        if d.task.status == ProjectTaskStatus::ReadyForReview && !d.task.running {
+            task_done = Some(d.task);
+            break;
+        }
+        rt::sleep_ms(10);
+    }
+    let task_done = task_done.expect("task ready for review");
+    let task_sid = task_done.session_id.clone().expect("task session id");
+    let expected_wt = format!(r"C:\Users\me\.leash\worktrees\{}\{}", pid, tid);
+    let task_binding = peers.session_workspace(&task_sid).expect("task workspace binding");
+    assert_eq!(task_binding.peer_id, "win-14900k");
+    assert_eq!(task_binding.root, expected_wt);
+    assert_eq!(task_binding.mcp_servers, Some(vec!["unity".to_string()]));
+    assert_eq!(task_binding.skills, Some(vec!["shader".to_string()]));
+
+    // 3. Merging the worktree routes `merge` to the desktop peer.
+    p.handle("projects/taskWorktree", &obj! { "projectId" => pid.as_str(), "taskId" => tid.as_str(), "action" => "merge" }).unwrap();
+    let recorded: Vec<String> = peer_calls.lock().unwrap().iter().map(|(op, _)| op.clone()).collect();
+    assert!(recorded.contains(&"create".to_string()), "expected worktree create on peer: {:?}", recorded);
+    assert!(recorded.contains(&"merge".to_string()), "expected worktree merge on peer: {:?}", recorded);
+
+    // 4. FileScope for a peer-bound project accepts Windows paths inside the project root and rejects outside paths.
+    let hubs: HashMap<String, Hub> = [("claude".into(), fake_hub("claude", "/home/docker", false))].into_iter().collect();
+    let places = Places::default();
+    let mut pr = stub_project("p-win", "claude", r"D:\Projects\Demo", vec![stub_task("t1", "claude", r"D:\Projects\Demo")]);
+    pr.workspace = Some(ws_ref);
+    let scope = FileScope::for_task(&hubs, &places, std::slice::from_ref(&pr), &pr, &pr.tasks[0], false);
+    assert!(scope.contains(r"D:\Projects\Demo\src\main.cpp"));
+    assert!(scope.contains("src/main.cpp"));
+    assert!(!scope.contains(r"C:\Windows\System32\cmd.exe"));
+
+    p.stop();
+    claude.stop();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn peer_project_spawn_task_folder_is_confined_to_project_root() {
+    use super::tools::resolve_peer_task_folder;
+    use crate::platform::Platform;
+
+    // POSIX peer: default, valid subfolder, valid absolute inside root, valid ~ inside root
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app");
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "packages/ui", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app/packages/ui");
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "sub/../ok", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app/ok");
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "~/code/app/sub", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app/sub");
+    // POSIX escapes rejected: ~, ~/.ssh, .., sibling prefix, /etc, offline ~
+    for bad in ["~", "~/.ssh", "../other", "sub/../../other", "/Users/me/code/app-other", "/etc/passwd", "file:///etc/passwd"] {
+        assert!(resolve_peer_task_folder("/Users/me/code/app", bad, Some("/Users/me"), Platform::Posix).is_err(), "must reject {}", bad);
+    }
+    assert!(resolve_peer_task_folder("/Users/me/code/app", "~", None, Platform::Posix).is_err());
+
+    // Windows peer: default, subfolder, case-insensitive inside root
+    assert_eq!(resolve_peer_task_folder(r"D:\Projects\Demo", "", Some(r"C:\Users\me"), Platform::Win32).unwrap(), r"D:\Projects\Demo");
+    assert_eq!(resolve_peer_task_folder(r"D:\Projects\Demo", r"src\ui", Some(r"C:\Users\me"), Platform::Win32).unwrap(), r"D:\Projects\Demo\src\ui");
+    assert!(resolve_peer_task_folder(r"D:\Projects\Demo", r"d:\projects\demo\sub", Some(r"C:\Users\me"), Platform::Win32).is_ok());
+    // Windows escapes rejected: ~, .., other drive, drive-relative, UNC, sibling prefix
+    for bad in ["~", r"~\.ssh", r"..\Secret", r"C:\Windows\System32", "D:other", r"\\server\share", r"D:\Projects\Demo2"] {
+        assert!(resolve_peer_task_folder(r"D:\Projects\Demo", bad, Some(r"C:\Users\me"), Platform::Win32).is_err(), "must reject {}", bad);
+    }
+
+    // End-to-end spawn_task refuses escaping folder on a peer-bound project
+    let home = std::env::temp_dir().join(format!("leash-proj-confine-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
+    std::fs::create_dir_all(format!("{}/.leash", home)).unwrap();
+    let peers = crate::workspace::WorkspacePeers::new(Some(&format!("{}/.leash", home)));
+    let peer_client = Client::new(77, Box::new(|_| {}), Map::new());
+    peers.announce(&peer_client, WorkspaceAnnounceFrame {
+        peer_id: "mac-desk".into(), name: "Mac".into(), platform: WorkspacePeerPlatform::Macos,
+        enabled: true, home: "/Users/me".into(), roots: vec![], mcp_servers: vec![], skills: vec![],
+    });
+    let proj_ext = Arc::new(ProjectExtension::new());
+    let ws_host = ExtensionHost::new(HostOptions {
+        extensions: vec![
+            proj_ext.clone(),
+            Arc::new(crate::workspace::WorkspaceExtension::with_peers(None, None, peers.clone())),
+        ],
+        state_dir: Some(format!("{}/.leash", home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
+    let claude = Hub::new(HubOptions {
+        id: "claude".into(), label: "Claude Code".into(),
+        agent_command: node(), agent_args: vec![here("tests/fixtures/mock-agent.mjs")],
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+        extensions: Some(ws_host as Arc<dyn crate::hub::ExtensionsApi>),
+        workspace_peers: Some(peers.clone()), ..Default::default()
+    });
+    claude.start_agent();
+    let phone = Client::new(1, Box::new(|_| {}), Map::new());
+    claude.attach_client(&phone);
+    let p = Projects::new(ProjectsOptions {
+        dir: Some(format!("{}/.leash", home)), timing: QUICK, workspace_peers: Some(peers),
+        ..ProjectsOptions::new(vec![claude.clone()])
+    });
+    proj_ext.set_projects(&p);
+    let ws_ref = SessionWorkspaceRef { peer_id: "mac-desk".into(), peer_name: Some("Mac".into()), root: "/Users/me/code/app".into(), mcp_servers: None, skills: None };
+    let created = p.handle("projects/create", &obj! { "name" => "App", "agent" => "claude", "cwd" => "/Users/me/code/app", "workspace" => to_value(&ws_ref) }).unwrap();
+    let pid = created.at(&["project", "id"]).to_js_string();
+    let mut coord_sid = None;
+    for _ in 0..300 {
+        if let Some(proj) = p.board().projects.into_iter().find(|x| x.id == pid) && proj.coordinator.session_id.is_some() {
+            coord_sid = proj.coordinator.session_id; break;
+        }
+        rt::sleep_ms(10);
+    }
+    let coord_sid = coord_sid.expect("coordinator");
+    let escaped = p.tool_call("claude", &coord_sid, "spawn_task", &obj! { "title" => "Escape", "prompt" => "read ~/.ssh", "folder" => "~" });
+    assert!(escaped.get("isError").truthy(), "expected error for folder '~': {}", escaped.to_json());
+    assert!(escaped.at(&["content"]).idx(0).get("text").str_or_empty().contains("escapes project root"));
+    p.stop();
+    claude.stop();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn git_locks_are_isolated_per_computer_so_a_sleeping_peer_does_not_block_local_or_other_peers() {
+    let p = Projects::new(ProjectsOptions::new(vec![]));
+    let slow_peer = p.git_lock(Some("win-sleeping"));
+    let _held = slow_peer.lock().unwrap();
+    // Local bridge (None) and another desktop peer must acquire their git locks without blocking.
+    let local = p.git_lock(None);
+    assert!(local.try_lock().is_ok(), "local bridge git lock must not be blocked by a sleeping peer");
+    let other_peer = p.git_lock(Some("mac-awake"));
+    assert!(other_peer.try_lock().is_ok(), "another peer's git lock must not be blocked by a sleeping peer");
+    // Same peer still serializes.
+    assert!(p.git_lock(Some("win-sleeping")).try_lock().is_err(), "same peer must still serialize git ops");
+    p.stop();
 }

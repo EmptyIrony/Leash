@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[macro_use]
 pub mod json;
 pub mod crypto;
@@ -21,6 +23,8 @@ pub mod net;
 pub mod jev;
 pub mod operate;
 pub mod phone;
+#[forbid(unsafe_code)]
+pub mod workspace;
 pub mod ext;
 pub mod notify;
 pub mod agylock;

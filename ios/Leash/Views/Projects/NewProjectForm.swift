@@ -1,3 +1,6 @@
+#if os(macOS)
+import AppKit
+#endif
 import SwiftUI
 
 /// A new project: a name and an agent are enough; the rest has a default or can be said later.
@@ -8,6 +11,13 @@ struct NewProjectForm: View {
     @State private var name = ""
     @State private var agent = ""
     @State private var folder: String?
+    /// `nil` = Cloud (bridge host); non-nil = desktop workspace peerId.
+    @State private var selectedPeerId: String?
+    @State private var lastPeer: WorkspacePeerSummary?
+    @State private var localFolder = ""
+    @State private var selectedMcpIds: Set<String> = []
+    @State private var selectedSkillNames: Set<String> = []
+    @State private var capabilitiesOpen = false
     @State private var tint: ProjectTint = .indigo
     @State private var goal = ""
     @State private var notes = ""
@@ -21,7 +31,22 @@ struct NewProjectForm: View {
     private var projects: ProjectsModel { .shared }
     private var busy: Bool { projects.busy.contains(Self.card) }
     private var agents: [String] { projects.isSample ? ["claude", "codex", "agy"] : projects.app.agents.map(\.id) }
-    private var canCreate: Bool { !name.trimmed.isEmpty && ready(agent) && !projects.isStale }
+    private var peers: [WorkspacePeerSummary] { projects.isSample ? [] : projects.app.workspacePeers }
+    private var pick: WorkspacePick { WorkspacePick(id: selectedPeerId, peers: peers, last: lastPeer) }
+    private var peerChoices: [WorkspacePeerSummary] { pick.choices(from: peers) }
+    private var activePeer: WorkspacePeerSummary? { pick.peer }
+    /// The computer that would refuse the folder in the field: it is none of those its user allowed there.
+    private var refusingPeer: WorkspacePeerSummary? {
+        guard let peer = activePeer, !pick.isOffline, !peer.permits(localFolder) else { return nil }
+        #if os(macOS)
+        if isThisMac(peer) { return nil }
+        #endif
+        return peer
+    }
+    private var canCreate: Bool {
+        let hasFolder = activePeer == nil || !localFolder.trimmed.isEmpty
+        return !name.trimmed.isEmpty && ready(agent) && hasFolder && !pick.isOffline && !projects.isStale
+    }
 
     private func ready(_ id: String) -> Bool { projects.isSample ? !id.isEmpty : projects.app.isReady(id) }
 
@@ -31,7 +56,9 @@ struct NewProjectForm: View {
         }
         .onAppear(perform: prepare)
         .task { @MainActor in nameFocused = true }
-        .onChange(of: agent) { _, _ in folder = nil }   // another agent may be on another computer
+        .onChange(of: agent) { _, _ in if activePeer == nil { folder = nil } }   // another agent may be on another computer
+        .onChange(of: activePeer, initial: true) { _, peer in if let peer, peer.online { lastPeer = peer } }
+        .onChange(of: selectedPeerId) { _, _ in syncPeerDefaults() }
         .onDisappear { projects.cardErrors[Self.card] = nil }
     }
 
@@ -48,8 +75,15 @@ struct NewProjectForm: View {
                 if agents.isEmpty { Text("Start an agent first").foregroundStyle(Theme.textSecondary) }
                 ForEach(agents, id: \.self) { id in agentRow(id) }
             }
-            Section {
-                NewProjectFolderRow(agent: agent, folder: folder, fallback: "Agent's home folder", browsing: $browsing, clear: { folder = nil })
+            if !peerChoices.isEmpty {
+                locationSection
+            }
+            if let peer = activePeer {
+                localFolderSection(peer)
+            } else {
+                Section {
+                    NewProjectFolderRow(agent: agent, folder: folder, fallback: "Agent's home folder", browsing: $browsing, clear: { folder = nil })
+                }
             }
             Section("First Message") {
                 TextField("First Message", text: $goal, prompt: Text("What should the coordinator start on?"), axis: .vertical)
@@ -73,6 +107,165 @@ struct NewProjectForm: View {
         .scrollDismissesKeyboard(.interactively)
         #endif
         .projectFolderBrowser($browsing, from: folder, agent: agent) { folder = $0 }
+    }
+
+    private var locationSection: some View {
+        Section {
+            ForEach(peerChoices, id: \.peerId) { peer in
+                Button { selectedPeerId = peer.peerId; Haptics.selection() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: peer.platform == .macos ? "laptopcomputer" : "desktopcomputer")
+                            .foregroundStyle(selectedPeerId == peer.peerId ? Theme.accent : Theme.textSecondary)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(verbatim: peerTitle(peer)).foregroundStyle(Theme.textPrimary)
+                            if peer.online {
+                                Text(verbatim: peer.name).font(.caption).foregroundStyle(Theme.textTertiary)
+                            } else {
+                                Text("Offline").font(.caption).foregroundStyle(Theme.attention)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if selectedPeerId == peer.peerId {
+                            Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.accent)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Button { selectedPeerId = nil; Haptics.selection() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "cloud")
+                        .foregroundStyle(selectedPeerId == nil ? Theme.accent : Theme.textSecondary)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Cloud").foregroundStyle(Theme.textPrimary)
+                        Text(verbatim: projects.app.bridgeHostname ?? String(localized: "Bridge"))
+                            .font(.caption).foregroundStyle(Theme.textTertiary)
+                    }
+                    Spacer(minLength: 8)
+                    if selectedPeerId == nil {
+                        Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.accent)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("workspace.location")
+        } footer: {
+            if pick.isOffline, let peer = activePeer {
+                Text("\(peer.name) is offline").foregroundStyle(Theme.attention)
+            }
+        }
+    }
+
+    private func localFolderSection(_ peer: WorkspacePeerSummary) -> some View {
+        let readyMcps = peer.mcpServers.filter { $0.error == nil }
+        let recents = projects.app.recentLocalFolders(peerId: peer.peerId) + peer.roots.filter { !projects.app.recentLocalFolders(peerId: peer.peerId).contains($0) }
+        return Section {
+            HStack(spacing: 8) {
+                TextField("Folder", text: $localFolder, prompt: Text(verbatim: "~/…"))
+                    .font(.system(.body, design: .monospaced))
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    #endif
+                #if os(macOS)
+                if isThisMac(peer) {
+                    Button("Choose…") { pickMacFolder() }
+                        .controlSize(.small)
+                }
+                #endif
+            }
+            if !recents.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(recents.prefix(6), id: \.self) { path in
+                            Button { localFolder = path } label: {
+                                Text(verbatim: projects.app.shortLocalPath(path, home: peer.home))
+                                    .font(.caption)
+                                    .foregroundStyle(localFolder == path ? Theme.accent : Theme.textSecondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background((localFolder == path ? Theme.accent.opacity(0.14) : Theme.bgSunken), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            if !readyMcps.isEmpty || !peer.skills.isEmpty {
+                DisclosureGroup(isExpanded: $capabilitiesOpen) {
+                    ForEach(readyMcps, id: \.id) { srv in
+                        Toggle(srv.name, isOn: Binding(
+                            get: { selectedMcpIds.contains(srv.id) },
+                            set: { if $0 { selectedMcpIds.insert(srv.id) } else { selectedMcpIds.remove(srv.id) } }
+                        ))
+                    }
+                    ForEach(peer.skills, id: \.name) { sk in
+                        Toggle(sk.name, isOn: Binding(
+                            get: { selectedSkillNames.contains(sk.name) },
+                            set: { if $0 { selectedSkillNames.insert(sk.name) } else { selectedSkillNames.remove(sk.name) } }
+                        ))
+                    }
+                } label: {
+                    let mcpN = readyMcps.filter { selectedMcpIds.contains($0.id) }.count
+                    let skN = peer.skills.filter { selectedSkillNames.contains($0.name) }.count
+                    Text("\(mcpN) MCP · \(skN) Skills")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+            }
+        } header: {
+            Text("Folder")
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if let peer = refusingPeer {
+                    Text(verbatim: peer.notPermittedHint).foregroundStyle(Theme.attention)
+                }
+                Text("Tasks and git worktrees run locally on \(peer.name).")
+            }
+        }
+    }
+
+    private func peerTitle(_ peer: WorkspacePeerSummary) -> String {
+        #if os(macOS)
+        if isThisMac(peer) { return String(localized: "This Computer") }
+        #endif
+        return peer.name
+    }
+
+    #if os(macOS)
+    private func isThisMac(_ peer: WorkspacePeerSummary) -> Bool {
+        peer.peerId == MacLocalWorkspaceController.shared.config.peerId
+    }
+
+    private func pickMacFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Choose Folder")
+        if !localFolder.trimmed.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: MacLocalWorkspaceConfig.expandTilde(localFolder.trimmed))
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            localFolder = url.path
+        }
+    }
+    #endif
+
+    private func syncPeerDefaults() {
+        guard let peer = activePeer else {
+            selectedMcpIds = []
+            selectedSkillNames = []
+            return
+        }
+        selectedMcpIds = Set(peer.mcpServers.filter { $0.error == nil }.map(\.id))
+        selectedSkillNames = Set(peer.skills.map(\.name))
+        if localFolder.trimmed.isEmpty {
+            localFolder = projects.app.recentLocalFolders(peerId: peer.peerId).first ?? peer.roots.first ?? ""
+        }
     }
 
     private func agentRow(_ id: String) -> some View {
@@ -102,13 +295,30 @@ struct NewProjectForm: View {
         agent = agents.contains(lastAgent) && ready(lastAgent) ? lastAgent : agents.first(where: ready) ?? ""
         let taken = Set(projects.projects.map(\.tint))
         tint = ProjectTint.allCases.first { !taken.contains($0) } ?? .indigo
+        #if os(macOS)
+        let localCfg = MacLocalWorkspaceController.shared.config
+        if localCfg.enabled, peers.contains(where: { $0.peerId == localCfg.peerId && $0.online }) {
+            selectedPeerId = localCfg.peerId
+            syncPeerDefaults()
+        }
+        #endif
     }
 
     private func create() {
         guard canCreate, !busy else { return }
+        let ws: SessionWorkspaceRef? = activePeer.map { peer in
+            SessionWorkspaceRef(
+                peerId: peer.peerId,
+                peerName: peer.name,
+                root: localFolder.trimmed,
+                mcpServers: Array(selectedMcpIds).sorted(),
+                skills: Array(selectedSkillNames).sorted()
+            )
+        }
+        let targetFolder = ws?.root ?? folder
         Task {
             await projects.perform(Self.card) {
-                let made = try await projects.create(name: name, agent: agent, folder: folder, tint: tint, notes: notes, goal: goal)
+                let made = try await projects.create(name: name, agent: agent, folder: targetFolder, workspace: ws, tint: tint, notes: notes, goal: goal)
                 created(made.id)
             }
         }

@@ -47,7 +47,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         let tasks = p.tasks.filter(keep)
         let count = { (s: ProjectTaskStatus) in tasks.filter { $0.status == s }.count }
         let counts = ProjectCounts(working: count(.working), waiting: count(.waitingOnYou), review: count(.readyForReview), done: count(.done))
-        projects[0] = Project(id: p.id, name: p.name, tint: p.tint, agent: p.agent, cwd: p.cwd, coordinator: talking, tasks: tasks, counts: counts,
+        projects[0] = Project(id: p.id, name: p.name, tint: p.tint, agent: p.agent, cwd: p.cwd, workspace: p.workspace, coordinator: talking, tasks: tasks, counts: counts,
                               stats: p.stats, context: p.context, reports: p.reports, wakes: p.wakes, createdAt: p.createdAt, updatedAt: p.updatedAt)
         return ProjectsBoard(projects: projects, archived: b.archived, waiting: b.waiting, updatedAt: b.updatedAt)
     }
@@ -303,7 +303,7 @@ final class MacWorkspaceSnapshotTests: XCTestCase {
         let tasks = [running] + doneTasks
         let counts = ProjectCounts(working: 1, waiting: 0, review: 0, done: doneTasks.count)
         let project = Project(
-            id: p0.id, name: p0.name, tint: p0.tint, agent: p0.agent, cwd: p0.cwd, coordinator: p0.coordinator,
+            id: p0.id, name: p0.name, tint: p0.tint, agent: p0.agent, cwd: p0.cwd, workspace: p0.workspace, coordinator: p0.coordinator,
             tasks: tasks, counts: counts, stats: p0.stats, context: p0.context, reports: p0.reports,
             wakes: p0.wakes, createdAt: p0.createdAt, updatedAt: p0.updatedAt
         )

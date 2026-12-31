@@ -113,11 +113,22 @@ impl Projects {
         notes_fit(&notes)?;
         let h = self.hub(&q.agent)?;
         let now = rt::now_ms();
-        let cwd = q.cwd.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| h.home.clone());
+        let workspace = q.workspace.map(|mut ws| {
+            ws.root = ws.root.trim().to_string();
+            ws
+        });
+        if let Some(ws) = &workspace {
+            if ws.peer_id.trim().is_empty() || ws.root.is_empty() {
+                return Err(RpcError::new(-32602, "workspace needs peerId and root"));
+            }
+        }
+        let cwd = workspace.as_ref().map(|ws| ws.root.clone())
+            .or_else(|| q.cwd.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()))
+            .unwrap_or_else(|| h.home.clone());
         let mut st = self.lock();
         let id = loop { let id = crate::crypto::random_hex(4); if st.project(&id).is_none() { break id; } };
         let mut p = ProjRec {
-            id: id.clone(), name, tint: q.tint.unwrap_or(TINTS[st.projects.len() % TINTS.len()]), agent: h.id.clone(), cwd: cwd.clone(),
+            id: id.clone(), name, tint: q.tint.unwrap_or(TINTS[st.projects.len() % TINTS.len()]), agent: h.id.clone(), cwd: cwd.clone(), workspace,
             coordinator: CoordRec {
                 session_id: None, cwd, since: now, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
                 goal: q.goal.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()), used: false,
@@ -139,7 +150,16 @@ impl Projects {
         let p = self.open(&mut st, &q.project_id)?;
         if let Some(n) = name { p.name = n; }
         if let Some(t) = q.tint { p.tint = t; }
-        if let Some(c) = q.cwd.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) { p.cwd = c; }
+        if let Some(mut ws) = q.workspace {
+            ws.root = ws.root.trim().to_string();
+            if !ws.peer_id.trim().is_empty() && !ws.root.is_empty() {
+                p.cwd = ws.root.clone();
+                p.workspace = Some(ws);
+            }
+        } else if let Some(c) = q.cwd.map(|c| c.trim().to_string()).filter(|c| !c.is_empty()) {
+            p.cwd = c.clone();
+            if let Some(ws) = &mut p.workspace { ws.root = c; }
+        }
         if let Some(w) = q.wakes { p.wakes = w; if !w { p.news.clear(); } }
         p.touch();
         self.changed(&mut st);

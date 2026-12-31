@@ -1,0 +1,88 @@
+# Apple (macOS LeashMac + iOS Leash) build & unit-test compilation on ARM64 Linux: unmodified Xcode 27.3 runs
+# inside headless macOS (tiann/iDroid) via owngoal-dev/xcodebuild-linux-action-arm64 on ubuntu-24.04-arm — no macOS
+# runners. The full iOS build with built-in Tailscale (gomobile -> Tailnet.xcframework) is release.yml's build-ios job.
+#
+# The LeashMac unit tests are compiled (build-for-testing) but not executed here: headless iDroid has no
+# com.apple.testmanagerd.control (XCTest runner daemon), so `xcodebuild test` fails with "Failed to establish
+# communication with the test runner". Running LeashMacTests needs a real macOS session.
+name: apple
+
+on:
+  pull_request:
+    paths: ['ios/**', 'tailnet/**', 'fixtures/**', '.github/workflows/apple.yml']
+  push:
+    branches: [main]
+    paths: ['ios/**', 'tailnet/**', 'fixtures/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: LeashMac build & test compilation
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build LeashMac and compile LeashMacTests with Xcode inside iDroid
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          timeout: "2700"
+          command: |
+            set -euo pipefail
+            xcodebuild -version
+            xcodebuild \
+              -project ios/Leash.xcodeproj \
+              -scheme LeashMac \
+              -configuration Debug \
+              -destination 'generic/platform=macOS' \
+              -derivedDataPath build/macos-ci \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+            # Compiles LeashMacTests into Leash.app/Contents/PlugIns (no test execution: testmanagerd is absent in iDroid).
+            xcodebuild build-for-testing \
+              -project ios/Leash.xcodeproj \
+              -scheme LeashMac \
+              -configuration Debug \
+              -destination 'platform=macOS,arch=arm64' \
+              -derivedDataPath build/macos-ci \
+              CODE_SIGNING_ALLOWED=NO
+
+      - name: Unmount guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+  ios:
+    name: Leash iOS build (unsigned)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Leash iOS (Debug, unsigned) with Xcode inside iDroid
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          timeout: "2700"
+          command: |
+            set -euo pipefail
+            xcodebuild -version
+            xcodebuild \
+              -project ios/Leash.xcodeproj \
+              -scheme Leash \
+              -configuration Debug \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath build/ios-ci \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+
+      - name: Unmount guest workspace
+        if: always() && steps.xcode.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: bash "$CLEANUP"

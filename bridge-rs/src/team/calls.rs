@@ -97,7 +97,7 @@ impl Team {
         if session_id.is_none() && words.is_empty() { return Err(RpcError::new(-32602, "text required")); }
         let mut title = p.title.filter(|t| !t.is_empty());
         let cwd = p.cwd.filter(|c| !c.is_empty());
-        let (sid, dir, tools) = match session_id {
+        let (sid, dir, tools, ws) = match session_id {
             Some(sid) => {
                 // a conversation you had already: the team tools come with its next load (this one, when it is not open yet)
                 self.grant(&agent, &sid);
@@ -105,7 +105,9 @@ impl Team {
                 let v = h.session_view(&sid);
                 if title.is_none() { title = v.as_ref().map(|v| v.title.clone()).filter(|t| t.truthy()).map(|t| t.to_js_string()); }
                 let tools = h.extensions.as_ref().is_some_and(|e| e.serves(&h.id, &sid, TEAM_SERVER));
-                (sid, Value::from(v.and_then(|v| v.cwd)), tools)
+                let ws = h.workspace_peers.as_ref().and_then(|p| p.session_workspace(&sid));
+                let shown_dir = ws.as_ref().map(|w| Value::from(w.root.as_str())).unwrap_or_else(|| Value::from(v.and_then(|v| v.cwd)));
+                (sid, shown_dir, tools, ws)
             }
             None => {
                 let dir = cwd.unwrap_or_else(|| h.home.clone());
@@ -113,7 +115,7 @@ impl Team {
                 let sid = r.get("sessionId").to_js_string();
                 let tools = r.get("extensions").items().iter().any(|e| e.as_str() == Some(TEAM_SERVER));
                 h.unwatch(&sid, &self.client);
-                (sid, Value::from(dir), tools)
+                (sid, Value::from(dir), tools, None)
             }
         };
         let now = rt::now_ms();
@@ -127,6 +129,9 @@ impl Team {
             // given work and left to it: a turn that ends without passing it on waits for you
             "auto" => 0, "unattended" => !words.is_empty(), "waiting" => Value::Null, "approval" => Value::Null, "next" => Value::Null,
         };
+        if let Some(ws) = ws {
+            t.set("workspace", protocol::to_value(&ws));
+        }
         let preface = match run {
             Some(r) => { if r.schedule.truthy() { t.set("schedule", r.schedule); } r.preface }
             None => String::new(),

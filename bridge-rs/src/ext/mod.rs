@@ -12,6 +12,7 @@
 
 use crate::json::Value;
 use crate::rt::Cancel;
+use std::sync::Arc;
 
 mod host;
 mod listener;
@@ -35,17 +36,56 @@ const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const TOOL_KEYS: [&str; 7] = ["name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"];
 const MAX_REMEMBERED: usize = 500;
 /// Names of the bridge's own servers.
-pub const RESERVED: [&str; 2] = ["team", "project"];
+pub const RESERVED: [&str; 4] = ["team", "project", crate::workspace::WORKSPACE_SERVER, crate::workspace::LOCAL_MCP_SERVER];
 
 /// What attach() learns about a conversation about to be created.
 pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool,
     /// it is created for the coordinator of this project
     pub project: Option<&'a str>, pub client_id: Option<&'a str>,
     /// it is forked off this conversation (an undo that needs a new conversation keeps its system prompt)
-    pub forked_from: Option<&'a str> }
+    pub forked_from: Option<&'a str>,
+    /// desktop peer local workspace chosen for this conversation (None for normal cloud/bridge conversations)
+    pub workspace: Option<&'a crate::protocol::SessionWorkspaceRef> }
+
+/// A mutating tool call asking the conversation's hub for approval through the bridge's native permission flow
+/// (the same `session/request_permission` card, session permission mode and Turbo rules an agent's own tool call uses).
+#[derive(Clone, Debug)]
+pub struct PermissionAsk {
+    pub hub_id: String,
+    pub agent_id: String,
+    pub session_id: Option<String>,
+    /// What `allow_always` remembers for this conversation (e.g. `leash_workspace:Write`).
+    pub tool_key: String,
+    /// ACP `toolCall` metadata: title, kind, status, rawInput (already redacted and bounded by the caller).
+    pub tool_call: Value,
+    pub cancel: Cancel,
+}
+
+/// The answer to a `PermissionAsk`. `Deny` means the tool must not run; an `Err` from the function means approval
+/// could not be asked or was cancelled (both fail closed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PermissionDecision {
+    /// Allowed: once, by the session's permission mode / Turbo, or by an earlier `allow_always`.
+    Allow,
+    /// Allowed and remembered as `allow_always` for this conversation and `tool_key`.
+    AllowAlways,
+    /// Explicitly refused; the text is shown to the model.
+    Deny(String),
+}
+
+/// The hub's native approval gate, wired by serve.rs; `None` means no gate is available and mutating tools fail closed.
+pub type PermissionFn = Arc<dyn Fn(PermissionAsk) -> Result<PermissionDecision, String> + Send + Sync>;
 
 /// Who calls a tool.
-pub struct CallCtx<'a> { pub binding: &'a Value, pub agent_id: &'a str, pub session_id: Option<&'a str>, pub cwd: &'a str }
+pub struct CallCtx<'a> {
+    pub binding: &'a Value,
+    pub agent_id: &'a str,
+    pub session_id: Option<&'a str>,
+    pub cwd: &'a str,
+    pub hub_id: &'a str,
+    /// Set when the bridge has a hub approval gate; extensions that run mutating tools on the bridge's behalf ask it.
+    pub permission: Option<PermissionFn>,
+}
 
 /// One extension. Errors are text the log (or, for call, the agent) reads.
 pub trait Extension: Send + Sync {
@@ -61,6 +101,11 @@ pub trait Extension: Send + Sync {
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String>;
     /// A string is the tool's text; {content, isError} is passed on; anything else is shown as JSON.
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String>;
+    /// Whether a saved binding may still be served to a conversation of this hub/agent when it is resumed
+    /// (`declarations`). The default keeps every existing extension unchanged; an extension whose policy can
+    /// narrow after a session was bound (the workspace allowlist) overrides it so resuming never re-attaches
+    /// something the current configuration no longer allows.
+    fn allows(&self, _hub_id: &str, _agent_id: &str, _binding: &Value) -> bool { true }
     fn close(&self) {}
 }
 

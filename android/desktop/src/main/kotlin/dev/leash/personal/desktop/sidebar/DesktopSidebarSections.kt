@@ -267,15 +267,22 @@ internal fun FolderLine(
     onExpandAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val general = SessionGrouping.folderTitle(group.folder, ctx.state.home(group.agent)).second
+    val ws = group.workspace
+    val peerOnline = ws == null || ctx.state.workspacePeers.any { it.peerId == ws.peerId && it.online }
+    val general = ws == null && SessionGrouping.folderTitle(group.folder, ctx.state.home(group.agent)).second
+    val title = if (ws != null) {
+        SessionGrouping.folderTitle(group.folder, null).first
+    } else {
+        folderTitle(group.folder, ctx.state.home(group.agent))
+    }
     SidebarFolderRow(
-        title = folderTitle(group.folder, ctx.state.home(group.agent)),
+        title = title,
         isGeneral = general,
         count = group.items.size,
         open = open,
         unread = group.items.any { ctx.shell.model.isUnread(it) },
         creating = creating,
-        canCreate = canCreate,
+        canCreate = canCreate && peerOnline,
         searching = ctx.searching,
         canCollapseAll = canCollapseAll,
         canExpandAll = canExpandAll,
@@ -283,6 +290,8 @@ internal fun FolderLine(
         onQuickNew = onQuickNew,
         onCollapseAll = onCollapseAll,
         onExpandAll = onExpandAll,
+        workspacePeerName = ws?.let { it.peerName ?: it.peerId },
+        peerOnline = peerOnline,
         modifier = modifier,
     )
 }
@@ -409,9 +418,9 @@ internal fun quickNewInFolder(ctx: SidebarContext, group: FolderGroup, done: () 
     val shell = ctx.shell
     shell.scope.launch {
         try {
-            val id = shell.model.newSession(group.folder, group.agent)
+            val id = shell.model.newSession(group.folder, group.agent, workspace = group.workspace)
             ctx.nav.openConversation(id, ctx.resolvedSplitSessionId)
-            val (title, general) = SessionGrouping.folderTitle(group.folder, ctx.state.home(group.agent))
+            val (title, general) = SessionGrouping.folderTitle(group.folder, if (group.workspace != null) null else ctx.state.home(group.agent))
             val name = if (general) getString(Res.string.folder_general) else title
             DesktopToasts.show(getString(Res.string.toast_new_chat_in, name), LeashIcons.sparkles)
         } catch (e: CancellationException) {

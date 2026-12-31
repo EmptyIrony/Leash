@@ -207,13 +207,12 @@ fn run_command_captured(
 ) -> Result<(bool, String), AgentUpdateError> {
     let spec = platform::spawn_spec(command, args, platform, env).map_err(|e| format!("{}: {}", command, e))?;
     let mut cmd = platform::command_for(&spec);
-    platform::detach(&mut cmd);
     cmd.env_clear()
         .envs(env.iter())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| format!("{}: {}", command, e))?;
+    let child = platform::spawn(cmd, true).map_err(|e| format!("{}: {}", command, e))?;
     let pid = child.id();
     let out: Deferred<Result<std::process::Output, String>> =
         rt::background("cli-update", move || child.wait_with_output().map_err(|e| e.to_string()));

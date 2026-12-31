@@ -62,9 +62,7 @@ struct ApprovalRequestBody: View {
         let opts = options
         VStack(alignment: .leading, spacing: 10) {
             if let cmd = t.commandPreview, cmd != t.title || t.kind == "execute" {
-                Text(cmd).font(Theme.mono).lineLimit(4).textSelection(.enabled)
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+                ApprovalCommandBox(command: cmd)
             }
             if let d = t.firstDiff {
                 Button { showDiff = true } label: {
@@ -134,6 +132,26 @@ struct ApprovalRequestBody: View {
     }
 }
 
+
+/// Command preview inside an approval card: compact (up to ~4 lines) for short commands, scrollable to the end when longer.
+private struct ApprovalCommandBox: View {
+    let command: String
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) { content }
+                .scrollIndicators(.visible)
+        }
+        .frame(maxHeight: 96)
+        .background(Theme.bgSunken, in: RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous))
+    }
+
+    private var content: some View {
+        Text(command).font(Theme.mono).textSelection(.enabled)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 enum PermissionNames {
     /// agy's option names are English; use our localized wording for the standard kinds.

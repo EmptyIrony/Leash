@@ -11,8 +11,8 @@ A Windows desktop client for the Leash bridge, written in Kotlin with Compose Mu
   cards and charts, Team cards move from `android/app` into `:sharedUi` (Compose Multiplatform, Android + JVM) and both apps
   use them. Screens stay per platform: the phone layout in `:app`, the Mac-style columns in `:desktop`.
 - Look: the Mac layout with Leash's own design tokens (`LeashPalette`, `ui/design`), not Windows Fluent/Mica.
-- Build, test and launch on the Windows worker with what is installed there. No installer (MSI) yet, nothing new installed
-  on the worker without asking the owner.
+- Build, test and launch on the Windows worker with what is installed there, nothing new installed on it without asking the
+  owner. The installer (MSI) is built and tried by GitHub Actions only, see "Installer" below.
 
 Read the repo-root `AGENTS.md` first: ship together, fat bridge / thin clients, kinds not text, generated protocol,
 fixture parity. They apply here unchanged.
@@ -89,6 +89,42 @@ Never run Gradle in this container (no Android SDK). Use the `win-worker` MCP to
   `dev.leash.personal` only by reading, never by tapping it. If adb is not reachable, say the Android look is unverified.
 - Desktop screenshots: `:desktop:renderScreens` (see Phase 1) renders screens with the demo bridge to PNGs off-screen; pull them
   with `win_file` (`action: "pull"`) into your scratchpad and `Read` them. Compare with the Mac screenshots/code.
+
+## Installer
+
+`:desktop:packageMsi` (Compose Gradle plugin, jpackage of JDK 17, WiX 3.11) builds it, on Windows only.
+`.github/workflows/windows-installer.yml` runs that and then `installer/check-installer.ps1` on the runner: install, start with
+an empty profile, try the Java runtime inside, update to a higher version, start on `--demo` in Chinese, go back, uninstall.
+Pull requests that touch `android/` get the MSI as the artifact `windows-msi` of the `android` run (7 days); releases carry
+`Leash-Windows-<tag>-x64.msi`. It is unsigned, so SmartScreen warns about a downloaded copy.
+
+**Versions** (`-PleashInstallerVersion`). Windows Installer compares MAJOR.MINOR.BUILD, at most 255.255.65535, and ignores a
+fourth field. jpackage and Compose take a major version of 0 on Windows (only macOS refuses it).
+
+| build | version | why |
+|---|---|---|
+| release `vX.Y.Z` | X.Y.Z | what Windows lists is the release's own number |
+| pre-release tag, dry run of release.yml | 0.1.\<run number\> | below every release (the first was 0.2.0), so the final one replaces it |
+| pull request | 0.0.\<run number\> | each run replaces the last, and every release replaces them |
+| local | 0.0.1 | |
+
+There is no number between 0.5.1 and 0.5.2, so a test build counts as older than an installed release. It still replaces
+it: jpackage's installers allow downgrades (`JpAllowDowngrades`), and CI checks this direction too. Two different builds
+must not share a version (the product code is made from it): Windows refuses the second one until the first is uninstalled.
+So a re-run of the same workflow run does not install over its first attempt.
+
+**Folders.** Per user, in `%LOCALAPPDATA%\LeashApp`. Every update and the uninstall delete that folder whole, so nothing
+else may go there. Not jpackage's default `%LOCALAPPDATA%\Leash`: `tools/install-bridge.ps1` puts the bridge into its `bin\`,
+and an update of the app would delete it. The app's data is in `%APPDATA%\Leash` (settings, window, device id, outbox) and
+`~/.leash` (worktrees, and the bridge's own data); the installer knows neither. The `upgradeUuid` must never change.
+Windows Installer documents the entry of Installed apps under HKLM even for per-user products: ask it for the install context
+(`MsiEnumProductsEx`), not the registry hive.
+
+**Java modules.** The app carries only the modules in `build.gradle.kts`. `:desktop:suggestRuntimeModules` (jdeps) lists those
+the class files refer to; `jdk.crypto.ec`, `jdk.localedata`, `jdk.charsets` and `jdk.accessibility` are found at run time only,
+so jdeps never names them. CI fails when jdeps names one the installed runtime lacks.
+
+**Icon.** `node tools/make-ico.mjs` packs `src/main/resources/icons` into `installer/leash.ico`.
 
 ## Phases
 

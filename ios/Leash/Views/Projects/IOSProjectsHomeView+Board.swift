@@ -188,7 +188,7 @@ struct IOSProjectsPlaceholder: View {
 
     /// Never read: only its lines' lengths show.
     private static let blank = Project(
-        id: "placeholder", name: "Project name", tint: .indigo, agent: "claude", cwd: "/project",
+        id: "placeholder", name: "Project name", tint: .indigo, agent: "claude", cwd: "/project", workspace: nil,
         coordinator: ProjectCoordinator(sessionId: nil, since: 0, running: false, pending: 0, step: "What the coordinator said last, in a line",
                                         contextUsed: nil, contextSize: nil, crowded: false, earlier: [], error: nil),
         tasks: [], counts: ProjectCounts(working: 0, waiting: 0, review: 0, done: 2),

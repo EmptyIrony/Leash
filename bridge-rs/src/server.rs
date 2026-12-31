@@ -3,7 +3,7 @@
 use crate::acp::{RpcError, RpcResult};
 use crate::client::{self, Client, ClientRef};
 use crate::json::{self, Map, Value};
-use crate::protocol::{PhoneRelayFrame, PhoneResponse, PresenceFrame};
+use crate::protocol::{PhoneRelayFrame, PhoneResponse, PresenceFrame, WorkspaceAnnounceFrame, WorkspaceResponseFrame};
 use crate::rt::{self, Deferred};
 use crate::tailscale::LinkPathMonitor;
 use crate::ws;
@@ -75,6 +75,10 @@ pub trait Front: Send + Sync {
     fn handle_call(&self, c: &ClientRef, method: &str, params: Value) -> RpcResult;
     /// A Mac said whether someone is at it.
     fn desk_changed(&self) {}
+    /// A desktop client announced (or disabled) its local workspace peer on this connection.
+    fn workspace_announce(&self, _c: &ClientRef, _frame: WorkspaceAnnounceFrame) {}
+    /// A desktop client answered a `workspace_request` push.
+    fn workspace_response(&self, _c: &ClientRef, _frame: WorkspaceResponseFrame) {}
     /// /health's agent fields: {agent, agents?}
     fn health(&self) -> Map;
 }
@@ -374,6 +378,22 @@ impl Server {
                 match crate::protocol::from_value::<PhoneResponse>(&m) {
                     Ok(r) => client::relay_answer(client, r),
                     Err(e) => (self.log)(format!("client #{}: malformed phone_response: {}", client.id, e)),
+                }
+                return;
+            }
+            // Desktop local workspaces (workspace/peer.rs): announce this computer's local workspace peer, or answer
+            // a relayed workspace_request (file ops, local MCP, local Skills, Inspector browse/read).
+            Some("workspace_announce") => {
+                match crate::protocol::from_value::<WorkspaceAnnounceFrame>(&m) {
+                    Ok(f) => self.front.workspace_announce(client, f),
+                    Err(e) => (self.log)(format!("client #{}: malformed workspace_announce: {}", client.id, e)),
+                }
+                return;
+            }
+            Some("workspace_response") => {
+                match crate::protocol::from_value::<WorkspaceResponseFrame>(&m) {
+                    Ok(r) => self.front.workspace_response(client, r),
+                    Err(e) => (self.log)(format!("client #{}: malformed workspace_response: {}", client.id, e)),
                 }
                 return;
             }

@@ -1,6 +1,6 @@
 //! One per bridge: the extensions, which conversation has which, and the answers to their MCP requests.
 
-use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
+use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, PermissionFn, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
 use crate::acp::{RpcError, RpcResult};
 use crate::hub::{ExtensionsApi, LogFn};
 use crate::json::{self, Value};
@@ -50,6 +50,8 @@ pub struct ExtensionHost {
     /// relay key + ' ' + request id (JSON) -> its Stop
     calls: Mutex<HashMap<String, Cancel>>,
     listener: Mutex<Option<Listener>>,
+    /// the hub's native approval gate for mutating bridge-run extension tools (unset: mutating tools fail closed)
+    permission: Mutex<Option<PermissionFn>>,
     me: Weak<ExtensionHost>,
 }
 
@@ -64,9 +66,14 @@ impl ExtensionHost {
         }
         Arc::new_cyclic(|me| ExtensionHost {
             exts: o.extensions, version: o.version, log: o.log, state_file, relay: o.relay_command,
-            st: Mutex::new(St { hubs, ..Default::default() }), calls: Mutex::new(HashMap::new()), listener: Mutex::new(None), me: me.clone(),
+            st: Mutex::new(St { hubs, ..Default::default() }), calls: Mutex::new(HashMap::new()), listener: Mutex::new(None),
+            permission: Mutex::new(None), me: me.clone(),
         })
     }
+
+    /// Wire the hub's native approval gate (permission card, session mode and Turbo rules) for extensions that run
+    /// mutating tools on the bridge's behalf (the remote workspace extension).
+    pub fn set_permission(&self, f: PermissionFn) { *self.permission.lock().unwrap() = Some(f); }
 
     fn log(&self, s: String) { (self.log)(s) }
     fn ext(&self, name: &str) -> Option<&Arc<dyn Extension>> { self.exts.iter().find(|e| e.name() == name) }
@@ -173,7 +180,8 @@ impl ExtensionHost {
             return obj! { "error" => obj! { "code" => -32602, "message" => format!("Unknown tool: {}", name) } };
         }
         let started = rt::now_ms();
-        let cx = CallCtx { binding: &e.binding, agent_id: &e.agent_id, session_id: e.session_id.as_deref(), cwd: &e.cwd };
+        let cx = CallCtx { binding: &e.binding, agent_id: &e.agent_id, session_id: e.session_id.as_deref(), cwd: &e.cwd,
+            hub_id: &e.hub_id, permission: self.permission.lock().unwrap().clone() };
         let (ext, ms) = (e.ext.name(), || rt::now_ms() - started);
         match e.ext.call(&name, &args, &cx, cancel) {
             Ok(r) => {
@@ -210,9 +218,18 @@ impl ExtensionsApi for ExtensionHost {
         let label = a.get("agentLabel").as_str().unwrap_or(agent_id);
         let client_id = a.get("clientId").as_str().filter(|s| !s.is_empty());
         let forked_from = a.get("forkedFrom").as_str().filter(|s| !s.is_empty());
+        let workspace: Option<crate::protocol::SessionWorkspaceRef> = if a.get("workspace").is_object() {
+            crate::protocol::from_value(a.get("workspace")).ok()
+        } else {
+            None
+        };
         let mut picked = vec![];
         for ext in &self.exts {
-            let cx = AttachCtx { agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(), project: a.get("project").as_str(), client_id, forked_from };
+            let cx = AttachCtx {
+                agent_id, agent_label: label, cwd, thread: a.get("thread").truthy(),
+                project: a.get("project").as_str(), client_id, forked_from,
+                workspace: workspace.as_ref(),
+            };
             let binding = ext.attach(&cx).unwrap_or_else(|e| { self.log(format!("extension {}: attach failed: {}", ext.name(), e)); Value::Null });
             if binding.is_null() || binding.as_bool() == Some(false) { continue; }
             if transport.is_empty() {
@@ -229,8 +246,10 @@ impl ExtensionsApi for ExtensionHost {
         let sid = a.get("sessionId").str_or_empty();
         let kept = self.st.lock().unwrap().hubs.get(hub_id).get(sid).clone();
         let empty = || obj! { "mcpServers" => arr![], "prompts" => arr![], "ids" => arr![], "names" => arr![] };
-        if !kept.is_object() || transport.is_empty() { return Ok(empty()); }
-        let picked = kept.as_object().unwrap().iter().filter_map(|(n, b)| self.ext(n).map(|e| (e.clone(), b.clone()))).collect();
+        if transport.is_empty() { return Ok(empty()); }
+        let Some(kept_map) = kept.as_object() else { return Ok(empty()); };
+        // a binding saved by an earlier session is only re-served when the extension still allows it for this agent
+        let picked = kept_map.iter().filter_map(|(n, b)| self.ext(n).filter(|e| e.allows(hub_id, agent_id, b)).map(|e| (e.clone(), b.clone()))).collect();
         self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: Some(sid) }, picked)
     }
 

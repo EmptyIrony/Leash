@@ -2,7 +2,7 @@
 //! lists [`AgentSummary`]s; an agent's changes come as the `agent`, `agent_flags` and `agent_update` pushes. Its problems
 //! and update failures are kinds the apps word themselves; `detail` is only ever the agent's or the CLI's own text.
 
-use super::{BoardSnapshot, Count, Millis, ProjectsBoard, QuotaInfo};
+use super::{BoardSnapshot, Count, Millis, ProjectsBoard, QuotaInfo, WorkspacePeerSummary};
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
@@ -44,6 +44,9 @@ pub struct BridgeInfo {
     /// The projects (`projects/*`); absent on a bridge without them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projects: Option<ProjectsBoard>,
+    /// Connected desktop local workspace peers; absent when none are registered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspaces: Option<Vec<WorkspacePeerSummary>>,
     /// A Mac with someone at it is connected: it alerts, the phones hold back.
     pub desk: bool,
 }

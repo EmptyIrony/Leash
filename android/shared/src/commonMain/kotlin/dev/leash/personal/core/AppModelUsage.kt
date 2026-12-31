@@ -79,11 +79,11 @@ internal suspend fun AppModel.commitQuotaBudgetImpl(key: String, adjustment: Quo
     }
 }
 
-internal suspend fun AppModel.browseImpl(path: String?, agent: String): BrowseResult =
-    decodeResult(link.call("bridge/browse", BrowseParams(path, agent).toProtocolJson()), "bridge/browse result")
+internal suspend fun AppModel.browseImpl(path: String?, agent: String, sessionId: String? = null): BrowseResult =
+    decodeResult(link.call("bridge/browse", BrowseParams(path = path, sessionId = sessionId, agent = agent).toProtocolJson()), "bridge/browse result")
 
-internal suspend fun AppModel.readFileImpl(path: String, agent: String): Triple<String?, Boolean, Boolean> {
-    val r = decodeResult<FileText>(link.call("bridge/readFile", ReadFileParams(path = path, agent = agent).toProtocolJson(), 60_000), "bridge/readFile result")
+internal suspend fun AppModel.readFileImpl(path: String, agent: String, sessionId: String?): Triple<String?, Boolean, Boolean> {
+    val r = decodeResult<FileText>(link.call("bridge/readFile", ReadFileParams(path = path, sessionId = sessionId, agent = agent).toProtocolJson(), 60_000), "bridge/readFile result")
     return Triple(r.text, r.truncated, r.binary)
 }
 

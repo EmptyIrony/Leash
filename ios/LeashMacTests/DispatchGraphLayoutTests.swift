@@ -336,6 +336,45 @@ final class DispatchGraphLayoutTests: XCTestCase {
         XCTAssertNil(hero.branch(at: CGPoint(x: hero.axis.x0, y: b.y - 50)))
     }
 
+    func testMidGrowthHeightsKeepAllLanesNonNegativeAndRestLayoutUnchanged() throws {
+        func openTasks(_ count: Int) -> [ProjectTask] {
+            (0..<count).map { i in task("g\(i)", .working, created: Double(60 - i * 5), since: 1) }
+        }
+        // Rest layout for 1, 2, 3, and 8 tasks matches the resting hero and compact geometry exactly.
+        for count in [1, 2, 3, 8] {
+            let tasks = openTasks(count)
+            let hero = layout(tasks, metrics: .hero)
+            let heroLanes = min(DispatchGraphLayout.Metrics.hero.maxLanes, count)
+            let heroRestHeight = DispatchGraphLayout.Metrics.heroHeight(lanes: heroLanes)
+            XCTAssertEqual(hero.lanes, heroLanes)
+            XCTAssertEqual(hero.trunkY, heroRestHeight - hero.metrics.axisHeight, accuracy: 1e-6)
+            XCTAssertEqual(try XCTUnwrap(hero.branches.last).y, hero.metrics.topPad, accuracy: 1e-6)
+            for b in hero.branches {
+                let expectedY = hero.trunkY - hero.metrics.trunkGap - CGFloat(b.lane) * hero.metrics.lanePitch
+                XCTAssertEqual(b.y, expectedY, accuracy: 1e-6)
+            }
+            let compact = layout(tasks, metrics: .compact)
+            XCTAssertEqual(compact.trunkY, DispatchGraphLayout.Metrics.compactHeight - compact.metrics.axisHeight, accuracy: 1e-6)
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(compact.branches.map(\.y).min()), compact.metrics.topPad)
+        }
+        // Sweeping height from old lane count to new lane count never puts any lane at a negative y.
+        for (oldLanes, newCount) in [(0, 1), (1, 2), (2, 3), (1, 6), (2, 8)] {
+            let tasks = openTasks(newCount)
+            let newLanes = min(DispatchGraphLayout.Metrics.hero.maxLanes, newCount)
+            let h0 = DispatchGraphLayout.Metrics.heroHeight(lanes: oldLanes)
+            let h1 = DispatchGraphLayout.Metrics.heroHeight(lanes: newLanes)
+            for step in 0...16 {
+                let h = h0 + (h1 - h0) * CGFloat(step) / 16
+                let mid = layout(tasks, size: CGSize(width: phoneSize.width, height: h), metrics: .hero)
+                XCTAssertEqual(mid.lanes, newLanes)
+                for b in mid.branches {
+                    XCTAssertGreaterThanOrEqual(b.y, mid.metrics.topPad, "lane \(b.lane) clipped at h=\(h)")
+                    XCTAssertGreaterThanOrEqual(b.y, 0)
+                }
+            }
+        }
+    }
+
     // MARK: - Real SwiftUI view rendering (hero, compact, placeholder, Mac task list)
 
     func testRealDispatchGraphViewsRenderNonBlank() {
@@ -362,7 +401,7 @@ final class DispatchGraphLayoutTests: XCTestCase {
         func proj(_ id: String, _ tasks: [ProjectTask], name: String = "Leash 1.4 发布", tint: ProjectTint = .indigo,
                   agent: String = "claude", cwd: String = "/Users/me/Leash", step: String = "正在推进 1.4 发布清单") -> Project {
             let c = { (s: ProjectTaskStatus) in tasks.filter { $0.status == s }.count }
-            return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd,
+            return Project(id: id, name: name, tint: tint, agent: agent, cwd: cwd, workspace: nil,
                            coordinator: ProjectCoordinator(sessionId: "c1", since: liveAt(120), running: true, pending: 0,
                                                            step: step, contextUsed: 42_000, contextSize: 200_000, crowded: false, earlier: [], error: nil),
                            tasks: tasks, counts: ProjectCounts(working: c(.working), waiting: c(.waitingOnYou), review: c(.readyForReview), done: c(.done)),
