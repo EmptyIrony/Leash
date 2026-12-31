@@ -478,7 +478,7 @@ private fun TaskRowFacts(task: ProjectTask, agentLabel: String, nowMs: Long) {
                     if (showAhead) {
                         Text("·", style = DeskType.meta, color = c.textSecondary)
                         Text(
-                            stringResource(Res.string.proj_ahead, wt!!.ahead.toInt()),
+                            stringResource(Res.string.proj_ahead, wt.ahead.toInt()),
                             style = DeskType.meta.tabular(),
                             color = if (task.status == ProjectTaskStatus.Done) c.attention else c.textSecondary,
                             maxLines = 1,
@@ -496,7 +496,7 @@ private fun TaskRowFacts(task: ProjectTask, agentLabel: String, nowMs: Long) {
                 if (showAhead) {
                     Text("·", style = DeskType.meta, color = c.textSecondary)
                     Text(
-                        stringResource(Res.string.proj_ahead, wt!!.ahead.toInt()),
+                        stringResource(Res.string.proj_ahead, wt.ahead.toInt()),
                         style = DeskType.meta.tabular(),
                         color = if (task.status == ProjectTaskStatus.Done) c.attention else c.textSecondary,
                         maxLines = 1,

@@ -135,12 +135,8 @@ internal fun DesktopProjectPane(
     onError: (String?) -> Unit,
     modifier: Modifier = Modifier,
     heroSlot: @Composable (Project, (String) -> Unit) -> Unit = { _, _ -> },
-    taskPageSlot: @Composable (Project, ProjectTask, ProjectDrafts, () -> Unit) -> Unit = { _, task, _, onClose ->
-        // Replaced in Commit 3 by full Mac-style DesktopProjectTaskPage.
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            DeskButton(stringResource(Res.string.proj_tab_tasks), onClose, style = DeskButtonStyle.Plain)
-            Text(task.title, style = DeskType.trayTitle, color = Leash.colors.textPrimary)
-        }
+    taskPageSlot: @Composable (Project, ProjectTask, ProjectDrafts, () -> Unit) -> Unit = { p, task, d, onClose ->
+        DesktopProjectTaskPage(project = p, task = task, drafts = d, onBack = onClose)
     },
 ) {
     val shell = LocalDesktopShell.current
@@ -194,6 +190,14 @@ internal fun DesktopProjectPane(
                         val id = drafts.cursorTaskId
                         if (openTask == null && id != null) {
                             drafts.openTask(id)
+                            true
+                        } else false
+                    }
+                    Key.R -> {
+                        val targetId = openTask?.id ?: drafts.cursorTaskId
+                        val alreadyReplying = targetId != null && (targetId in drafts.replyOpenTasks || drafts.hasReplyDraft(targetId))
+                        if (targetId != null && !alreadyReplying) {
+                            drafts.openTask(targetId, openReply = true)
                             true
                         } else false
                     }
