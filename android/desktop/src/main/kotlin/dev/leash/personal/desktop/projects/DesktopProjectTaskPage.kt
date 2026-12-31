@@ -34,7 +34,7 @@ import androidx.compose.material.icons.outlined.Commit
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -769,7 +769,7 @@ private fun ProjectOutputRow(
                         }
                         ProjectOutputKind.Commit -> Icon(Icons.Outlined.Commit, null, Modifier.size(14.dp), tint = c.textSecondary)
                         ProjectOutputKind.Branch -> Icon(Icons.AutoMirrored.Outlined.CallSplit, null, Modifier.size(14.dp), tint = c.textSecondary)
-                        ProjectOutputKind.File -> Icon(Icons.Outlined.InsertDriveFile, null, Modifier.size(14.dp), tint = c.textSecondary)
+                        ProjectOutputKind.File -> Icon(Icons.AutoMirrored.Outlined.InsertDriveFile, null, Modifier.size(14.dp), tint = c.textSecondary)
                         ProjectOutputKind.Doc -> Icon(Icons.Outlined.Description, null, Modifier.size(14.dp), tint = c.textSecondary)
                         ProjectOutputKind.Link -> Icon(Icons.Outlined.Link, null, Modifier.size(14.dp), tint = c.textSecondary)
                     }

@@ -134,7 +134,16 @@ internal fun DesktopProjectPane(
     actionError: String?,
     onError: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    heroSlot: @Composable (Project, (String) -> Unit) -> Unit = { _, _ -> },
+    heroSlot: @Composable (Project, (String) -> Unit) -> Unit = { p, onOpen ->
+        val shell = LocalDesktopShell.current
+        val st by shell.model.state.collectAsState()
+        DesktopProjectDispatchGraphHero(
+            project = p,
+            drafts = drafts,
+            stale = !st.isConnected,
+            onOpenTask = onOpen,
+        )
+    },
     taskPageSlot: @Composable (Project, ProjectTask, ProjectDrafts, () -> Unit) -> Unit = { p, task, d, onClose ->
         DesktopProjectTaskPage(project = p, task = task, drafts = d, onBack = onClose)
     },

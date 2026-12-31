@@ -291,6 +291,10 @@ internal fun projectActiveDurationText(seconds: Double): String =
     durationText(ProjectTaskTime.activeParts(seconds))
 
 @Composable
+internal fun projectSpanDurationText(sinceMs: Long, nowMs: Long): String =
+    durationText(ProjectTaskTime.spanParts(sinceMs, nowMs))
+
+@Composable
 internal fun projectWaitingSinceText(sinceMs: Long, nowMs: Long): String =
     stringResource(Res.string.proj_waiting_since, durationText(ProjectTaskTime.spanParts(sinceMs, nowMs)))
 
