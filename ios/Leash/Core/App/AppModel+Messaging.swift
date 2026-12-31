@@ -341,7 +341,7 @@ extension AppModel {
 
     func recentLocalFolders(peerId: String) -> [String] {
         var seen = Set<String>(); var out: [String] = []
-        for s in sessions where s.workspace?.peerId == peerId && !s.cwd.isEmpty && !seen.contains(s.cwd) {
+        for s in sessions where s.workspace?.peerId == peerId && !s.cwd.isEmpty && !s.isTaskWorktree && !seen.contains(s.cwd) {
             seen.insert(s.cwd); out.append(s.cwd)
             if out.count == 12 { break }
         }

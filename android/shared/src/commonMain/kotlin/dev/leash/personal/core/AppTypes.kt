@@ -299,7 +299,7 @@ data class AppState(
         val seen = mutableSetOf<String>()
         val out = mutableListOf<String>()
         for (s in sessions) {
-            if (s.workspace?.peerId == peerId && s.cwd.isNotEmpty() && seen.add(s.cwd)) {
+            if (s.workspace?.peerId == peerId && s.cwd.isNotEmpty() && !s.isTaskWorktree && seen.add(s.cwd)) {
                 out += s.cwd
                 if (out.size >= 12) break
             }

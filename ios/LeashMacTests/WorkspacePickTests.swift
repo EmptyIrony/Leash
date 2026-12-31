@@ -38,6 +38,13 @@ final class WorkspacePickTests: XCTestCase {
         XCTAssertEqual(WorkspacePick(id: nil, peers: peers, last: peer("b")).choices(from: peers).map(\.peerId), ["a"])
     }
 
+    func testATasksWorktreeIsNoRecentFolder() {
+        let model = AppModel(persisting: false)
+        let task = #"C:\Users\me\.leash\worktrees\p\t"#
+        model.applySessions([session("task", task, workspace: folder(task)), session("own", #"C:\Work\App"#, workspace: folder(#"C:\Work\App"#))], failed: [])
+        XCTAssertEqual(model.recentLocalFolders(peerId: "a"), [#"C:\Work\App"#])
+    }
+
     func testAFileInTheConversationsDesktopFolderIsReadThere() {
         let model = AppModel(persisting: false)
         model.applySessions([session("win", #"C:\Work\App"#, workspace: folder(#"C:\Work\App"#)),

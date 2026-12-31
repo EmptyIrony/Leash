@@ -55,6 +55,12 @@ class WorkspacePickTest {
         assertEquals(emptyList<String>(), after.ref("C:\\x", off, setOf("build"))?.skills)
     }
 
+    @Test fun aTasksWorktreeIsNoRecentFolder() {
+        fun session(id: String, root: String) = SessionSummary(id, "claude", root, null, 0L, false, 0, workspace = SessionWorkspaceRef(peerId = "a", root = root))
+        val state = AppState(sessions = listOf(session("task", "C:\\Users\\me\\.leash\\worktrees\\p\\t"), session("own", "C:\\Work\\App")))
+        assertEquals(listOf("C:\\Work\\App"), state.recentLocalFolders("a"))
+    }
+
     @Test fun aFileInTheConversationsDesktopFolderIsReadThere() {
         fun session(id: String, root: String?) = SessionSummary(id, "claude", root ?: "/Users/me", null, 0L, false, 0, workspace = root?.let { SessionWorkspaceRef(peerId = "a", root = it) })
         val state = AppState(sessions = listOf(session("win", "C:\\Work\\App"), session("mac", "/Users/me/app"), session("cloud", null)))
