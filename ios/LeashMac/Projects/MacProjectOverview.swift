@@ -11,6 +11,7 @@ struct MacProjectOverview: View {
     @State private var rowsHeight: CGFloat = 0
     /// The task whose strand is under the pointer.
     @State private var picked: String?
+    @Environment(\.macProjectThreads) private var threads
 
     private static let top: CGFloat = 4
     private static let bottom: CGFloat = 8
@@ -90,12 +91,23 @@ struct MacProjectOverview: View {
                     ProjectHeldCard(project: project)
                         .padding(.bottom, project.wakes.held ? 8 : 0)
                     if rows.isEmpty { nothing }
-                    ForEach(rows) { view($0).transition(Motion.reveal) }
+                    ForEach(rows) { row in
+                        view(row)
+                            .transition(threads?.isTaskStaged(row.taskId) == true ? .identity : Motion.reveal)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .animation(Motion.layout, value: rows.map(\.id))
                 .animation(Motion.layout, value: project.wakes.held)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MacProjectThreadSpace.name)) } action: { rect in
+                threads?.reportPaneViewport(rect)
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting || phase == .decelerating {
+                    threads?.interrupt()
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
             .onAppear {
@@ -124,9 +136,17 @@ struct MacProjectOverview: View {
     @ViewBuilder private func view(_ row: Row) -> some View {
         switch row {
         case .waiting(let item):
-            MacProjectWaitingRow(item: item, isLit: isLit(item.task?.id), isSelected: isSelected(item.task?.id))
+            if let task = item.task {
+                MacProjectThreadRowSlot(taskId: task.id, iconOffset: MacProjectOverviewRow.iconCenterOffset) {
+                    MacProjectWaitingRow(item: item, isLit: isLit(task.id), isSelected: isSelected(task.id))
+                }
+            } else {
+                MacProjectWaitingRow(item: item, isLit: isLit(nil), isSelected: isSelected(nil))
+            }
         case .task(let task):
-            MacProjectOverviewRow(project: project, task: task, isLit: isLit(task.id), isSelected: isSelected(task.id))
+            MacProjectThreadRowSlot(taskId: task.id, iconOffset: MacProjectOverviewRow.iconCenterOffset) {
+                MacProjectOverviewRow(project: project, task: task, isLit: isLit(task.id), isSelected: isSelected(task.id))
+            }
         case .gap:
             Color.clear.frame(height: Self.groupGap)
         case .done(let count):

@@ -137,13 +137,23 @@ extension ChatView {
                     Task { await model.loadMoreHistory(store) }
                 },
                 // 16 pt top padding under title bar, and 16 pt under the last row (10 of it is the row's own)
-                insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0)
+                insets: EdgeInsets(top: geo.safeAreaInsets.top + 16, leading: 0, bottom: geo.safeAreaInsets.bottom + 6, trailing: 0),
+                threadProbe: threadProbe
             )
             // under the title bar and the composer bar only: sideways the safe area is the sidebar floating over the
             // detail column, and rows centred across the whole window width would slide under it
             .ignoresSafeArea(.container, edges: .vertical)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
+        .onChange(of: pinned, initial: true) { _, now in
+            onThreadMetrics?(now, sideMargin, activeRowIDs)
+        }
+        .onChange(of: sideMargin) { _, margin in
+            onThreadMetrics?(pinned, margin, activeRowIDs)
+        }
+        .onChange(of: activeRowIDs) { _, ids in
+            onThreadMetrics?(pinned, sideMargin, ids)
+        }
         .overlay {
             if rows.isEmpty {
                 ScrollView {

@@ -177,7 +177,15 @@ extension ChatView {
         switch item {
         case .user(let m) where m.project != nil && m.project?.kind != .reply:
             // a project's words, not the user's (ProjectNoteKind.reply is the user's own, sent from the task's page)
+            #if os(macOS)
+            if let note = m.project {
+                ProjectNoteRow(item: m, note: note)
+                    .macThreadCardEntrance(m.id)
+                    .padding(.top, isFirst ? 0 : 12)
+            }
+            #else
             if let note = m.project { ProjectNoteRow(item: m, note: note).padding(.top, isFirst ? 0 : 12) }
+            #endif
         case .user(let m):
             // tag-only messages (a slash-command caveat, …) render nothing; "!" output stays next to its command
             if UserBubble.hasContent(m) {

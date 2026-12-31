@@ -366,6 +366,7 @@ extension MacTranscriptCoordinator {
 
     func userWillScroll() {
         stopFollowing()
+        MainActor.assumeIsolated { threadProbe?.onUserScroll?() }
         if !refined.isEmpty { applyRefined() }   // scroll over the real heights already measured
     }
 
@@ -378,6 +379,7 @@ extension MacTranscriptCoordinator {
 
     @objc func liveScrolled(_ note: Notification) {
         lastUserScroll = Date()
+        MainActor.assumeIsolated { threadProbe?.onUserScroll?() }
         setPinned(distanceToEnd <= Self.repinDistance)
         let currentY = scrollView?.contentView.bounds.minY ?? 0
         let movedUp = currentY < lastLiveScrollY - 0.5
