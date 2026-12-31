@@ -17,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -54,6 +55,25 @@ class DesktopLocalRootsTest {
         assertTrue(read(picked, config).ok)
         assertTrue(read(inside, config).ok)
         assertFalse(read(beside, config).ok)
+    }
+
+    /** What a link says decides, before anything follows it: a `..` behind a name stands for all that may not be looked at. */
+    @Test fun aLinkIsReadBeforeItIsFollowed() {
+        val root = folder("picked")
+        File(folder("picked/other"), "a.txt").writeText("needle")
+        File(folder("picked/docs"), "a.txt").writeText("needle")
+        File(home, "x.txt").writeText("not yours")
+        fun link(name: String, target: String) = Files.createSymbolicLink(File(root, name).toPath(), java.nio.file.Path.of(target))
+        assumeTrue("Windows lets only some users make links", runCatching { link("bad", "docs/../other"); link("good", "docs"); link("away", home.path) }.isSuccess)
+        val config = DesktopLocalWorkspaceConfig(enabled = true).withPickedRoot(root.path)
+        assertTrue(read(root, config, "good/a.txt").ok)
+        assertTrue(request(WorkspaceRequestKind.WorkspaceTool, root, ToolCalls.write("good/new/b.txt", "b"), config).ok && File(root, "docs/new/b.txt").exists())
+        for (name in listOf("bad/a.txt", "away/x.txt")) assertTrue(read(root, config, name).error!!.contains("escapes"))
+        for (name in listOf("bad/b.txt", "away/x.txt")) assertFalse(request(WorkspaceRequestKind.WorkspaceTool, root, ToolCalls.write(name, "b"), config).ok)
+        val seen = Json.parseToJsonElement(request(WorkspaceRequestKind.Browse, root, "{}", config).payload!!).jsonObject["dirs"].toString()
+        assertTrue(seen, "good" in seen && "bad" !in seen)
+        assertFalse("nor as the folder to work in", read(File(root, "bad"), config).ok)
+        assertFalse(read(File("//host.invalid/share"), config).error!!.isEmpty())
     }
 
     @Test fun aListInSettingsCountsInsteadOfThePickedFolders() {

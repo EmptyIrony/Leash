@@ -2,6 +2,7 @@ package dev.leash.personal.ui.list
 
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.folderShown
 
 /** What the desktop sidebar lists: every listed row, then the three kinds of section (ios MacSidebarOutline). */
 data class SidebarSnapshot(
@@ -41,9 +42,11 @@ object SidebarSections {
 
     /** The folder a conversation is listed under: [GENERAL_FOLDER] for an agent's home, else its short path without a trailing slash. */
     fun folderKey(s: SessionSummary, state: AppState): String {
-        if (SessionGrouping.folderTitle(s.cwd, state.home(s.agent)).second) return GENERAL_FOLDER
-        val p = state.shortPath(s.cwd, s.agent)
-        return if (p.length > 1 && p.endsWith("/")) p.dropLast(1) else p
+        val peer = s.workspace?.peerId
+        if (peer == null && SessionGrouping.folderTitle(s.cwd, state.home(s.agent)).second) return GENERAL_FOLDER
+        val p = state.folderShown(s)
+        val key = if (p.length > 1 && p.endsWith("/")) p.dropLast(1) else p
+        return if (peer != null) "peer:$peer|$key" else key
     }
 
     /**
@@ -73,7 +76,7 @@ object SidebarSections {
             }
             all += s
         }
-        val groups = folders.map { (k, items) -> FolderGroup(k, items.first().agent, items.first().cwd, items) }
+        val groups = folders.map { (k, items) -> FolderGroup(k, items.first().agent, items.first().cwd, items, items.first().workspace) }
         return SidebarSnapshot(all, needs, working, groups, filterIsEmpty = groups.isEmpty() && filtered)
     }
 

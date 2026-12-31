@@ -27,7 +27,8 @@ import kotlin.concurrent.thread
 class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceConfig.homeDir(), ".leash/commands")) {
     private val all = mutableListOf<Command>()
 
-    fun start(conversation: String?, args: WorkspaceBashArgs, folder: Path, shellPref: String): WorkspaceCommandState {
+    /** `job` is the call that asks for it: once that is cancelled nobody hears of the command, so it does not stay. */
+    fun start(job: DesktopLocalJobs.Job, conversation: String?, args: WorkspaceBashArgs, folder: Path, shellPref: String): WorkspaceCommandState {
         if (conversation.isNullOrEmpty()) error("a command can only stay in the background of a conversation, and this call names none")
         val command = synchronized(all) {
             val running = all.count { it.running }
@@ -37,7 +38,7 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
             }
             if (all.isEmpty()) removeOldFiles()
             while (all.count { !it.running } >= MAX_FINISHED) {
-                val oldest = all.first { !it.running }
+                val oldest = all.firstOrNull { !it.alive } ?: all.first { !it.running }
                 all.remove(oldest)
                 runCatching { oldest.file.delete() }
             }
@@ -58,7 +59,7 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
             Command(id, conversation, args.command, file, folder, process, args.timeoutMs, OutputFile(out)).also { all += it }
         }
         command.follow()
-        return command.state(0)
+        return job.during(command::stop) { command.state(0) }
     }
 
     /** How a command stands, once it is over or `waitMs` have passed. */
@@ -72,6 +73,9 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
         val command = find(conversation, args.id)
         command.stop()
         command.wait(10_000) {}
+        // what it started was ended with it, but may take a moment to be gone: until then its folder counts as in use
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (command.alive && System.nanoTime() < until) Thread.sleep(20)
         return command.state(args.maxBytes)
     }
 
@@ -87,15 +91,15 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
 
     fun stopAll() = stopWhere { true }
 
-    /** Stops those whose folder `fits`. */
+    /** Stops those whose folder `fits`, and what they left running. */
     fun stopWhere(fits: (Path) -> Boolean) {
-        val chosen = synchronized(all) { all.filter { it.running } }.filter { fits(it.folder) }
+        val chosen = synchronized(all) { all.toList() }.filter { it.alive && fits(it.folder) }
         chosen.forEach { it.stop() }
     }
 
-    /** One that runs and was started in `dir` or below it, by its text. */
+    /** One that was started in `dir` or below it, by its text: it runs, or something it left running does. */
     fun runningIn(dir: Path): String? =
-        synchronized(all) { all.filter { it.running } }.firstOrNull { it.folder.startsWith(dir) }?.text
+        synchronized(all) { all.toList() }.firstOrNull { it.folder.startsWith(dir) && it.alive }?.text
 
     private fun find(conversation: String?, id: String): Command =
         synchronized(all) { all.firstOrNull { it.id == id && it.conversation == conversation } }
@@ -136,15 +140,22 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
         private val lock = Object()
         private var end: End? = null
         @Volatile private var stopping = false
+        @Volatile private var reading: Thread? = null
 
         val running: Boolean get() = synchronized(lock) { end == null }
+        /** Also when only what it started goes on, as after `npm run watch &`: what holds its output open counts, seen or not. */
+        val alive: Boolean get() = running || tree.anyAlive() || !stopping && reading?.isAlive == true
         private val runMs: Long get() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
 
         fun follow() {
             val reading = thread(isDaemon = true, name = "command-output") { runCatching { process.inputStream.use(output::drain) } }
+            this.reading = reading
             thread(isDaemon = true, name = "command") {
                 var timedOut = false
-                while (!process.waitFor(LOOK_EVERY_MS, TimeUnit.MILLISECONDS)) {
+                var pause = 20L
+                while (!process.waitFor(pause, TimeUnit.MILLISECONDS)) {
+                    // often at first: a shell that only starts something is soon gone
+                    pause = (pause * 2).coerceAtMost(LOOK_EVERY_MS)
                     // what it starts is noted while it runs: a child stays findable after its parent is gone
                     tree.look()
                     if (stopping) break
@@ -167,7 +178,7 @@ class DesktopLocalCommands(private val dir: File = File(DesktopLocalWorkspaceCon
         }
 
         fun stop() {
-            if (!running) return
+            if (!alive) return
             stopping = true
             tree.kill()
         }

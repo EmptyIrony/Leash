@@ -266,7 +266,10 @@ pub fn spawn_spec(command: &str, args: &[String], p: Platform, env: &Env) -> Res
             return Err(format!("argument cannot be passed through cmd.exe safely: {}", crate::json::Value::from(a).to_json()));
         }
     }
-    let line: Vec<String> = std::iter::once(command).chain(args.iter().map(|s| s.as_str())).map(|a| format!("\"{}\"", a)).collect();
+    let line: Vec<String> = std::iter::once(command).chain(args.iter().map(|s| s.as_str())).map(|a| {
+        // the program behind it takes a backslash before the closing quote for an escape
+        format!("\"{}{}\"", a, "\\".repeat(a.len() - a.trim_end_matches('\\').len()))
+    }).collect();
     let comspec = env_get(env, "ComSpec").or(env_get(env, "COMSPEC")).unwrap_or("cmd.exe");
     Ok(SpawnSpec { command: comspec.into(), args: vec!["/d".into(), "/s".into(), "/c".into(), format!("\"{}\"", line.join(" "))], verbatim: true })
 }
@@ -604,5 +607,27 @@ mod tests {
         let s = spawn_spec("C:\\npm\\agy.cmd", &["acp".into()], W, &env).unwrap();
         assert_eq!(s.args, vec!["/d", "/s", "/c", "\"\"C:\\npm\\agy.cmd\" \"acp\"\""]);
         assert!(spawn_spec("a.cmd", &["50%".into()], W, &env).is_err());
+        assert_eq!(spawn_spec("a.cmd", &["C:\\a b\\".into()], W, &env).unwrap().args[3], "\"\"a.cmd\" \"C:\\a b\\\\\"\"");
+    }
+
+    /// Real programs on a real Windows.
+    #[cfg(windows)]
+    #[test]
+    fn commands_and_arguments_reach_programs_to_the_letter() {
+        let env = process_env();
+        let dir = std::env::temp_dir().join(format!("leash args & more-{}", crate::crypto::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shim = dir.join("agent.cmd");
+        std::fs::write(&shim, "@echo off\r\necho %*\r\n").unwrap();
+        let args = ["a  b", "x & y | z", "C:\\dir name\\", "^ < > !"].map(String::from);
+        let out = command_for(&spawn_spec(&shim.to_string_lossy(), &args, W, &env).unwrap()).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "\"a  b\" \"x & y | z\" \"C:\\dir name\\\\\" \"^ < > !\"\r\n");
+
+        let script = "Write-Output \"a  b\" 'c \"d\" \\' 'C:\\x\\' '% ^ & | < > ! `n 中文 😀'\nif ($true) {\n  \"two $(1 + 1)\"\n}\ncmd /c exit 3";
+        let (ps, args, _) = shell_spec(script, W, &env, &find_command);
+        let out = Command::new(ps).args(args).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "a  b\r\nc \"d\" \\\r\nC:\\x\\\r\n% ^ & | < > ! `n 中文 😀\r\ntwo 2\r\n");
+        assert_eq!(out.status.code(), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

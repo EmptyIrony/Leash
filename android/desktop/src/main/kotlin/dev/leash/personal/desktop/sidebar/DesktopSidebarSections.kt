@@ -231,7 +231,7 @@ internal fun ConversationLine(ctx: SidebarContext, s: SessionSummary, listed: Bo
     DesktopConversationRow(
         session = s,
         level = if (listed) 0 else 1,
-        folder = if (listed) folderTitle(s.cwd, ctx.state.home(s.agent)) else null,
+        folder = if (listed) folderTitle(s.cwd, if (s.isLocalWorkspace) null else ctx.state.home(s.agent)) else null,
         running = s.running || s.id in ctx.state.running,
         draft = !ctx.state.drafts[s.id].isNullOrEmpty(),
         unread = unread,

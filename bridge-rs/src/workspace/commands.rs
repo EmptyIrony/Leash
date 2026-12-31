@@ -5,6 +5,7 @@
 //! Its output goes to a file outside the workspace, which Read opens for that conversation alone, by exactly the path the
 //! agent was told. The desktop app does the same (DesktopLocalCommands.kt).
 
+use super::shell::Script;
 use super::{lock, spawn_shell, wait_for_end};
 use crate::crypto;
 use crate::protocol::WorkspaceCommandState;
@@ -46,7 +47,8 @@ struct Ended { exit_code: Option<i32>, timed_out: bool, stopped: bool, run_ms: u
 impl Commands {
     pub(super) fn new(dir: PathBuf) -> Commands { Commands { dir, all: Mutex::new(Vec::new()) } }
 
-    pub(super) fn start(&self, conversation: &str, command: &str, cwd: &Path, timeout_ms: u64) -> Result<WorkspaceCommandState, String> {
+    /// Once the call that asks for it is cancelled nobody hears of the command, so it does not stay.
+    pub(super) fn start(&self, conversation: &str, command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) -> Result<WorkspaceCommandState, String> {
         if conversation.is_empty() { return Err("a command can only stay in the background of a conversation, and this call names none".into()); }
         let mut all = lock(&self.all);
         let running = all.iter().filter(|c| c.running()).count();
@@ -63,7 +65,7 @@ impl Commands {
         let id = crypto::random_hex(8);
         let file = self.dir.join(format!("{}.txt", id));
         let out = create_private(&self.dir, &file).map_err(|e| format!("cannot create the output file {}: {}", file.display(), e))?;
-        let (reader, child) = match spawn_shell(command, cwd, &[]) {
+        let (reader, child, script) = match spawn_shell(command, cwd, &[]) {
             Ok(x) => x,
             Err(e) => { let _ = fs::remove_file(&file); return Err(e); }
         };
@@ -74,7 +76,8 @@ impl Commands {
         all.push(c.clone());
         drop(all);
         let watched = c.clone();
-        rt::spawn("workspace-command", move || watched.watch(reader, child, timeout_ms));
+        rt::spawn("workspace-command", move || watched.watch(reader, child, script, timeout_ms));
+        if cancel.is_cancelled() { c.stop.cancel(); return Err("cancelled: true".into()); }
         Ok(c.state(0))
     }
 
@@ -134,7 +137,7 @@ impl Drop for Commands {
 impl Background {
     fn running(&self) -> bool { lock(&self.progress).ended.is_none() }
 
-    fn watch(self: Arc<Self>, mut reader: std::io::PipeReader, mut child: std::process::Child, timeout_ms: u64) {
+    fn watch(self: Arc<Self>, mut reader: std::io::PipeReader, mut child: std::process::Child, script: Option<Script>, timeout_ms: u64) {
         let c = self.clone();
         let reading = std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
@@ -148,6 +151,7 @@ impl Background {
             }
         });
         let end = wait_for_end(&mut child, timeout_ms, &self.stop, 50);
+        drop(script);
         // something the command left running may hold the pipe open: its later output is not waited for
         let start = Instant::now();
         while !reading.is_finished() && start.elapsed() < Duration::from_secs(1) { rt::sleep_ms(10); }
@@ -189,7 +193,7 @@ impl Background {
     }
 }
 
-fn create_private(dir: &Path, file: &Path) -> std::io::Result<fs::File> {
+pub(super) fn create_private(dir: &Path, file: &Path) -> std::io::Result<fs::File> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);
     let mut o = fs::OpenOptions::new();
@@ -305,7 +309,7 @@ mod tests {
     fn a_command_goes_on_after_the_call_and_can_be_waited_for() {
         let f = Folder::new();
         let c = f.commands();
-        let s = c.start("a", "echo one; sleep 0.4; echo two; exit 3", &f.0, 10_000).unwrap();
+        let s = c.start("a", "echo one; sleep 0.4; echo two; exit 3", &f.0, 10_000, &never()).unwrap();
         assert!(s.running);
         let end = c.look("a", &s.id, 10_000, 1000, &never()).unwrap();
         assert_eq!((end.running, end.exit_code, end.tail.as_str(), end.lines), (false, Some(3), "one\ntwo\n", 2));
@@ -319,10 +323,10 @@ mod tests {
     fn it_belongs_to_one_conversation() {
         let f = Folder::new();
         let c = f.commands();
-        let s = c.start("a", "true", &f.0, 10_000).unwrap();
+        let s = c.start("a", "true", &f.0, 10_000, &never()).unwrap();
         assert!(c.file_of("b", &s.output_file).is_none());
         assert!(c.look("b", &s.id, 0, 10, &never()).is_err() && c.stop("b", &s.id, 10).is_err());
-        assert!(c.start("", "true", &f.0, 10_000).is_err());
+        assert!(c.start("", "true", &f.0, 10_000, &never()).is_err());
         c.look("a", &s.id, 5000, 10, &never()).unwrap();
         fs::remove_file(&s.output_file).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", &s.output_file).unwrap();
@@ -334,28 +338,39 @@ mod tests {
         let f = Folder::new();
         let c = f.commands();
         let marker = f.0.join("late");
-        let s = c.start("a", &format!("(sleep 1; touch {}) & sleep 30", marker.display()), &f.0, 60_000).unwrap();
+        let s = c.start("a", &format!("(sleep 1; touch {}) & sleep 30", marker.display()), &f.0, 60_000, &never()).unwrap();
         rt::sleep_ms(150);
         let end = c.stop("a", &s.id, 10).unwrap();
         assert!(!end.running && end.stopped && end.exit_code.is_none());
         rt::sleep_ms(1300);
         assert!(!marker.exists());
 
-        let slow = c.start("a", "sleep 30", &f.0, 200).unwrap();
+        let slow = c.start("a", "sleep 30", &f.0, 200, &never()).unwrap();
         let end = c.look("a", &slow.id, 10_000, 10, &never()).unwrap();
         assert!(end.timed_out && !end.stopped);
-        c.start("a", "sleep 30", &f.0, 60_000).unwrap();
+        c.start("a", "sleep 30", &f.0, 60_000, &never()).unwrap();
         c.stop_all();
         assert!(lock(&c.all).iter().all(|x| !x.running()));
+    }
+
+    #[test]
+    fn a_call_that_was_cancelled_leaves_no_command_behind() {
+        let f = Folder::new();
+        let c = f.commands();
+        let gone = never();
+        gone.cancel();
+        assert!(c.start("a", "sleep 30", &f.0, 60_000, &gone).is_err());
+        let id = lock(&c.all)[0].id.clone();
+        assert!(c.look("a", &id, 5000, 10, &never()).unwrap().stopped);
     }
 
     #[test]
     fn there_is_a_limit_for_each_conversation() {
         let f = Folder::new();
         let c = f.commands();
-        for _ in 0..MAX_RUNNING_PER_CONVERSATION { c.start("a", "sleep 30", &f.0, 60_000).unwrap(); }
-        assert!(c.start("a", "true", &f.0, 1000).unwrap_err().contains("KillShell"));
-        c.start("b", "true", &f.0, 1000).unwrap();
+        for _ in 0..MAX_RUNNING_PER_CONVERSATION { c.start("a", "sleep 30", &f.0, 60_000, &never()).unwrap(); }
+        assert!(c.start("a", "true", &f.0, 1000, &never()).unwrap_err().contains("KillShell"));
+        c.start("b", "true", &f.0, 1000, &never()).unwrap();
         c.stop_all();
     }
 

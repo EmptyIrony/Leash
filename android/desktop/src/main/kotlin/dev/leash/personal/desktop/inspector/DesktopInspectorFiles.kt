@@ -37,6 +37,7 @@ import dev.leash.personal.core.FileDownloadProgress
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.BrowseResult
 import dev.leash.personal.core.toProblem
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.desktop.app.InspectorPlacement
 import dev.leash.personal.desktop.app.InspectorTarget
 import dev.leash.personal.desktop.app.LocalDesktopShell
@@ -277,7 +278,7 @@ internal fun InspectorSplit(primaryId: String) {
                 }
                 LeashMenu(menu, { menu = false }) {
                     others.take(14).forEach { s ->
-                        LeashMenuItem(s.displayTitle ?: s.folderName.ifEmpty { s.shortId }, { menu = false; nav.splitSessionId = s.id }, supporting = state.shortPath(s.cwd, s.agent), checkable = true, checked = s.id == splitId)
+                        LeashMenuItem(s.displayTitle ?: s.folderName.ifEmpty { s.shortId }, { menu = false; nav.splitSessionId = s.id }, supporting = state.folderShown(s), checkable = true, checked = s.id == splitId)
                     }
                 }
             }

@@ -145,10 +145,11 @@ fn bash(timeout_ms: u64, r: &WorkspaceBashResult) -> Value {
 }
 
 const STARTED: &str = "Command running in background with ID: ";
+const OUTPUT_IS: &str = " Output is being written to: ";
 
 fn started(c: &WorkspaceCommandState) -> String {
     format!(
-        "{start} Output is being written to: {file}\n\
+        "{start}{OUTPUT_IS}{file}\n\
          Read that file at any time to see the output so far. You are not told when the command ends: call BashOutput with bash_id {id}, and with `wait` to wait for the end. KillShell stops it.",
         start = started_line(&c.id), id = c.id, file = c.output_file
     )
@@ -157,9 +158,11 @@ fn started(c: &WorkspaceCommandState) -> String {
 /// Claude Code's own words. The bridge finds a command it started again by them.
 pub(super) fn started_line(id: &str) -> String { format!("{}{}.", STARTED, id) }
 
-/// The id in the answer to a command that went into the background.
-pub(super) fn started_id(answer: &Value) -> Option<&str> {
-    answer.get("content").idx(0).get("text").as_str()?.strip_prefix(STARTED)?.split_once('.').map(|(id, _)| id)
+/// The id and the output file in the answer to a command that went into the background.
+pub(super) fn started_command(answer: &Value) -> Option<(&str, &str)> {
+    let first = answer.get("content").idx(0).get("text").as_str()?.lines().next()?;
+    let (id, file) = first.strip_prefix(STARTED)?.split_once('.')?;
+    Some((id, file.strip_prefix(OUTPUT_IS)?))
 }
 
 fn how_it_ended(c: &WorkspaceCommandState) -> String {

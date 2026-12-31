@@ -42,6 +42,7 @@ mod regex;
 mod render;
 mod schema;
 pub mod settings;
+mod shell;
 mod subagents;
 pub mod ext;
 pub mod tunnel;
@@ -418,7 +419,7 @@ impl Workspace {
             WorkspaceToolKind::Grep => to_value(&self.grep(given(&p.grep)?, cancel, search)?),
             WorkspaceToolKind::Bash => {
                 let a = given(&p.bash)?;
-                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms)?) } else { to_value(&self.bash(a, cancel)?) }
+                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms, cancel)?) } else { to_value(&self.bash(a, cancel)?) }
             }
             WorkspaceToolKind::CommandOutput => {
                 let a = given(&p.command)?;
@@ -479,9 +480,10 @@ impl Workspace {
     }
 
     /// Resolves a path relative to the root or absolute, canonicalizing the nearest existing
-    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink.
+    /// ancestor and rejecting whatever ends up outside the root, by `..`, by an absolute path or by a symlink. A link is
+    /// read before anything follows it: it could lead to another computer (inside.rs).
     fn resolve(&self, input: &str) -> Result<PathBuf, String> {
-        let candidate = self.locate(input)?;
+        let candidate = inside::without_links(&self.locate(input)?).ok_or_else(|| format!("path escapes workspace root: {}", input))?;
         let mut probe = candidate.clone();
         let mut missing: Vec<std::ffi::OsString> = Vec::new();
         loop {
@@ -1200,7 +1202,7 @@ fn run_shell_with_extra_env(
     cancel: &rt::Cancel,
     extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)],
 ) -> Result<ShellRun, String> {
-    let (reader, mut child) = spawn_shell(command, cwd, extra_env)?;
+    let (reader, mut child, _script) = spawn_shell(command, cwd, extra_env)?;
     let (shared, thread) = read_captured(reader, max_bytes);
     let end = wait_for_end(&mut child, timeout_ms, cancel, 10)?;
     Ok(ShellRun { output: finish_reader(&shared, thread, 1000), exit_code: end.exit_code(), timed_out: end.timed_out, cancelled: end.cancelled, notes: end.notes })
@@ -1258,23 +1260,24 @@ fn wait_for_end(child: &mut Child, timeout_ms: u64, cancel: &rt::Cancel, every_m
 }
 
 /// Starts `command` in the workspace's shell. Its stdout and stderr come out of one pipe, in the order they are written.
-fn spawn_shell(command: &str, cwd: &Path, extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)]) -> Result<(std::io::PipeReader, Child), String> {
+/// The script, where there is one, has to stay until the command is over.
+fn spawn_shell(command: &str, cwd: &Path, extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)]) -> Result<(std::io::PipeReader, Child, Option<shell::Script>), String> {
     #[cfg(windows)]
-    let mut cmd = {
+    let (mut cmd, script) = {
         use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        // /S unconditionally strips only the outer quotes so embedded quotes (e.g. git commit -m "fix")
-        // are passed verbatim instead of being mangled with MSVC \" escaping by std::process::Command::arg.
-        c.arg("/S").arg("/C").raw_arg(format!("\"{}\"", command)).creation_flags(0x0800_0000);
-        c
+        let (command, script) = shell::cmd_command(command, &Path::new(&crate::platform::home_dir()).join(".leash").join("scripts"))?;
+        // raw: `arg` would escape the quotes in it, as cmd does not read them
+        c.args(shell::CMD_ARGS).raw_arg(shell::CMD_LINE).env(shell::CMD_VARIABLE, command).creation_flags(0x0800_0000);
+        (c, script)
     };
     #[cfg(not(windows))]
-    let mut cmd = {
+    let (mut cmd, script) = {
         use std::os::unix::process::CommandExt;
         let mut c = Command::new("sh");
         c.arg("-c").arg(command);
         c.process_group(0);
-        c
+        (c, None)
     };
     // Strip LEASH_WORKSPACE* (e.g. LEASH_WORKSPACE_TOKEN) using vars_os + env_remove so non-UTF-8 vars are never
     // touched (no panic) and a shell command does not inherit the server's workspace env vars (case-insensitive on Windows).
@@ -1295,7 +1298,7 @@ fn spawn_shell(command: &str, cwd: &Path, extra_env: &[(&std::ffi::OsStr, &std::
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(writer).stderr(second);
     let child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
     // `cmd` holds the pipe's writing ends: they close with it here, so the reading ends when the command's do
-    Ok((reader, child))
+    Ok((reader, child, script))
 }
 
 // ---------------------------------------------------------------- CLI

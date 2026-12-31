@@ -45,7 +45,7 @@ fn node() -> String { std::env::var("LEASH_NODE").unwrap_or_else(|_| if platform
 fn here(p: &str) -> String { format!("{}/{}", env!("CARGO_MANIFEST_DIR"), p) }
 const QUICK: Timing = Timing { push_ms: 10, save_ms: 10, step_ms: 40, wake_ms: 80, note_ms: 20_000 };
 
-struct T { claude: Hub, codex: Hub, p: Projects, boards: Arc<Mutex<Vec<Value>>>, notices: Arc<Mutex<Vec<Notice>>>, phone: ClientRef, home: String, ext: Option<Arc<ProjectExtension>> }
+struct T { claude: Hub, codex: Hub, p: Projects, boards: Arc<Mutex<Vec<Value>>>, notices: Arc<Mutex<Vec<Notice>>>, phone: ClientRef, home: String, ext: Option<Arc<ProjectExtension>>, said: Arc<Mutex<Vec<String>>> }
 
 fn setup_with(o: impl Fn(&str, &mut HubOptions), with_tools: bool) -> T {
     let home = std::env::temp_dir().join(format!("leash-projects-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
@@ -65,7 +65,7 @@ fn setup_with(o: impl Fn(&str, &mut HubOptions), with_tools: bool) -> T {
     claude.attach_client(&phone);
     codex.attach_client(&phone);
     let (boards, notices) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-    let mut t = T { p: Projects::new(ProjectsOptions::new(vec![])), claude, codex, boards, notices, phone, home, ext };
+    let mut t = T { p: Projects::new(ProjectsOptions::new(vec![])), claude, codex, boards, notices, phone, home, ext, said: Arc::default() };
     t.p = t.open_projects();
     t
 }
@@ -73,8 +73,8 @@ fn setup() -> T { setup_with(|_, _| {}, false) }
 
 impl T {
     fn open_projects(&self) -> Projects {
-        let (b, n) = (self.boards.clone(), self.notices.clone());
-        let p = Projects::new(ProjectsOptions { dir: Some(format!("{}/.leash", self.home)), broadcast: Arc::new(move |m| b.lock().unwrap().push(m)), timing: QUICK, ..ProjectsOptions::new(vec![self.claude.clone(), self.codex.clone()]) });
+        let (b, n, said) = (self.boards.clone(), self.notices.clone(), self.said.clone());
+        let p = Projects::new(ProjectsOptions { dir: Some(format!("{}/.leash", self.home)), broadcast: Arc::new(move |m| b.lock().unwrap().push(m)), log: Arc::new(move |s| said.lock().unwrap().push(s)), timing: QUICK, ..ProjectsOptions::new(vec![self.claude.clone(), self.codex.clone()]) });
         p.on_notice(Arc::new(move |x| n.lock().unwrap().push(x)));
         if let Some(e) = &self.ext { e.set_projects(&p); }
         p
@@ -119,16 +119,29 @@ impl T {
         let sid = self.project(pid).coordinator.session_id.unwrap();
         self.asked(&self.claude, &sid).iter().filter(|(_, n)| n.get("kind").as_str() == Some("events")).map(|(_, n)| n.get("events").items().iter().map(|e| e.get("taskId").to_js_string()).collect()).collect()
     }
-    /// The coordinator is through with what it was told (a prompt on its way is not in its conversation at once).
+    /// The coordinator is through with what it was told. A prompt on its way is neither in its conversation nor makes it
+    /// busy until its thread gets to run, but it is in `sending` from the moment the timer is gone until its turn is over.
     fn quiet(&self, pid: &str) {
         let mut same = 0;
         let mut last = usize::MAX;
-        while same < 4 {
+        for _ in 0..300 {
             rt::sleep_ms(100);
-            let (sid, waits) = { let st = self.p.lock(); let p = st.project(pid).unwrap(); (p.coordinator.session_id.clone().unwrap(), p.wake_timer.is_some()) };
+            let (sid, waits) = { let st = self.p.lock(); let p = st.project(pid).unwrap(); (p.coordinator.session_id.clone().unwrap(), p.wake_timer.is_some() || !p.coordinator.sending.is_empty()) };
             let n = self.claude.events_after(&sid, 0).len();
             if waits || self.claude.is_busy(&sid) || n != last { same = 0; last = n; } else { same += 1; }
+            if same == 4 { return; }
         }
+        panic!("the coordinator does not come to rest: {}", self.wakes(pid));
+    }
+    /// What is known of the news to the coordinator, for a failure's text.
+    fn wakes(&self, pid: &str) -> String {
+        let (sid, s) = {
+            let st = self.p.lock();
+            let p = st.project(pid).unwrap();
+            (p.coordinator.session_id.clone().unwrap(), format!("news {:?}, wakes used {}, timer {}, prompts on their way {}", p.news, p.wakes_used, p.wake_timer.is_some(), p.coordinator.sending.len()))
+        };
+        let events: Vec<String> = self.claude.events_after(&sid, 0).iter().map(|(n, u)| format!("{} {}", n, u.get("sessionUpdate").str_or_empty())).collect();
+        format!("{}, busy {}, agent {}\nits conversation: {:?}\nlog: {:?}", s, self.claude.is_busy(&sid), self.claude.agent_state(), events, self.said.lock().unwrap())
     }
     fn kinds(&self, pid: &str, tid: &str) -> Vec<ProjectEntryKind> { self.detail(pid, tid).entries.iter().map(|e| e.kind).collect() }
     fn notices_now(&self) -> Vec<Notice> { self.notices.lock().unwrap().clone() }
@@ -181,7 +194,7 @@ fn a_task_works_reports_and_its_news_reaches_the_coordinator() {
     let sid = x.session_id.unwrap();
     assert_eq!(t.asked(&t.claude, &sid), vec![("Write it. mock: slow plan newdoc commit".to_string(), obj! { "kind" => "brief" })]);
     t.quiet(&pid);
-    assert_eq!(t.news(&pid), vec![vec![tid.clone()]]);
+    assert_eq!(t.news(&pid), vec![vec![tid.clone()]], "{}", t.wakes(&pid));
     let p = t.project(&pid);
     assert_eq!((p.wakes.used, p.counts.review), (1, 1));
     assert!(!t.p.place("claude", p.coordinator.session_id.as_deref().unwrap()).unwrap().by_user, "the bridge woke it");
@@ -593,7 +606,7 @@ fn only_so_many_tasks_work_at_once_and_an_unknown_agent_or_task_is_said() {
 
 #[test]
 fn archiving_leaves_all_conversations_of_the_project() {
-    let left = Arc::new(crate::ext::tests::Left { texts: ["", ""], heard: Mutex::default() });
+    let left = Arc::new(crate::ext::tests::Left { texts: ["", ""], heard: Mutex::default(), heirs: Mutex::default() });
     let proj_ext = Arc::new(ProjectExtension::new());
     let host = ExtensionHost::new(HostOptions {
         extensions: vec![proj_ext.clone(), left.clone()],

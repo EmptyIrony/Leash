@@ -77,6 +77,27 @@ class WorkspacePickTest {
         assertEquals(listOf("C:\\Work\\App"), state.recentLocalFolders("a"))
     }
 
+    @Test fun aConversationShowsTheFolderOnItsOwnComputer() {
+        val pc = peer("a").copy(home = "C:\\Users\\me")
+        fun session(id: String, root: String, peerId: String? = "a") =
+            SessionSummary(id, "claude", root, null, 0L, false, 0, workspace = peerId?.let { SessionWorkspaceRef(peerId = it, root = root) })
+        val state = AppState(
+            bridgeHome = "/config", workspacePeers = listOf(pc),
+            sessions = listOf(session("pc", "C:\\Users\\me\\workspace"), session("cloud", "/config/workspace", peerId = null)),
+        )
+        // whatever folder the agent itself runs in on the bridge's computer
+        assertEquals("~\\workspace", state.folderShown(ChatStore("pc").apply { agent = "claude"; cwd = "/config" }))
+        assertEquals("~/workspace", state.folderShown(ChatStore("cloud").apply { agent = "claude"; cwd = "/config/workspace" }))
+        assertNull(state.folderShown(ChatStore("unknown")))
+        assertEquals("~", state.folderShown(session("x", "c:/users/ME")))
+        assertEquals("C:\\Users\\me2\\x", state.folderShown(session("x", "C:\\Users\\me2\\x")))
+        assertEquals("D:\\Work", state.folderShown(session("x", "D:\\Work")))
+        // a computer that is away
+        assertEquals("~\\workspace", state.folderShown(session("x", "C:\\Users\\me\\workspace", "away")))
+        assertEquals("~/app", state.folderShown(session("x", "/Users/me/app", "away")))
+        assertEquals("/config/workspace", state.folderShown(session("x", "/config/workspace", "away")))
+    }
+
     @Test fun aFileInTheConversationsDesktopFolderIsReadThere() {
         fun session(id: String, root: String?) = SessionSummary(id, "claude", root ?: "/Users/me", null, 0L, false, 0, workspace = root?.let { SessionWorkspaceRef(peerId = "a", root = it) })
         val state = AppState(sessions = listOf(session("win", "C:\\Work\\App"), session("mac", "/Users/me/app"), session("cloud", null)))
