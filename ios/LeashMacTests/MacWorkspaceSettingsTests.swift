@@ -195,4 +195,19 @@ final class MacWorkspaceSettingsTests: MacWorkspaceTestCase {
             try FileManager.default.removeItem(atPath: aside)
         }
     }
+
+    func testAFileInTheMiddleOfAWriteIsReadAgain() throws {
+        let (home, good) = (home!, #"{"enabled":true,"peerId":"mac-1"}"#)
+        try write(String(good.prefix(9)), to: home.configPath)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) { try? Data(good.utf8).write(to: URL(fileURLWithPath: home.configPath)) }
+        guard case .fine(let config) = MacLocalWorkspaceConfig.load(home: home) else { return XCTFail("it is not damaged") }
+        XCTAssertEqual(config.peerId, "mac-1")
+    }
+
+    func testAFileThatDoesNotOpenStaysWhereItIs() throws {
+        // a folder, because root can open every file
+        try FileManager.default.createDirectory(atPath: home.configPath, withIntermediateDirectories: true)
+        XCTAssertEqual(MacLocalWorkspaceConfig.load(home: home), .damaged(aside: nil))
+        XCTAssertTrue(MacPath.hasEntry(home.configPath))
+    }
 }

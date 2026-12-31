@@ -58,18 +58,26 @@ struct MacLocalWorkspaceConfig: Codable, Equatable, Sendable {
 
     enum Loaded: Equatable {
         case fine(MacLocalWorkspaceConfig)
-        /// It could not be read. `aside`: where it is now; nil when it could not be moved, and must not be written over.
+        /// It could not be read. `aside`: where it is now; nil when it is still there, and must not be written over.
         case damaged(aside: String?)
     }
 
     static func load(home: MacLocalHome) -> Loaded {
         let path = home.configPath
-        guard MacPath.hasEntry(path) else { return .fine(MacLocalWorkspaceConfig()) }
-        if let data = FileManager.default.contents(atPath: path),
-           var config = try? JSONDecoder().decode(MacLocalWorkspaceConfig.self, from: data) {
-            config.repairServerIds()
-            return .fine(config)
+        var opened = false
+        // twice: another program can be at work on the file
+        for pause: useconds_t in [0, 150_000] {
+            usleep(pause)
+            guard MacPath.hasEntry(path) else { return .fine(MacLocalWorkspaceConfig()) }
+            let data = FileManager.default.contents(atPath: path)
+            opened = data != nil
+            if let data, var config = try? JSONDecoder().decode(MacLocalWorkspaceConfig.self, from: data) {
+                config.repairServerIds()
+                return .fine(config)
+            }
         }
+        // nobody knows what is in a file that does not open
+        guard opened else { return .damaged(aside: nil) }
         let stamp = Int(Date().timeIntervalSince1970)
         let aside = path.replacingOccurrences(of: ".json", with: "-damaged-\(stamp).json")
         guard !MacPath.hasEntry(aside), rename(path, aside) == 0 else { return .damaged(aside: nil) }
