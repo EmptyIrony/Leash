@@ -133,6 +133,7 @@ impl Hub {
             s.loaded = false;
             s.loading = None;
             s.prompt_suggestions = None;
+            s.harness_approved_once.clear();
             if s.running {
                 s.running = false;
                 s.last_stop_reason = Some("agent_exited".into());

@@ -1697,12 +1697,93 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     // Without workspace attached (e.g. Docker adapter lacking mcpCapabilities.acp), disallowedTools must NOT be sent.
     let without = h.with_session_meta_for(obj! { "cwd" => "/tmp" }, &obj! { "names" => arr!["team"] });
     assert_eq!(without.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
-    assert!(without.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).is_null(), "disallowedTools must not leak when workspace did not attach: {}", without.to_json());
+    assert!(without.at(&["_meta", "claudeCode", "options", "disallowedTools"]).is_null(), "disallowedTools must not leak when workspace did not attach: {}", without.to_json());
 
-    // With workspace attached, disallowedTools and permissions.allow ARE merged alongside existing env.
+    // With workspace attached, disallowedTools is on claudeCode.options (including PowerShell/Monitor) and
+    // permissions.allow only allows the read-only workspace tools (never mcp__workspace__*).
     let with = h.with_session_meta_for(obj! { "cwd" => "/tmp" }, &obj! { "names" => arr!["workspace"] });
     assert_eq!(with.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
-    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).items().iter().any(|v| v.as_str() == Some("Bash")));
-    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "permissions", "allow"]).items().iter().any(|v| v.as_str() == Some("mcp__workspace__*")));
+    assert!(with.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).is_null());
+    let disallowed = with.at(&["_meta", "claudeCode", "options", "disallowedTools"]).items();
+    for t in ["Bash", "Read", "Write", "Edit", "PowerShell", "Monitor"] {
+        assert!(disallowed.iter().any(|v| v.as_str() == Some(t)), "missing {} in {:?}", t, disallowed);
+    }
+    let allow = with.at(&["_meta", "claudeCode", "options", "settings", "permissions", "allow"]).items();
+    for r in ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"] {
+        assert!(allow.iter().any(|v| v.as_str() == Some(r)), "missing {} in {:?}", r, allow);
+    }
+    assert!(!allow.iter().any(|v| v.as_str() == Some("mcp__workspace__*")), "wildcard allow would bypass Auto mode classifier");
+}
+
+#[test]
+fn claude_default_mode_shows_one_approval_card_never_two_and_never_none() {
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap().get("sessionId").to_js_string();
+    let mut seen = p.ops("request").len();
+
+    let bash_tc = || obj! {
+        "toolCallId" => "ws-bash-1", "name" => "Bash",
+        "title" => "Run ls", "kind" => "execute", "status" => "pending",
+        "rawInput" => obj! { "command" => "ls" },
+    };
+    let harness_req = |rpc_id: u64, tool_name: &str| {
+        h.on_agent_request(Value::from(rpc_id), "session/request_permission", obj! {
+            "sessionId" => sid.as_str(),
+            "toolCall" => obj! {
+                "toolCallId" => format!("claude-{}", rpc_id),
+                "name" => tool_name,
+                "kind" => "execute",
+                "_meta" => obj! { "claudeCode" => obj! { "toolName" => tool_name, "mcpServer" => obj! { "name" => "workspace" } } },
+            },
+            "options" => arr![
+                obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+                obj! { "optionId" => "always", "name" => "Always", "kind" => "allow_always" },
+                obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+            ],
+        });
+    };
+
+    // 1) Claude asks in default mode -> user clicks allow_once -> bridge gate consumes the 1 credit (1 card total, not 2).
+    harness_req(10, "mcp__workspace__Bash");
+    let req = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    assert_eq!(h.request_tool_permission(&sid, "workspace:Bash", bash_tc(), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen, "must not raise a second card after harness allow_once");
+
+    // 2) Next call without a harness prompt in default mode STILL asks (credit was one-shot -> never 0 cards).
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Bash", bash_tc(), &Cancel::new()));
+    let req2 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req2.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "reject_once" } }, Value::Null).unwrap();
+    assert!(matches!(ask.wait().unwrap(), PermissionDecision::Deny(_)));
+
+    // 3) Harness card denied grants no credit; harness allow_always remembers workspace:Write for this session only.
+    harness_req(11, "mcp__workspace__Bash");
+    let req3 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req3.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+    let h2 = h.clone(); let s2 = sid.clone();
+    let ask = rt::background("perm", move || h2.request_tool_permission(&s2, "workspace:Bash", bash_tc(), &Cancel::new()));
+    let req4 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req4.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "reject_once" } }, Value::Null).unwrap();
+    assert!(matches!(ask.wait().unwrap(), PermissionDecision::Deny(_)));
+
+    harness_req(12, "mcp__workspace__Write");
+    let req5 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req5.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "always" } }, Value::Null).unwrap();
+    let write_tc = obj! { "toolCallId" => "ws-w1", "name" => "Write", "title" => "Write a.txt", "kind" => "edit", "status" => "pending", "rawInput" => obj! {} };
+    assert_eq!(h.request_tool_permission(&sid, "workspace:Write", write_tc.clone(), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(h.request_tool_permission(&sid, "workspace:Write", write_tc.clone(), &Cancel::new()), Ok(PermissionDecision::Allow));
+    assert_eq!(p.ops("request").len(), seen, "allow_always on harness card avoids all future cards for that tool");
+
+    // 4) Plan mode still refuses even with allow_always and even after a harness allow_once credit.
+    harness_req(13, "mcp__workspace__Bash");
+    let req6 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req6.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "plan" }).unwrap();
+    assert!(matches!(h.request_tool_permission(&sid, "workspace:Bash", bash_tc(), &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    assert!(matches!(h.request_tool_permission(&sid, "workspace:Write", write_tc, &Cancel::new()), Ok(PermissionDecision::Deny(_))));
+    h.stop();
 }
 

@@ -72,6 +72,35 @@ fn permission_options() -> Value {
 
 fn permission_cancelled() -> Value { obj! { "outcome" => obj! { "outcome" => "cancelled" } } }
 
+/// Extracts the bridge gate's `workspace:<Tool>` key from a harness-originated `session/request_permission`
+/// `toolCall` (e.g. Claude Code asking before calling `mcp__workspace__Bash`). Returns `None` for any other tool.
+fn workspace_tool_key(tool_call: &Value) -> Option<String> {
+    let cc = tool_call.get("_meta").get("claudeCode");
+    let server = cc.get("mcpServer").get("name").as_str();
+    if let Some(srv) = server && srv != crate::workspace::WORKSPACE_SERVER {
+        return None;
+    }
+    let raw = tool_call.get("name").as_str().or_else(|| cc.get("toolName").as_str())?;
+    let tool = raw
+        .strip_prefix("mcp__workspace__")
+        .or_else(|| raw.strip_prefix("mcp_workspace_"))
+        .or_else(|| if server == Some(crate::workspace::WORKSPACE_SERVER) { Some(raw) } else { None })?;
+    if tool.is_empty() { return None; }
+    Some(format!("{}:{}", crate::workspace::WORKSPACE_SERVER, tool))
+}
+
+/// Option kind (`allow_once`, `allow_always`, `reject_once`, …) chosen in a permission reply, resolved from the
+/// request's `options` array by `optionId` (falling back to `optionId` itself when options carry no `kind`).
+fn selected_option_kind(pending_params: &Value, result: &Value) -> Option<String> {
+    let outcome = result.get("outcome");
+    if outcome.get("outcome").as_str() != Some("selected") { return None; }
+    let opt_id = outcome.get("optionId").as_str()?;
+    let matched = pending_params.get("options").items().iter()
+        .find(|o| o.get("optionId").as_str() == Some(opt_id))
+        .and_then(|o| o.get("kind").as_str());
+    Some(matched.unwrap_or(opt_id).to_string())
+}
+
 impl Hub {
     pub(crate) fn on_agent_notification(&self, method: &str, params: Value) {
         let mut st = self.lock();
@@ -372,7 +401,7 @@ impl Hub {
     pub fn request_tool_permission(&self, sid: &str, tool_key: &str, tool_call: Value, cancel: &Cancel) -> Result<PermissionDecision, String> {
         if cancel.is_cancelled() { return Err("the call was cancelled before approval was asked".into()); }
         let mut st = self.lock();
-        let Some(s) = st.sessions.get(sid) else {
+        let Some(s) = st.sessions.get_mut(sid) else {
             return Err(format!("no conversation {} to ask approval for", sid));
         };
         let mode = session_mode(s);
@@ -383,6 +412,13 @@ impl Hub {
             return Ok(PermissionDecision::Deny(format!("the conversation is in Plan mode ({}) and does not run tools", m)));
         }
         if s.auto_approve || s.allowed_tools.contains(tool_key) {
+            return Ok(PermissionDecision::Allow);
+        }
+        // If the harness already prompted the user for this exact workspace tool in this turn and the user chose
+        // allow_once, consume that one-shot credit so default mode shows exactly one approval card (never two, never none).
+        if let Some(count) = s.harness_approved_once.get_mut(tool_key) && *count > 0 {
+            *count -= 1;
+            if *count == 0 { s.harness_approved_once.remove(tool_key); }
             return Ok(PermissionDecision::Allow);
         }
         match permission_mode_rule(mode.as_deref(), kind) {
@@ -461,17 +497,29 @@ impl Hub {
 
     pub(crate) fn reply_locked(&self, st: &mut Locked<'_>, _client: Option<&ClientRef>, key: &str, result: Value, error: Value) -> RpcResult {
         let Some(p) = st.pending.get(key).cloned() else { return Err(RpcError::of(-32002, crate::protocol::CallFailure::AlreadyResolved, "request already resolved")) };
+        let had_error = error.truthy();
         let result = if p.rpc_id.is_null() {
             // a permission the bridge itself raised for a mutating workspace tool: its waiting call gets the answer;
             // there is no agent JSON-RPC request to answer
-            if error.truthy() { permission_cancelled() } else { result }
+            if had_error { permission_cancelled() } else { result }
         } else {
             if let Some(a) = st.agent.clone() {
-                if error.truthy() { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
+                if had_error { a.respond_error(&p.rpc_id, error)?; } else { a.respond(&p.rpc_id, result.clone())?; }
             }
             result
         };
         let sid = p.session_id.clone();
+        if !p.rpc_id.is_null() && p.method == RequestMethod::Permission && !had_error {
+            if let Some(tool_key) = workspace_tool_key(p.params.get("toolCall")) {
+                if let Some(s) = st.sessions.get_mut(&sid) {
+                    match selected_option_kind(&p.params, &result).as_deref() {
+                        Some("allow_once") => { *s.harness_approved_once.entry(tool_key).or_insert(0) += 1; }
+                        Some("allow_always") => { s.allowed_tools.insert(tool_key); }
+                        _ => {}
+                    }
+                }
+            }
+        }
         self.resolve_pending(st, key, ResolveReason::Answered, Some(result));
         let should_steer = !st.pending.values().any(|x| x.session_id == sid)
             && self.prompt_steers(st)
@@ -485,6 +533,7 @@ impl Hub {
     }
 
     pub(crate) fn cancel_pending_for(&self, st: &mut Locked<'_>, sid: &str) {
+        if let Some(s) = st.sessions.get_mut(sid) { s.harness_approved_once.clear(); }
         let keys: Vec<(String, Value, RequestMethod)> = st.pending.values().filter(|p| p.session_id == sid).map(|p| (p.key.clone(), p.rpc_id.clone(), p.method)).collect();
         for (key, rpc_id, method) in keys {
             let result = if method == RequestMethod::Permission { permission_cancelled() } else { obj! { "action" => "cancel" } };
