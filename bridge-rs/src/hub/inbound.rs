@@ -403,6 +403,7 @@ impl Hub {
             drop(st);
             let h = self.clone();
             rt::spawn("mcp-message", move || {
+                let _working = super::working::show_working(&agent, &params, &cancel);
                 let ext = h.extensions.clone().filter(|e| e.owns(params.get("serverId").str_or_empty()));
                 let r: RpcResult = match ext {
                     Some(e) => e.handle(&h.id, params, cancel.clone()),

@@ -172,6 +172,29 @@ fn over_acp_the_extension_attaches_its_skill_text_goes_into_the_system_prompt_it
 }
 
 #[test]
+fn over_acp_a_call_that_takes_long_shows_progress_until_it_ends() {
+    let t = setup(Setup { id: "claude", env: &[("MOCK_MCP_ACP", "1")], prompt_via: None, remote: true });
+    let (sid, _) = t.new_session(&t.home);
+    // a call that gave no token gets none
+    assert!(t.ext_turn(&sid, "ext: demo wait giveup").get("notes").items().is_empty());
+    let r = t.ext_turn(&sid, "ext: demo wait progress giveup");
+    let notes = r.get("notes").items();
+    assert!(!notes.is_empty(), "nothing was said while the call went on");
+    for (i, n) in notes.iter().enumerate() {
+        assert_eq!(n.get("serverId"), r.get("servers").idx(0).get("serverId"));
+        assert_eq!(n.get("requestId").as_str(), Some(format!("mock-mcp-{}", r.get("requests").as_u64().unwrap()).as_str()));
+        assert_eq!(n.get("method").as_str(), Some("notifications/progress"));
+        assert_eq!(n.at(&["params", "progressToken"]).as_str(), Some("token-1"));
+        assert_eq!(n.at(&["params", "progress"]).as_u64(), Some(i as u64 + 1), "it grows");
+    }
+    assert_eq!(t.demo.aborted.lock().unwrap().len(), 2, "a cancel still ends the call");
+    let said = notes.len();
+    rt::sleep_ms(300);
+    let after = t.ext_turn(&sid, "ext: demo whoami").get("notes").items().len();
+    assert!(after <= said + 1, "it goes on after the call: {} then {}", said, after);   // one may have been on its way
+}
+
+#[test]
 fn a_reload_keeps_the_binding_with_new_server_ids_the_old_ones_stop_working_and_a_later_bridge_remembers() {
     let t = setup(Setup { id: "codex", env: &[("MOCK_MCP_ACP", "1"), ("MOCK_SYSPROMPT", "1")], prompt_via: None, remote: true });
     let (sid, _) = t.new_session(&t.home);
