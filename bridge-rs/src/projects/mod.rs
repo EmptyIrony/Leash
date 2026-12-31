@@ -136,9 +136,9 @@ pub struct ProjectsCore {
     asker: Asker,
     notices: Mutex<Option<NoticeFn>>,
     st: Mutex<St>,
-    /// one projects.json write at a time, one git command at a time
+    /// one projects.json write at a time; one git command at a time per computer (`None` = local bridge, `Some(peer_id)` = desktop peer)
     saving: Mutex<()>,
-    git: Mutex<()>,
+    git_locks: Mutex<HashMap<Option<String>, Arc<Mutex<()>>>>,
     #[cfg(test)]
     before_prompt: Mutex<Option<Arc<dyn Fn(&str) -> Box<dyn Send> + Send + Sync>>>,
 }
@@ -171,7 +171,7 @@ impl Projects {
             dir: o.dir, log_fn: o.log, broadcast: o.broadcast, places: o.places, timing: o.timing, workspace_peers, asker: Asker::new(client.clone()), client,
             notices: Mutex::new(None),
             st: Mutex::new(St { projects: vec![], unread: vec![], key: crate::crypto::random_hex(6), by_session: HashMap::new(), reports: HashMap::new(), sent: None, push_timer: None, save_timer: None, step_timer: None }),
-            saving: Mutex::new(()), git: Mutex::new(()),
+            saving: Mutex::new(()), git_locks: Mutex::new(HashMap::new()),
             #[cfg(test)]
             before_prompt: Mutex::new(None),
         }));

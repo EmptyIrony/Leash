@@ -6,6 +6,7 @@ use super::view::{counts, stats};
 use super::{words, Projects, St, MAX_WORKING};
 use crate::handoff::words::{clip_str, key};
 use crate::json::Value;
+use crate::platform::{self, Platform};
 use crate::protocol::*;
 use crate::rt;
 use crate::text::js_len;
@@ -173,8 +174,11 @@ impl Projects {
         };
         let agent = if agent.is_empty() { own.clone() } else { self.order.iter().find(|id| id.eq_ignore_ascii_case(agent) || self.label(id).eq_ignore_ascii_case(agent)).cloned().ok_or_else(|| format!("No agent \"{}\". The agents: {}.", agent, self.order.join(", ")))? };
         let h = self.hub(&agent).map_err(|e| e.message)?;
-        let (cwd, learned) = if peer_id.is_some() {
-            let dir = if folder.trim().is_empty() { home.clone() } else { folder.trim().to_string() };
+        let (cwd, learned) = if let Some(ref pid_peer) = peer_id {
+            let peer = self.workspace_peers.as_ref().and_then(|wp| wp.peer(pid_peer));
+            let plat = peer_platform(&home, peer.as_ref().map(|p| p.platform));
+            let peer_home = peer.as_ref().map(|p| p.home.as_str());
+            let dir = resolve_peer_task_folder(&home, folder, peer_home, plat)?;
             (dir, false)
         } else {
             self.folder_for((&own, &home), (&own, &home), &h, Some(folder)).map_err(|_| format!("{} works on another computer. Ask the user which folder there has this project, then pass it as folder.", h.label))?
@@ -226,6 +230,77 @@ impl Projects {
         self.changed(&mut st);
         Ok("Published. The user sees it in the app: do not repeat it in full.".into())
     }
+}
+
+pub(super) fn peer_platform(project_root: &str, advertised: Option<WorkspacePeerPlatform>) -> Platform {
+    match advertised {
+        Some(WorkspacePeerPlatform::Windows) => Platform::Win32,
+        Some(WorkspacePeerPlatform::Macos | WorkspacePeerPlatform::Linux) => Platform::Posix,
+        None => {
+            let b = project_root.as_bytes();
+            let win_drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+            if win_drive || project_root.starts_with("\\\\") { Platform::Win32 } else { Platform::Posix }
+        }
+    }
+}
+
+fn is_win_drive_relative(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && !matches!(b.get(2), Some(b'/') | Some(b'\\'))
+}
+
+/// Validates and resolves `folder` for a desktop-workspace project's `spawn_task`: blank defaults to `project_root`,
+/// and any non-empty folder must stay inside `project_root` (no `~`, `..`, drive-relative, UNC or outside absolute escapes).
+pub(super) fn resolve_peer_task_folder(
+    project_root: &str,
+    folder: &str,
+    peer_home: Option<&str>,
+    plat: Platform,
+) -> Result<String, String> {
+    let trimmed = folder.trim();
+    if trimmed.is_empty() {
+        return Ok(project_root.to_string());
+    }
+    if trimmed.contains('\0') {
+        return Err("folder must not contain a NUL byte".into());
+    }
+    let root_norm = {
+        let r = if let Some(h) = peer_home.filter(|h| !h.is_empty()) {
+            platform::expand_home(project_root.trim(), h, plat)
+        } else {
+            project_root.trim().to_string()
+        };
+        platform::normalize(plat, &r)
+    };
+    let expanded = if trimmed == "~" || trimmed.starts_with("~/") || (plat.is_win() && trimmed.starts_with("~\\")) {
+        let Some(h) = peer_home.filter(|h| !h.is_empty()) else {
+            return Err(format!("folder '{}' uses '~', which cannot be verified inside project root '{}'", trimmed, project_root));
+        };
+        platform::expand_home(trimmed, h, plat)
+    } else if trimmed.get(..7).is_some_and(|h| h.eq_ignore_ascii_case("file://")) {
+        platform::path_from_file_uri(trimmed, plat)
+    } else {
+        trimmed.to_string()
+    };
+    if plat.is_win() && is_win_drive_relative(&expanded) {
+        return Err(format!("folder '{}' must stay inside project root '{}'", trimmed, project_root));
+    }
+    let candidate = if platform::is_absolute(plat, &expanded) {
+        platform::normalize(plat, &expanded)
+    } else {
+        platform::join(plat, &[&root_norm, &expanded])
+    };
+    let inside = if platform::is_absolute(plat, &root_norm) {
+        let rel = platform::relative(plat, &root_norm, &candidate);
+        let up = format!("..{}", plat.sep());
+        !(rel == ".." || rel.starts_with(&up) || platform::is_absolute(plat, &rel))
+    } else {
+        candidate == root_norm || candidate.starts_with(&format!("{}{}", root_norm, plat.sep()))
+    };
+    if !inside {
+        return Err(format!("folder '{}' escapes project root '{}'; tasks in a desktop workspace project must stay inside the project folder", trimmed, project_root));
+    }
+    Ok(candidate)
 }
 
 fn notes(p: &super::ProjRec) -> String { format!("Revision {}{}\n---\n{}\n---", p.context.revision, if p.notes.trim().is_empty() { " (the notes are empty)" } else { "" }, p.notes) }

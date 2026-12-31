@@ -1962,3 +1962,84 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
     claude.stop();
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn peer_project_spawn_task_folder_is_confined_to_project_root() {
+    use super::tools::resolve_peer_task_folder;
+    use crate::platform::Platform;
+
+    // POSIX peer: default, valid subfolder, valid absolute inside root, valid ~ inside root
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app");
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "packages/ui", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app/packages/ui");
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "sub/../ok", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app/ok");
+    assert_eq!(resolve_peer_task_folder("/Users/me/code/app", "~/code/app/sub", Some("/Users/me"), Platform::Posix).unwrap(), "/Users/me/code/app/sub");
+    // POSIX escapes rejected: ~, ~/.ssh, .., sibling prefix, /etc, offline ~
+    for bad in ["~", "~/.ssh", "../other", "sub/../../other", "/Users/me/code/app-other", "/etc/passwd", "file:///etc/passwd"] {
+        assert!(resolve_peer_task_folder("/Users/me/code/app", bad, Some("/Users/me"), Platform::Posix).is_err(), "must reject {}", bad);
+    }
+    assert!(resolve_peer_task_folder("/Users/me/code/app", "~", None, Platform::Posix).is_err());
+
+    // Windows peer: default, subfolder, case-insensitive inside root
+    assert_eq!(resolve_peer_task_folder(r"D:\Projects\Demo", "", Some(r"C:\Users\me"), Platform::Win32).unwrap(), r"D:\Projects\Demo");
+    assert_eq!(resolve_peer_task_folder(r"D:\Projects\Demo", r"src\ui", Some(r"C:\Users\me"), Platform::Win32).unwrap(), r"D:\Projects\Demo\src\ui");
+    assert!(resolve_peer_task_folder(r"D:\Projects\Demo", r"d:\projects\demo\sub", Some(r"C:\Users\me"), Platform::Win32).is_ok());
+    // Windows escapes rejected: ~, .., other drive, drive-relative, UNC, sibling prefix
+    for bad in ["~", r"~\.ssh", r"..\Secret", r"C:\Windows\System32", "D:other", r"\\server\share", r"D:\Projects\Demo2"] {
+        assert!(resolve_peer_task_folder(r"D:\Projects\Demo", bad, Some(r"C:\Users\me"), Platform::Win32).is_err(), "must reject {}", bad);
+    }
+
+    // End-to-end spawn_task refuses escaping folder on a peer-bound project
+    let home = std::env::temp_dir().join(format!("leash-proj-confine-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
+    std::fs::create_dir_all(format!("{}/.leash", home)).unwrap();
+    let peers = crate::workspace::WorkspacePeers::new(Some(&format!("{}/.leash", home)));
+    let peer_client = Client::new(77, Box::new(|_| {}), Map::new());
+    peers.announce(&peer_client, WorkspaceAnnounceFrame {
+        peer_id: "mac-desk".into(), name: "Mac".into(), platform: WorkspacePeerPlatform::Macos,
+        enabled: true, home: "/Users/me".into(), roots: vec![], mcp_servers: vec![], skills: vec![],
+    });
+    let claude = Hub::new(HubOptions {
+        id: "claude".into(), label: "Claude Code".into(),
+        agent_command: node(), agent_args: vec![here("tests/fixtures/mock-agent.mjs")],
+        log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+        workspace_peers: Some(peers.clone()), ..Default::default()
+    });
+    claude.start_agent();
+    let phone = Client::new(1, Box::new(|_| {}), Map::new());
+    claude.attach_client(&phone);
+    let p = Projects::new(ProjectsOptions {
+        dir: Some(format!("{}/.leash", home)), timing: QUICK, workspace_peers: Some(peers),
+        ..ProjectsOptions::new(vec![claude.clone()])
+    });
+    let ws_ref = SessionWorkspaceRef { peer_id: "mac-desk".into(), peer_name: Some("Mac".into()), root: "/Users/me/code/app".into(), mcp_servers: None, skills: None };
+    let created = p.handle("projects/create", &obj! { "name" => "App", "agent" => "claude", "cwd" => "/Users/me/code/app", "workspace" => to_value(&ws_ref) }).unwrap();
+    let pid = created.at(&["project", "id"]).to_js_string();
+    let mut coord_sid = None;
+    for _ in 0..300 {
+        if let Some(proj) = p.board().projects.into_iter().find(|x| x.id == pid) && proj.coordinator.session_id.is_some() {
+            coord_sid = proj.coordinator.session_id; break;
+        }
+        rt::sleep_ms(10);
+    }
+    let coord_sid = coord_sid.expect("coordinator");
+    let escaped = p.tool_call("claude", &coord_sid, "spawn_task", &obj! { "title" => "Escape", "prompt" => "read ~/.ssh", "folder" => "~" });
+    assert!(escaped.get("isError").truthy(), "expected error for folder '~': {}", escaped.to_json());
+    assert!(escaped.at(&["content"]).idx(0).get("text").str_or_empty().contains("escapes project root"));
+    p.stop();
+    claude.stop();
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn git_locks_are_isolated_per_computer_so_a_sleeping_peer_does_not_block_local_or_other_peers() {
+    let p = Projects::new(ProjectsOptions::new(vec![]));
+    let slow_peer = p.git_lock(Some("win-sleeping"));
+    let _held = slow_peer.lock().unwrap();
+    // Local bridge (None) and another desktop peer must acquire their git locks without blocking.
+    let local = p.git_lock(None);
+    assert!(local.try_lock().is_ok(), "local bridge git lock must not be blocked by a sleeping peer");
+    let other_peer = p.git_lock(Some("mac-awake"));
+    assert!(other_peer.try_lock().is_ok(), "another peer's git lock must not be blocked by a sleeping peer");
+    // Same peer still serializes.
+    assert!(p.git_lock(Some("win-sleeping")).try_lock().is_err(), "same peer must still serialize git ops");
+    p.stop();
+}
