@@ -418,7 +418,7 @@ impl Workspace {
             WorkspaceToolKind::Grep => to_value(&self.grep(given(&p.grep)?, cancel, search)?),
             WorkspaceToolKind::Bash => {
                 let a = given(&p.bash)?;
-                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms)?) } else { to_value(&self.bash(a, cancel)?) }
+                if a.background { to_value(&self.commands.start(conversation, &a.command, &self.root, a.timeout_ms, cancel)?) } else { to_value(&self.bash(a, cancel)?) }
             }
             WorkspaceToolKind::CommandOutput => {
                 let a = given(&p.command)?;

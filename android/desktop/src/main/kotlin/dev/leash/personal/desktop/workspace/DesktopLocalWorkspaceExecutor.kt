@@ -232,7 +232,7 @@ class DesktopLocalWorkspaceExecutor(
         WorkspaceToolKind.Glob -> given(call.glob).let { DesktopLocalFileTools.glob(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
         WorkspaceToolKind.Grep -> given(call.grep).let { DesktopLocalFileTools.grep(searchStart(it.path, root), root, it, job::check) }.toProtocolJson()
         WorkspaceToolKind.Bash -> given(call.bash).let {
-            if (it.background) commands.start(call.conversation, it, root, shellPref).toProtocolJson() else DesktopLocalShell.run(job, it, root, shellPref).toProtocolJson()
+            if (it.background) commands.start(job, call.conversation, it, root, shellPref).toProtocolJson() else DesktopLocalShell.run(job, it, root, shellPref).toProtocolJson()
         }
         WorkspaceToolKind.CommandOutput -> commands.look(job, call.conversation, given(call.command)).toProtocolJson()
         WorkspaceToolKind.StopCommand -> commands.stop(call.conversation, given(call.command)).toProtocolJson()
