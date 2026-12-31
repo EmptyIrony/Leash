@@ -405,9 +405,10 @@ extension ChatView {
         guard let cwd = store.cwd, !startingNew else { return }
         startingNew = true
         let agent = store.agent, here = store.sessionId
+        let workspace = model.workspace(of: here)
         Task {
             do {
-                let id = try await model.newSession(cwd: cwd, agent: agent)
+                let id = try await model.newSession(cwd: workspace?.root ?? cwd, agent: agent, workspace: workspace)
                 startingNew = false
                 Haptics.impact(.medium)
                 // only if the user is still here; a late answer must not pull them out of wherever they went
