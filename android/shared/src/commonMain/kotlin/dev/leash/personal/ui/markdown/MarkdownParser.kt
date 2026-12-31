@@ -40,6 +40,35 @@ object MarkdownParser {
         return cells.map { it.replace("\\|", "|").trim() }
     }
 
+    /** How many cells of a table line already have their closing pipe; a pipe in a code span or after a backslash is text. */
+    internal fun closedCells(line: String): Int {
+        val s = line.trim().removePrefix("|")
+        var closed = 0
+        var inCode = false
+        for ((at, ch) in s.withIndex()) {
+            if (ch == '`') inCode = !inCode
+            if (ch == '|' && !inCode && (at == 0 || s[at - 1] != '\\')) closed++
+        }
+        return closed
+    }
+
+    /**
+     * Where the visible text of an answer ends when the table lines at its end are held back: before those lines and the
+     * space above them. The whole length when the text does not end in table lines.
+     */
+    fun endBeforeHeldTable(text: String): Int {
+        var end = text.length
+        var held = false
+        while (end > 0) {
+            val stop = text.substring(0, end).trimEnd().length
+            val start = text.lastIndexOf('\n', stop - 1) + 1
+            if (stop == 0 || !text.substring(start, stop).trimStart().startsWith("|")) return if (held) stop else text.length
+            held = true
+            end = start
+        }
+        return if (held) 0 else text.length
+    }
+
     fun isTableSeparator(line: String): Boolean {
         val cells = tableCells(line)
         if (cells.isEmpty() || !line.contains("-")) return false
@@ -64,13 +93,11 @@ object MarkdownParser {
             val line = lines[i]
             i++
             val trimmed = line.trim()
-            // While streaming, hold back a trailing unfinished GFM table header/separator line so it doesn't flash raw pipes.
+            // While streaming, hold back a header line until the line after it is known to be its separator or not, so it
+            // doesn't flash raw pipes. A separator counts once its line has ended: before that its columns still change.
             if (streaming && code == null && trimmed.startsWith("|")) {
-                val atLastLine = i == lines.size
-                val secondToLastPartialSep = i == lines.size - 1 && lines[i].trim().let { next ->
-                    next.isNotEmpty() && next.all { it == '|' || it == '-' || it == ':' || it == ' ' } && !isTableSeparator(next)
-                }
-                if (atLastLine || secondToLastPartialSep) break
+                val next = lines.getOrNull(i)?.trim()
+                if (next == null || (i == lines.lastIndex && next.all { it == '|' || it == '-' || it == ':' || it == ' ' })) break
             }
             // GFM table: header row + separator row, then body rows starting with "|"
             if (code == null && trimmed.startsWith("|") && i < lines.size && isTableSeparator(lines[i])) {
@@ -88,11 +115,14 @@ object MarkdownParser {
                 i++
                 val rows = mutableListOf<List<String>>()
                 while (i < lines.size && lines[i].trim().startsWith("|")) {
-                    val isTrailingRow = streaming && i == lines.lastIndex && !lines[i].trim().endsWith("|")
-                    if (isTrailingRow) { i++; break }
+                    // the row being written shows once every column has its cell, and then stays
+                    if (streaming && i == lines.lastIndex && closedCells(lines[i]) < header.size) { i++; break }
                     rows += tableCells(lines[i])
                     i++
                 }
+                // the first row settles the columns (TableColumnPlan), so the table appears together with it
+                val rowsMayFollow = i >= lines.size || (i == lines.lastIndex && lines[i].isBlank())
+                if (streaming && rows.isEmpty() && rowsMayFollow) break
                 blocks += Block.Table(header, rows, align)
                 continue
             }
@@ -335,6 +365,8 @@ object MarkdownImages {
                 else -> return@forEachIndexed
             }
             val isTail = streamingTail && idx == blocks.lastIndex
+            // images go below a table: wait for its last row, or every new row would push them down
+            if (isTail && b is Block.Table) return@forEachIndexed
             val found = mutableListOf<String>()
             for (s in mentions(text, streamingTail = isTail)) if (s !in seen && shown + found.size < 8) { seen += s; found += s }
             if (found.isNotEmpty()) { shown += found.size; out += Block.MentionedImages(found) }

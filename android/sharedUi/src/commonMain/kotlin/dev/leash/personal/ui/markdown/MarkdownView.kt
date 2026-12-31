@@ -284,11 +284,13 @@ fun MarkdownView(
     }
     val blocks = remember(sanitized, live || animating) { cache.parse(sanitized, live = live || animating) }
     val edgePacer = if (animating && pacer.activeEdgeCount > 0) pacer else null
+    // table lines held back are not on screen yet: the soft edge stays with the text above them
+    val edgeEnd = if (edgePacer != null && blocks.lastOrNull() !is Block.Table) MarkdownParser.endBeforeHeldTable(shownText) else shownCount
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { idx, b ->
             val isEdgeBlock = edgePacer != null && idx == blocks.lastIndex
-            MarkdownBlock(b, onOpenFile, textColor, softEdgePacer = if (isEdgeBlock) edgePacer else null, shownCount = shownCount)
+            MarkdownBlock(b, onOpenFile, textColor, softEdgePacer = if (isEdgeBlock) edgePacer else null, shownCount = edgeEnd)
         }
     }
 }
@@ -401,22 +403,12 @@ private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: C
     val c = Leash.colors
     val n = t.header.size
     if (n == 0) return
-    val baseWidths = remember(t) {
-        (0 until n).map { col ->
-            val longest = (listOf(t.header) + t.rows).maxOf { r -> (r.getOrNull(col) ?: "").length }
-            (longest * 8 + 28).coerceIn(64, 260).dp
-        }
-    }
-    val numeric = remember(t) {
-        (0 until n).map { col -> t.align.getOrElse(col) { 0 } == 0 && t.rows.isNotEmpty() && t.rows.all { r -> (r.getOrNull(col) ?: "").trim().let { it.isNotEmpty() && it.all { ch -> ch.isDigit() || ch in ".,%+-−kMB " } } } }
-    }
+    val plan = remember { TableColumnPlan() }
     val headerTint = c.textPrimary.copy(alpha = 0.045f)
     BoxWithConstraints(Modifier.fillMaxWidth().clip(LeashShapes.card).background(c.bgRaised).border(1.dp, c.hairline, LeashShapes.card)) {
-        val naturalTotal = baseWidths.fold(0.dp) { acc, w -> acc + w }
-        val widths = if (naturalTotal < maxWidth && naturalTotal > 0.dp) {
-            val scale = maxWidth / naturalTotal
-            baseWidths.map { it * scale }
-        } else baseWidths
+        val columns = remember(t, maxWidth) { plan.columns(t, maxWidth.value) }
+        val widths = remember(columns, maxWidth) { columns.fit(maxWidth.value).map { it.dp } }
+        val numeric = columns.numeric
         val tableWidth = widths.fold(0.dp) { acc, w -> acc + w }
         Column(Modifier.horizontalScroll(rememberScrollState())) {
             (listOf(t.header) + t.rows).forEachIndexed { ri, row ->
