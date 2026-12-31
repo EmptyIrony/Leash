@@ -72,7 +72,7 @@ struct MacLocalWorktree {
         do { addRes = try runGit(cwd: root, args: ["worktree", "add", "-b", name, dest, baseHead]) } catch {
             // half made, and nothing in it is anybody's work
             _ = try? runGit(cwd: root, args: ["worktree", "remove", "--force", "--force", dest], cleanup: true)
-            _ = try? runGit(cwd: root, args: ["worktree", "prune"], cleanup: true)
+            // no `worktree prune`: it also drops worktrees of another computer that shares this repository
             _ = try? runGit(cwd: root, args: ["branch", "-D", "--", name], cleanup: true)
             throw error
         }
