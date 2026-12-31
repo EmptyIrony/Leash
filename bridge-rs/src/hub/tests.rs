@@ -2047,7 +2047,7 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
         "status" => "pending", "rawInput" => obj! { "file_path" => "a.txt", "content" => "x" },
     } });
     let shown = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("card-1"));
-    assert_eq!((shown.at(&["update", "name"]).as_str(), shown.at(&["update", "title"]).as_str()), (Some("Write"), Some("Write a.txt")));
+    assert_eq!((shown.at(&["update", "name"]).as_str(), shown.at(&["update", "title"]).as_str()), (Some("Write"), Some("Write a.txt (the whole file)")));
     assert_eq!(shown.at(&["update", "content"]).idx(0).get("type").as_str(), Some("diff"));
 
     h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
