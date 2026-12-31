@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,7 +19,8 @@ import kotlinx.coroutines.CoroutineScope
 
 /**
  * A screen `:desktop:renderScreens` draws, on a [DesktopShell] whose model is connected to the demo bridge. [name] names the
- * PNGs (`<name>-<en|zh>-<light|dark>.png`); [prepare] drives the shell first (select a conversation, open a sheet…).
+ * PNGs (`<name>-<en|zh>-<light|dark>.png`); [prepare] drives the shell first (select a conversation, open a sheet…), and [drag]
+ * is one drag of the mouse before the picture is taken.
  */
 class ScreenSpec(
     val name: String,
@@ -27,6 +29,7 @@ class ScreenSpec(
     val shell: ((CoroutineScope) -> DesktopShell)? = null,
     /** How long what the page asks the bridge for takes to arrive. */
     val waitMs: Long = 0,
+    val drag: Pair<Offset, Offset>? = null,
     val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
@@ -56,6 +59,8 @@ val screens: List<ScreenSpec> = listOf(
     },
     // a conversation: toolbar, transcript and composer card
     ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
+    // text of an answer selected with the mouse, over every kind of block
+    ScreenSpec("chat-selection", drag = Offset(42f, 115f) to Offset(1046f, 537f), content = { ChatScreens.Selection(it) }),
     // the agent asks several questions: the compact question tray
     ScreenSpec("chat-question", prepare = { ChatScreens.question(it) }),
     // the last message written without a connection, not sent, and one the bridge cannot account for

@@ -92,6 +92,7 @@ import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LocalReduceMotion
 import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.markdown.LocalLinkMenu
+import dev.leash.personal.ui.markdown.LocalReturnFocus
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -368,6 +369,7 @@ internal fun DesktopChatView(
     val reduced = LocalReduceMotion.current
     val linkMenu = remember(store) { DesktopLinkMenu({ store.sessionId }, { store.agent }) }
     CompositionLocalProvider(
+        LocalReturnFocus provides cs::requestFocus,
         LocalChatVersion provides version,
         LocalTranscript provides Transcript(agent, sessionId),
         LocalOpenChanges provides { nav.inspectChanges(it) },

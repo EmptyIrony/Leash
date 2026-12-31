@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -39,10 +41,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -56,6 +63,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withAnnotation
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -100,14 +108,18 @@ interface LinkMenu {
 
 val LocalLinkMenu = staticCompositionLocalOf<LinkMenu?> { null }
 
-/** Inline markdown as styled text; links open in the browser, file paths call [onOpenFile]. Inline code is tagged [CODE_TAG]. */
+/**
+ * Inline markdown as styled text; links open in the browser, file paths call [onOpenFile]. Inline code is tagged [CODE_TAG], a
+ * list item or table cell with [BLOCK_TAG] ([block]), which a copied selection asks for.
+ */
 @Composable
-fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color = Color.Unspecified): AnnotatedString {
+fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color = Color.Unspecified, block: String? = null): AnnotatedString {
     val c = Leash.colors
     val spans = remember(text) { MarkdownInline.parse(text) }
     val linkStyle = TextLinkStyles(SpanStyle(color = c.accent))
-    return remember(spans, c, baseColor) {
+    return remember(spans, c, baseColor, block) {
         buildAnnotatedString {
+            if (block != null) pushStringAnnotation(BLOCK_TAG, block)
             for (s in spans) {
                 val style = SpanStyle(
                     color = if (s.code) c.codeInk else baseColor,
@@ -164,47 +176,130 @@ fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: 
             }
         }
     }
+    if (!pointerSelectsText) {
+        Text(text, modifier.then(deco), style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it })
+        return
+    }
     val linkMenu = LocalLinkMenu.current
     if (linkMenu == null) {
-        Text(text, modifier.then(deco), style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it })
+        PointerText(text, style, color, modifier.then(deco), textAlign, onTextLayout = { layout = it })
         return
     }
     // a secondary click on a link opens the link menu there; anywhere else it goes on to the row's own menu
     var menu by remember { mutableStateOf<Pair<LinkTarget, DpOffset>?>(null) }
     val density = LocalDensity.current
     Box(modifier) {
-        Text(
-            text,
-            deco.pointerInput(text) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        if (ev.type != PointerEventType.Press || !ev.buttons.isSecondaryPressed) continue
-                        val change = ev.changes.firstOrNull() ?: continue
-                        val target = layout?.let { linkAt(text, it, change.position) } ?: continue
-                        change.consume()
-                        menu = target to with(density) { DpOffset(change.position.x.toDp(), change.position.y.toDp()) }
-                    }
-                }
-            },
-            style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it },
+        PointerText(
+            text, style, color, deco, textAlign, onTextLayout = { layout = it },
+            onLinkMenu = { target, at -> menu = target to with(density) { DpOffset(at.x.toDp(), at.y.toDp()) } },
         )
-        menu?.let { (target, at) -> linkMenu.Menu(target, at) { menu = null } }
+        menu?.let { (target, at) -> DisableSelection { linkMenu.Menu(target, at) { menu = null } } }
     }
 }
 
-/** The link under [position] in [text] laid out as [layout], if any. */
-private fun linkAt(text: AnnotatedString, layout: TextLayoutResult, position: Offset): LinkTarget? {
-    val offset = layout.getOffsetForPosition(position)
-    // only on the glyphs themselves, not the empty end of a line
-    val line = layout.getLineForOffset(offset)
-    if (position.x > layout.getLineRight(line) || position.x < layout.getLineLeft(line)) return null
-    for (at in listOf(offset, offset - 1)) {
-        if (at < 0 || at >= text.length) continue
-        text.getStringAnnotations(FILE_TAG, at, at + 1).firstOrNull()?.let { return LinkTarget(null, it.item) }
-        text.getLinkAnnotations(at, at + 1).firstNotNullOfOrNull { (it.item as? LinkAnnotation.Url)?.url }?.let { return LinkTarget(it, null) }
+/** How far the mouse may move between press and release on a link and still have clicked it. */
+private val LINK_CLICK_SLOP = 4.dp
+
+/**
+ * Text for a mouse. Compose's own link annotations take the press, so no selection could start on a link; here the links of [text]
+ * are only drawn, and a click (a press and a release on the same link, not a drag) opens one. The pointer is a hand over them.
+ */
+@Composable
+internal fun PointerText(
+    text: AnnotatedString,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+    onLinkMenu: ((LinkTarget, Offset) -> Unit)? = null,
+) {
+    val drawn = remember(text) { text.withDrawnLinks() }
+    val hasLinks = drawn !== text
+    val uriHandler = LocalUriHandler.current
+    val selection = LocalMessageSelection.current
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var overLink by remember { mutableStateOf(false) }
+    val currentText by rememberUpdatedState(text)
+    val currentMenu by rememberUpdatedState(onLinkMenu)
+    val links = if (!hasLinks) Modifier else Modifier
+        .pointerInput(uriHandler, selection) {
+            val slop = LINK_CLICK_SLOP.toPx()
+            awaitPointerEventScope {
+                var pressed: Pair<LinkAnnotation, Offset>? = null
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val change = ev.changes.firstOrNull() ?: continue
+                    val at = layout?.charAt(change.position)?.takeIf { it < currentText.length }
+                    val link = at?.let { currentText.getLinkAnnotations(it, it + 1).firstOrNull()?.item }
+                    when (ev.type) {
+                        PointerEventType.Press -> {
+                            pressed = null
+                            if (link == null || change.isConsumed) continue
+                            if (!ev.buttons.isSecondaryPressed) pressed = link to change.position
+                            else currentMenu?.let { open ->
+                                change.consume()
+                                open(linkTarget(currentText, at, link), change.position)
+                            }
+                        }
+                        PointerEventType.Move, PointerEventType.Enter -> {
+                            // a finger that scrolls the list moves with the text
+                            if (change.isConsumed && change.type != PointerType.Mouse) pressed = null
+                            if (!change.pressed) overLink = link != null
+                        }
+                        PointerEventType.Exit -> overLink = false
+                        PointerEventType.Release -> {
+                            val (down, from) = pressed ?: continue
+                            pressed = null
+                            if (down != link || (change.position - from).getDistance() > slop) continue
+                            change.consume()   // not a click on the row too
+                            selection?.clear()   // the letter a small movement selected
+                            openLink(link, uriHandler)
+                        }
+                    }
+                }
+            }
+        }
+        .then(if (overLink) Modifier.pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true) else Modifier)
+    Text(
+        drawn, modifier.then(links), style = style, color = color, textAlign = textAlign, maxLines = maxLines, overflow = overflow,
+        onTextLayout = { layout = it; onTextLayout(it) },
+    )
+}
+
+/** The same text with its links in their colour but without what makes Compose handle them; itself when it has none. */
+private fun AnnotatedString.withDrawnLinks(): AnnotatedString {
+    val links = getLinkAnnotations(0, length)
+    if (links.isEmpty()) return this
+    return buildAnnotatedString {
+        append(this@withDrawnLinks.flatMapAnnotations { if (it.item is LinkAnnotation) emptyList() else listOf(it) })
+        for (l in links) l.item.styles?.style?.let { addStyle(it, l.start, l.end) }
+    }
+}
+
+/** The character drawn at [position]; null beside the glyphs (the empty end of a line, below the last one). */
+private fun TextLayoutResult.charAt(position: Offset): Int? {
+    val offset = getOffsetForPosition(position)
+    for (at in offset downTo maxOf(offset - 1, 0)) {
+        if (at < layoutInput.text.length && getBoundingBox(at).contains(position)) return at
     }
     return null
+}
+
+private fun linkTarget(text: AnnotatedString, at: Int, link: LinkAnnotation): LinkTarget {
+    val path = text.getStringAnnotations(FILE_TAG, at, at + 1).firstOrNull()?.item
+    return if (path != null) LinkTarget(null, path) else LinkTarget((link as? LinkAnnotation.Url)?.url, null)
+}
+
+private fun openLink(link: LinkAnnotation, uriHandler: UriHandler) {
+    val listener = link.linkInteractionListener
+    when {
+        listener != null -> listener.onClick(link)
+        // as Compose does: an address nothing can open is left alone
+        link is LinkAnnotation.Url -> try { uriHandler.openUri(link.url) } catch (_: IllegalArgumentException) {}
+    }
 }
 
 /** An agent's markdown: headings, lists, quotes, code, tables, rules, images and widgets (ios MarkdownView + StreamPacer). */
@@ -354,12 +449,12 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
             Box(Modifier.width(20.dp).height(with(androidx.compose.ui.platform.LocalDensity.current) { body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
                 Box(Modifier.padding(start = 4.dp).size(4.dp).clip(LeashShapes.capsule).background(c.textTertiary))
             }
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color, LIST_ITEM), color, softEdgePacer, shownCount)
             InlineText(inline, body, color, Modifier.weight(1f))
         }
         is Block.Numbered -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
-            Text(b.number + ".", Modifier.width(26.dp), style = body.copy(fontFeatureSettings = "tnum"), color = c.textSecondary)
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
+            DisableSelection { Text(b.number + ".", Modifier.width(26.dp), style = body.copy(fontFeatureSettings = "tnum"), color = c.textSecondary) }
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color, LIST_ITEM), color, softEdgePacer, shownCount)
             InlineText(inline, body, color, Modifier.weight(1f))
         }
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
@@ -417,7 +512,7 @@ private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: C
                         val a = t.align.getOrElse(col) { 0 }
                         val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
                         InlineText(
-                            rememberInline(row.getOrNull(col) ?: "", onOpenFile),
+                            rememberInline(row.getOrNull(col) ?: "", onOpenFile, block = tableCell(ri, col)),
                             if (ri == 0) Leash.type.subheadline.semibold() else Leash.type.subheadline.copy(fontFeatureSettings = if (numeric[col]) "tnum" else null),
                             if (ri == 0) c.textSecondary else color,
                             Modifier.width(widths[col]).padding(horizontal = 12.dp, vertical = 9.dp),

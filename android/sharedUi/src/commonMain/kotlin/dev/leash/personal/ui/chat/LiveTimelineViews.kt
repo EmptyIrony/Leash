@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +60,7 @@ import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.markdown.InlineText
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
+import dev.leash.personal.ui.markdown.pointerSelectsText
 import dev.leash.personal.ui.markdown.rememberInline
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
@@ -123,11 +125,11 @@ fun ThoughtRow(
     val ink = if (dimForTranslation) c.thoughtInk.copy(alpha = 0.78f) else c.thoughtInk
     val annotated = rememberInline(shown, openFile, baseColor = ink)
 
-    Box(modifier.fillMaxWidth()) {
+    val row: @Composable (Modifier) -> Unit = { press ->
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressable(scale = PressScale.Text, onLongClick = { menu = true }, onClick = {})
+                .then(press)
                 .padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top,
@@ -154,11 +156,13 @@ fun ThoughtRow(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spinner(size = 11.dp)
-                        Text(
-                            stringResource(if (trState.isDownloading) Res.string.thought_translation_downloading_pack else Res.string.thought_translation_in_progress),
-                            style = Leash.type.caption,
-                            color = c.textTertiary,
-                        )
+                        DisableSelection {
+                            Text(
+                                stringResource(if (trState.isDownloading) Res.string.thought_translation_downloading_pack else Res.string.thought_translation_in_progress),
+                                style = Leash.type.caption,
+                                color = c.textTertiary,
+                            )
+                        }
                     }
                 }
                 if (item.images.isNotEmpty()) {
@@ -168,6 +172,14 @@ fun ThoughtRow(
                 }
             }
         }
+    }
+    if (pointerSelectsText) {
+        // holding the button down is the start of a selection: the menu is on the right-click, as on the other messages
+        MessageMenu(displayed, markdown = true, modifier.fillMaxWidth()) { row(Modifier) }
+        return
+    }
+    Box(modifier.fillMaxWidth()) {
+        row(Modifier.pressable(scale = PressScale.Text, onLongClick = { menu = true }, onClick = {}))
         LeashMenu(menu, { menu = false }) {
             LeashMenuItem(
                 stringResource(Res.string.copy),
