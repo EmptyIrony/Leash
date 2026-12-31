@@ -119,8 +119,8 @@ class TurnChanges private constructor(val id: PlatformUuid, val files: List<File
 
         fun relative(cwd: String?): String {
             if (cwd.isNullOrEmpty()) return path
-            val base = if (cwd.endsWith("/")) cwd else "$cwd/"
-            return if (path.startsWith(base)) path.substring(base.length) else path
+            val base = cwd.trimEnd('/', '\\').length
+            return if (path.getOrNull(base).let { it == '/' || it == '\\' } && isInsideFolder(path, cwd)) path.substring(base + 1) else path
         }
     }
 

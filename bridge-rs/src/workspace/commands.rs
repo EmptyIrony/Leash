@@ -5,6 +5,7 @@
 //! Its output goes to a file outside the workspace, which Read opens for that conversation alone, by exactly the path the
 //! agent was told. The desktop app does the same (DesktopLocalCommands.kt).
 
+use super::shell::Script;
 use super::{lock, spawn_shell, wait_for_end};
 use crate::crypto;
 use crate::protocol::WorkspaceCommandState;
@@ -64,7 +65,7 @@ impl Commands {
         let id = crypto::random_hex(8);
         let file = self.dir.join(format!("{}.txt", id));
         let out = create_private(&self.dir, &file).map_err(|e| format!("cannot create the output file {}: {}", file.display(), e))?;
-        let (reader, child) = match spawn_shell(command, cwd, &[]) {
+        let (reader, child, script) = match spawn_shell(command, cwd, &[]) {
             Ok(x) => x,
             Err(e) => { let _ = fs::remove_file(&file); return Err(e); }
         };
@@ -75,7 +76,7 @@ impl Commands {
         all.push(c.clone());
         drop(all);
         let watched = c.clone();
-        rt::spawn("workspace-command", move || watched.watch(reader, child, timeout_ms));
+        rt::spawn("workspace-command", move || watched.watch(reader, child, script, timeout_ms));
         if cancel.is_cancelled() { c.stop.cancel(); return Err("cancelled: true".into()); }
         Ok(c.state(0))
     }
@@ -136,7 +137,7 @@ impl Drop for Commands {
 impl Background {
     fn running(&self) -> bool { lock(&self.progress).ended.is_none() }
 
-    fn watch(self: Arc<Self>, mut reader: std::io::PipeReader, mut child: std::process::Child, timeout_ms: u64) {
+    fn watch(self: Arc<Self>, mut reader: std::io::PipeReader, mut child: std::process::Child, script: Option<Script>, timeout_ms: u64) {
         let c = self.clone();
         let reading = std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
@@ -150,6 +151,7 @@ impl Background {
             }
         });
         let end = wait_for_end(&mut child, timeout_ms, &self.stop, 50);
+        drop(script);
         // something the command left running may hold the pipe open: its later output is not waited for
         let start = Instant::now();
         while !reading.is_finished() && start.elapsed() < Duration::from_secs(1) { rt::sleep_ms(10); }
@@ -191,7 +193,7 @@ impl Background {
     }
 }
 
-fn create_private(dir: &Path, file: &Path) -> std::io::Result<fs::File> {
+pub(super) fn create_private(dir: &Path, file: &Path) -> std::io::Result<fs::File> {
     let mut b = fs::DirBuilder::new();
     b.recursive(true);
     let mut o = fs::OpenOptions::new();

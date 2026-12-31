@@ -237,7 +237,7 @@ internal fun FolderHeader(
     onExpandAll: () -> Unit,
 ) {
     val c = Leash.colors
-    val (title, general) = SessionGrouping.folderTitle(g.folder, state.home(g.agent))
+    val (title, general) = SessionGrouping.folderTitle(g.folder, if (g.workspace != null) null else state.home(g.agent))
     val running = g.items.count { it.running || it.id in state.running }
     val unread = g.items.count { model.isUnread(it) }
     var menu by remember { mutableStateOf(false) }
@@ -284,7 +284,7 @@ internal fun ConversationItem(
     val folderLabel = remember(showFolder, s.cwd, s.agent, state.bridgeHome, state.agents) {
         if (!showFolder) null
         else {
-            val (title, general) = SessionGrouping.folderTitle(s.cwd, state.home(s.agent))
+            val (title, general) = SessionGrouping.folderTitle(s.cwd, if (s.isLocalWorkspace) null else state.home(s.agent))
             if (general) null else title
         }
     }

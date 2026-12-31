@@ -34,24 +34,9 @@ internal object DesktopLocalShell {
         }
     }
 
-    /** stdout and stderr come out as one stream, in the order they were written; there is nothing to type into it. */
-    fun start(command: String, folder: Path, shellPref: String): Process {
-        val process = ProcessBuilder(line(command, shellPref)).directory(folder.toFile()).redirectErrorStream(true).start()
-        runCatching { process.outputStream.close() }
-        return process
-    }
-
-    fun line(command: String, pref: String): List<String> {
-        val shell = shell(pref)
-        return when (shell.kind) {
-            Kind.Posix -> listOf(shell.program, "-lc", command)
-            Kind.PowerShell -> listOf(
-                shell.program, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \$OutputEncoding=[Text.Encoding]::UTF8\n$command",
-            )
-            Kind.Cmd -> listOf(shell.program, "/S", "/C", command)
-        }
-    }
+    /** stdout and stderr come out as one stream, in the order they were written, unless they are asked for apart. */
+    fun start(command: String, folder: Path, shellPref: String, apart: Boolean = false): Process =
+        DesktopLocalProcess.inShell(shell(shellPref), command, folder, errorsToOutput = !apart)
 
     enum class Kind { Posix, PowerShell, Cmd }
     data class Shell(val kind: Kind, val program: String)

@@ -51,6 +51,7 @@ import dev.leash.personal.core.Problem
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.voice.AndroidVoiceInput
 import dev.leash.personal.core.workspaceOf
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.ui.components.errorWords
 import dev.leash.personal.ui.components.LocalChatVersion
 import dev.leash.personal.ui.components.LocalContentGrew
@@ -110,7 +111,7 @@ fun ChatScreen(
     val title = store.title ?: stringResource(R.string.conversation)
     val cwd = store.cwd
     val agent = store.agent
-    val subtitle = (cwd?.let { state.shortPath(it, agent) } ?: "").let { if (state.agents.size > 1) state.agentLabel(agent) + " · " + it else it }
+    val subtitle = state.folderShown(store).orEmpty().let { if (state.agents.size > 1) state.agentLabel(agent) + " · " + it else it }
     val pending = state.pendingFor(sessionId)
     val blocked = pending.any { it.isPermission }
     val trayVisible = pending.isNotEmpty()
@@ -176,7 +177,7 @@ fun ChatScreen(
         DraftKind.Shell -> when {
             shellRunning -> ModeStatus(stringResource(R.string.shell_running), LeashIcons.terminal, Leash.colors.shell, busy = true)
             running -> ModeStatus(stringResource(R.string.shell_waits), LeashIcons.waiting, Leash.colors.textSecondary)
-            else -> ModeStatus(stringResource(R.string.shell_in, cwd?.let { state.shortPath(it, agent) } ?: "~"), LeashIcons.terminal, Leash.colors.shell)
+            else -> ModeStatus(stringResource(R.string.shell_in, state.folderShown(store) ?: "~"), LeashIcons.terminal, Leash.colors.shell)
         }
         DraftKind.SideQuestion ->
             if (sideQuestionsFull) ModeStatus(stringResource(R.string.btw_full), LeashIcons.waiting, Leash.colors.textSecondary)
