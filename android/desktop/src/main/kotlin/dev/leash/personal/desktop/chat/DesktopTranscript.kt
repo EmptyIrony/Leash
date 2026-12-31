@@ -266,8 +266,8 @@ internal fun DesktopTranscript(
                 } else Modifier
                 Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout()).then(thinkingAnchor)) {
                     Column {
-                        if (projectNote != null) {
-                            val userItem = (item as DisplayItem.User).item
+                        if (projectNote != null && item is DisplayItem.User) {
+                            val userItem = item.item
                             val projects = state.projectsBoard?.projects.orEmpty()
                             ProjectNoteRow(
                                 item = userItem,
