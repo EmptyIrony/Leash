@@ -135,3 +135,66 @@ fn always_is_for_the_very_same_call() {
     assert_ne!(key("Bash", obj! { "command" => "git push" }), key("Bash", obj! { "command" => "git push -f" }));
     assert_ne!(key("Write", obj! { "file_path" => ".env", "content" => "a" }), key("Write", obj! { "file_path" => ".env", "content" => "b" }));
 }
+
+#[test]
+fn ordinary_developer_commands_do_not_false_alarm() {
+    runs(Shell::Posix, &[
+        "cargo test -- --nocapture",
+        "cargo clippy --all-targets -- -D warnings",
+        "cargo fmt --check",
+        "./gradlew testDebugUnitTest :app:assembleDebug :desktop:classes",
+        "git status --short && git branch -vv",
+        r#"git commit -m "fix(bridge): handle \"quoted\" args and (parens) in commit""#,
+        "git commit -m \"$(cat <<'EOF'\nfix: multi-line commit message\n\nBody line\nEOF\n)\"",
+        "git commit -m \"fix: check ~/.ssh/id_rsa\"",
+        "git diff main...HEAD --stat",
+        "git log --oneline -n 20 -- bridge-rs/src",
+        "git log --grep=\".env\" -n 5",
+        "git show HEAD:bridge-rs/src/hub/inbound.rs | head -n 40",
+        "git stash list && git stash pop",
+        "git merge --no-ff feature/x",
+        "git rev-parse --show-toplevel",
+        r#"rg -n "fn permit|BridgeTool" bridge-rs/src"#,
+        "rg -n \".env\" bridge-rs/src",
+        "grep -rn \"id_rsa\" src/",
+        "git grep \"credentials.json\"",
+        "npm test -- --watchAll=false",
+        "npx --no-install tsc --noEmit",
+        "node tools/lint-apple.mjs",
+        "xcodebuild test -project ios/Leash.xcodeproj -scheme LeashMac -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO",
+        "python3 -m unittest discover -s tests",
+        "python3 -c \"import json, sys; d = json.load(open('package.json')); print(d['name'])\"",
+        "node -e \"const fs = require('fs'); console.log(fs.readdirSync('.').length)\"",
+        "jq '.agents[] | {id, label}' config.json",
+        "find . -name '*.rs' -print0 | xargs -0 wc -l",
+        "find . -name '*.rs' -print0 | xargs -0 grep -n foo",
+        "git ls-files | xargs -P 4 wc -l",
+        "find . -name '*.rs' | xargs",
+        "env RUST_BACKTRACE=1 cargo test",
+        "git commit -m $'fix: line 1\\nline 2'",
+        "[[ -f Cargo.toml ]] && echo ok",
+        "curl -s http://localhost:8787/api -H \"Accept: application/json\"",
+        "gh pr list --state open && gh run view 18 --log-failed",
+    ]);
+    runs(Shell::PowerShell, &[
+        r".\gradlew.bat testDebugUnitTest :app:assembleDebug :desktop:classes",
+        r#"Get-ChildItem -Path src -Filter *.rs -Recurse | Select-String -Pattern "RiskKind" | Select-Object -First 20"#,
+        r#"Get-Content Cargo.toml | Where-Object { $_ -match "version" } | ForEach-Object { $_.Trim() }"#,
+        r#"cargo test --lib 2>&1 | Select-String -Pattern "test result|FAILED""#,
+        r#"git log -n 5 --pretty=format:"%h %s" | ForEach-Object { Write-Output $_ }"#,
+        r#"if (Test-Path .\build) { Remove-Item -Recurse -Force .\build }; .\gradlew.bat :desktop:test"#,
+    ]);
+    runs(Shell::Cmd, &[
+        r#"git log --format="%H %s" -n 5"#,
+        r#"findstr /s /n "RiskKind" src\*.rs"#,
+        "cargo test --workspace && echo OK",
+    ]);
+    // Security regressions: fixes for xargs and search patterns must still fail closed on real risks.
+    asks(Shell::Posix, Delete, &["find . -print0 | xargs -0 rm", "find . | xargs -I {} rm {}"]);
+    asks(Shell::Posix, Git, &["find . | xargs -I {} git push {}"]);
+    asks(Shell::Posix, Unclear, &["find . -print0 | xargs -0 $CMD foo", "find . | xargs $CMD"]);
+    asks(Shell::Posix, Credentials, &[
+        "grep foo .env", "grep -f .env foo", "rg -n foo ~/.ssh", "git grep foo .env",
+        "git commit -m \"$GITHUB_TOKEN\"", "rg --glob '.env' foo src/",
+    ]);
+}

@@ -333,15 +333,24 @@ impl Look {
     }
 
     /// A program that runs the one after its own options.
-    fn wrapped(&mut self, args: &[Word], s: &Simple) -> Option<RiskKind> {
+    fn wrapped(&mut self, args: &[Word], s: &Simple) -> Option<RiskKind> { self.wrapped_with(args, None, s) }
+
+    /// Like `wrapped`, appending `extra` as an argument to the inner call without ever executing `extra` as a program.
+    fn wrapped_with(&mut self, args: &[Word], extra: Option<Word>, s: &Simple) -> Option<RiskKind> {
         let mut after_option = false;
         for (i, a) in args.iter().enumerate() {
             if is_option(a) { after_option = true; continue; }
             if is_assignment(a) || a.text.starts_with(|c: char| c.is_ascii_digit()) || (s.shell == Shell::Cmd && (a.text.starts_with('/') || (i == 0 && a.quoted))) { continue; }
-            let k = self.call(&args[i..], s);
+            let k = match &extra {
+                Some(x) => {
+                    let mut run = args[i..].to_vec();
+                    run.push(x.clone());
+                    self.call(&run, s)
+                }
+                None => self.call(&args[i..], s),
+            };
             // what follows an option may be its value, and the program the one after it
-            if !after_option { return k; }
-            if k.is_some_and(|k| k != Unclear || i + 1 == args.len()) { return k; }
+            if !after_option || k.is_some() { return k; }
             after_option = false;
         }
         None
@@ -378,11 +387,7 @@ impl Look {
             "printenv" => when(args.is_empty() || args.iter().any(|a| secret_name(&a.text)), Credentials),
             "set" if s.shell == Shell::Cmd && args.is_empty() => Some(Credentials),
             "nohup" | "nice" | "timeout" | "gtimeout" | "stdbuf" | "command" | "builtin" | "exec" | "winpty" | "setsid" | "ionice" | "caffeinate" | "watch" | "time" | "busybox" => self.wrapped(args, s),
-            "xargs" | "parallel" => {
-                let mut with = args.to_vec();
-                with.push(Word::unknown());
-                self.wrapped(&with, s)
-            }
+            "xargs" | "parallel" => self.wrapped_with(args, Some(Word::unknown()), s),
             "find" | "fd" => self.find(args, s),
             "start" if s.shell == Shell::Cmd => when(any(args, &["runas"]), Elevation).or_else(|| self.wrapped(args, s)),
             "start" | "start-process" | "saps" => self.start(args, s),
@@ -901,13 +906,84 @@ fn power_command(words: &[Word], called: bool) -> Vec<Word> {
     words.to_vec()
 }
 
+/// Argument indices of search patterns or commit messages that are text, not file paths.
+fn text_arg_indices(name: &str, args: &[Word]) -> Vec<usize> {
+    let mut skip = Vec::new();
+    let scan_grep = |slice: &[Word], base: usize, skip: &mut Vec<usize>| {
+        let mut has_explicit = false;
+        let mut i = 0;
+        while i < slice.len() {
+            let t = slice[i].text.as_str();
+            if t == "--" {
+                if !has_explicit && i + 1 < slice.len() { skip.push(base + i + 1); }
+                return;
+            }
+            if matches!(t, "-e" | "--regexp") {
+                has_explicit = true;
+                if i + 1 < slice.len() { skip.push(base + i + 1); }
+                i += 2;
+                continue;
+            }
+            if t.starts_with("--regexp=") || (t.starts_with("-e") && t.len() > 2) {
+                has_explicit = true;
+                skip.push(base + i);
+                i += 1;
+                continue;
+            }
+            if matches!(t, "-f" | "--file") || t.starts_with("--file=") {
+                has_explicit = true;
+                i += if matches!(t, "-f" | "--file") { 2 } else { 1 };
+                continue;
+            }
+            if matches!(t, "-A" | "-B" | "-C" | "-m" | "-g" | "--glob" | "-t" | "--type" | "--type-not" | "-T" | "--max-count" | "--context" | "--after-context" | "--before-context" | "--color") {
+                i += 2;
+                continue;
+            }
+            if is_option(&slice[i]) { i += 1; continue; }
+            if !has_explicit { skip.push(base + i); }
+            return;
+        }
+    };
+    match name {
+        "grep" | "egrep" | "fgrep" | "rg" => scan_grep(args, 0, &mut skip),
+        "git" => {
+            let mut i = 0;
+            while i < args.len() && is_option(&args[i]) {
+                i += if matches!(args[i].text.as_str(), "-c" | "--config-env" | "-C" | "--git-dir" | "--work-tree" | "--namespace" | "--exec-path") { 2 } else { 1 };
+            }
+            let Some(sub) = args.get(i).map(|w| w.text.as_str()) else { return skip };
+            let rest = &args[i + 1..];
+            match sub {
+                "grep" => scan_grep(rest, i + 1, &mut skip),
+                "commit" => {
+                    for (j, a) in rest.iter().enumerate() {
+                        if matches!(a.text.as_str(), "-m" | "--message") && j + 1 < rest.len() { skip.push(i + 1 + j + 1); }
+                        else if a.text.starts_with("--message=") { skip.push(i + 1 + j); }
+                    }
+                }
+                "log" | "shortlog" | "rev-list" => {
+                    for (j, a) in rest.iter().enumerate() {
+                        if matches!(a.text.as_str(), "--grep" | "-S" | "-G") && j + 1 < rest.len() { skip.push(i + 1 + j + 1); }
+                        else if a.text.starts_with("--grep=") { skip.push(i + 1 + j); }
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    skip
+}
+
 /// What the words of any command show: credentials, and changes to what an agent may do or to the system.
 fn words_of(name: &str, args: &[Word]) -> Option<RiskKind> {
     if args.iter().any(|w| w.dynamic && secret_variable(&w.text)) { return Some(Credentials); }
     // these say a path without touching it
     if matches!(name, "echo" | "printf" | "write-output" | "write-host" | "test" | "[" | "test-path" | ":" | "true") { return None; }
     let reads = READERS.contains(&name);
-    for w in args {
+    let text_args = text_arg_indices(name, args);
+    for (idx, w) in args.iter().enumerate() {
+        if text_args.contains(&idx) { continue; }
         for t in std::iter::once(w.text.as_str()).chain(w.text.split(['=', ',', '@'])).filter(|t| !t.is_empty()) {
             let low = t.to_lowercase();
             if secret(t) || low.starts_with("env:") && !low.contains("path") && reads { return Some(Credentials); }

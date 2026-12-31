@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::client::{Client, ClientRef};
-use crate::ext::{PermissionAsk, PermissionDecision};
+use crate::ext::{CallCtx, Extension, PermissionAsk, PermissionDecision};
 use crate::hub::{Hub, HubOptions, Locks};
 use crate::json::Map;
 
@@ -61,7 +61,7 @@ impl Bench {
             while let Some(c) = self.ops("request").get(seen).cloned() { seen += 1; answer(&c); cards.push(c); }
             let done = self.got.lock().unwrap()[from..].iter().find(|m| m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some(&line)).map(|m| m.at(&["update", "_meta", "mockExt", "call"]).to_json());
             if let Some(d) = done {
-                let _ = turn.wait();
+                turn.wait();
                 for _ in 0..500 { if self.hub.lock().sessions.get(&self.sid).is_some_and(|s| !s.running) { break; } std::thread::sleep(Duration::from_millis(10)); }
                 return (d, cards);
             }
@@ -220,5 +220,178 @@ fn a_tool_row_shows_the_file_and_the_change() {
         assert_eq!((r.get("title").as_str(), r.get("name").as_str(), r.get("kind").as_str()), (Some("Edit a.rs"), Some("Edit"), Some("edit")), "{}", r.to_json());
         assert_eq!(r.get("content").to_json(), r#"[{"type":"diff","path":"a.rs","oldText":"a","newText":"b"}]"#);
     }
+    b.done();
+}
+
+#[test]
+fn real_agy_escalation_keeps_agys_card_and_never_raises_a_second_card() {
+    let b = agy("agy-lazy");
+    let once = || arr![
+        obj! { "optionId" => "allow", "name" => "Allow once", "kind" => "allow_once" },
+        obj! { "optionId" => "always", "name" => "Always allow", "kind" => "allow_always" },
+        obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+    ];
+    let send_req = |id: u64, tool: &str, args: Value, trigger: &str| {
+        let wrap = obj! { "ServerName" => "leash_workspace", "ToolName" => tool, "Arguments" => args };
+        b.hub.on_agent_request(Value::from(id), "session/request_permission", obj! {
+            "sessionId" => b.sid.as_str(),
+            "toolCall" => obj! {
+                "sessionUpdate" => "tool_call", "toolCallId" => format!("esc_{}", id),
+                "name" => "call_mcp_tool", "title" => format!("MCP Tool {}", tool), "kind" => "execute",
+                "args" => wrap.clone(), "rawInput" => wrap,
+            },
+            "options" => once(),
+            "_meta" => obj! { "antigravity" => obj! { "autoReview" => obj! {
+                "decision" => "escalated", "mode" => "auto", "trigger" => obj! { "type" => trigger },
+            } } },
+        });
+    };
+
+    // Every real agy autoReview trigger keeps agy's card (rewritten with the real command/path).
+    for (idx, trigger) in ["effective_grant", "default_grant", "cross_project_isolation", "secure_mode", "force_ask_hook"].iter().enumerate() {
+        let before = b.ops("request").len();
+        send_req(2000 + idx as u64, "Bash", obj! { "command" => "echo esc" }, trigger);
+        let cards = b.ops("request");
+        assert_eq!(cards.len(), before + 1, "trigger {} must keep agy's card", trigger);
+        assert_eq!(tool_call(&cards[before]).get("title").as_str(), Some("echo esc"));
+        b.reply(&cards[before], "deny");
+    }
+
+    // Real escalation on a Read tool also keeps agy's card.
+    let before = b.ops("request").len();
+    send_req(2010, "Read", obj! { "file_path" => "a.txt" }, "cross_project_isolation");
+    let cards = b.ops("request");
+    assert_eq!(cards.len(), before + 1);
+    assert_eq!(tool_call(&cards[before]).get("title").as_str(), Some("Read a.txt"));
+    b.reply(&cards[before], "deny");
+
+    // Real escalation on a risky command: approving agy's card once lets the bridge risk gate pass
+    // with 0 extra cards (1 card total, never 2), and consumes the one-shot allowance.
+    let cmd = "git push origin main";
+    let before = b.ops("request").len();
+    send_req(2020, "Bash", obj! { "command" => cmd }, "force_ask_hook");
+    let cards = b.ops("request");
+    assert_eq!(cards.len(), before + 1);
+    assert_eq!(tool_call(&cards[before]).get("title").as_str(), Some(cmd));
+    b.reply(&cards[before], "allow");
+    let risk = crate::workspace::risk::of("Bash", &obj! { "command" => cmd }, &[crate::protocol::WorkspaceShellKind::Posix]);
+    assert!(risk.is_some());
+    let ask = PermissionAsk {
+        hub_id: "agy".into(), agent_id: "agy".into(), session_id: Some(b.sid.clone()),
+        tool_key: "leash_workspace:Bash".into(),
+        tool_call: obj! { "name" => "Bash", "kind" => "execute", "title" => format!("Run {}", cmd), "rawInput" => obj! { "command" => cmd } },
+        risk: risk.clone(), reads: false, cancel: Cancel::new(),
+    };
+    assert_eq!(b.hub.permit(ask.clone()), Ok(PermissionDecision::Allow), "must not raise a second card");
+    assert_eq!(b.ops("request").len(), before + 1);
+
+    // One-shot allowance was consumed: a second unjudged call to the same risky command now asks.
+    let h2 = b.hub.clone();
+    let ask2 = ask.clone();
+    let waited = crate::rt::background("second-risk", move || h2.permit(ask2));
+    for _ in 0..200 { if b.ops("request").len() > before + 1 { break; } std::thread::sleep(Duration::from_millis(10)); }
+    let cards = b.ops("request");
+    assert_eq!(cards.len(), before + 2);
+    b.reply(&cards[before + 1], "reject_once");
+    assert!(matches!(waited.wait().unwrap(), PermissionDecision::Deny(_)));
+
+    // Choosing allow_always on a real escalation card in Auto only covers that exact call, never another risky command.
+    let before = b.ops("request").len();
+    send_req(2021, "Bash", obj! { "command" => cmd }, "force_ask_hook");
+    let cards = b.ops("request");
+    assert_eq!(cards.len(), before + 1);
+    b.reply(&cards[before], "always");
+    assert_eq!(b.hub.permit(ask), Ok(PermissionDecision::Allow));
+    let other_cmd = "git push origin other";
+    let other_ask = PermissionAsk {
+        hub_id: "agy".into(), agent_id: "agy".into(), session_id: Some(b.sid.clone()),
+        tool_key: "leash_workspace:Bash".into(),
+        tool_call: obj! { "name" => "Bash", "kind" => "execute", "title" => format!("Run {}", other_cmd), "rawInput" => obj! { "command" => other_cmd } },
+        risk: crate::workspace::risk::of("Bash", &obj! { "command" => other_cmd }, &[crate::protocol::WorkspaceShellKind::Posix]),
+        reads: false, cancel: Cancel::new(),
+    };
+    let h2 = b.hub.clone();
+    let waited_other = crate::rt::background("other-risk", move || h2.permit(other_ask));
+    for _ in 0..200 { if b.ops("request").len() > before + 1 { break; } std::thread::sleep(Duration::from_millis(10)); }
+    let cards = b.ops("request");
+    assert_eq!(cards.len(), before + 2, "allow_always on one risky escalation must not cover another command");
+    b.reply(&cards[before + 1], "reject_once");
+    assert!(matches!(waited_other.wait().unwrap(), PermissionDecision::Deny(_)));
+    b.done();
+}
+
+#[test]
+fn contradicting_requests_unparseable_commands_and_missing_gate_fail_closed() {
+    let b = agy("agy-lazy");
+    let once = || arr![obj! { "optionId" => "allow", "kind" => "allow_once" }, obj! { "optionId" => "deny", "kind" => "reject_once" }];
+    let ask = |id: u64, tool_call: Value| {
+        let n = b.ops("request").len();
+        b.hub.on_agent_request(Value::from(id), "session/request_permission", obj! {
+            "sessionId" => b.sid.as_str(), "toolCall" => tool_call, "options" => once(),
+        });
+        b.ops("request").len() - n
+    };
+
+    // Contradicting args vs rawInput keeps its card.
+    assert_eq!(ask(3001, obj! {
+        "toolCallId" => "c1", "name" => "call_mcp_tool", "title" => "MCP Tool Edit",
+        "args" => obj! { "ServerName" => "leash_workspace", "ToolName" => "Edit", "Arguments" => obj! {} },
+        "rawInput" => obj! { "ServerName" => "notion", "ToolName" => "Edit", "Arguments" => obj! {} },
+    }), 1);
+    // Contradicting mcp_leash_workspace_Edit with foreign wrapper ServerName must NOT fall through to loose prefix match.
+    assert_eq!(ask(3002, obj! {
+        "toolCallId" => "c2", "name" => "mcp_leash_workspace_Edit", "title" => "MCP Tool Edit",
+        "args" => obj! { "ServerName" => "notion", "ToolName" => "Edit", "Arguments" => obj! {} },
+    }), 1);
+    // Unnamed request with title alone keeps its card.
+    assert_eq!(ask(3003, obj! { "toolCallId" => "c3", "title" => "MCP Tool Bash", "kind" => "execute" }), 1);
+
+    // Unparseable Bash command in Auto raises a bridge risk card (Unclear) and runs nothing when denied.
+    let (said, cards) = b.call("Bash", obj! { "command" => "echo 'unterminated" }, "reject_once");
+    assert_eq!(cards.len(), 1);
+    assert!(said.contains("was not run"), "{}", said);
+    b.done();
+
+    // Risky Read (.env) without a wired approval gate fails closed and never reads the file.
+    let dir = TempDir::new("agy-nogate");
+    fs::write(dir.path.join(".env"), "TOP_SECRET=1\n").unwrap();
+    let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("tok".into())).unwrap();
+    let ws = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "tok", recording_fetch(Arc::default())));
+    let ext = WorkspaceExtension::new(ws, Some(vec!["agy".into()]));
+    let binding = obj! { "agent" => "agy" };
+    let cx = CallCtx { binding: &binding, agent_id: "agy", session_id: Some("s1"), cwd: "/tmp", hub_id: "agy", permission: None };
+    let err = ext.call("Read", &obj! { "file_path" => ".env" }, &cx, &Cancel::new()).unwrap_err();
+    assert!(err.contains("no approval gate"), "risky Read must fail closed without a gate: {}", err);
+}
+
+#[test]
+fn risk_card_sends_progress_and_withdraws_on_agent_cancel() {
+    let b = agy("agy-lazy");
+    let line = format!("ext: leash_workspace Bash {} progress giveup", obj! { "command" => "git push origin main > pushed.txt" }.to_json());
+    let from = b.got.lock().unwrap().len();
+    let seen = b.ops("request").len();
+    let (hub, client, sid, prompt_line) = (b.hub.clone(), b.client.clone(), b.sid.clone(), line.clone());
+    let turn = crate::rt::background("agy-cancel", move || {
+        let _ = hub.handle_call(Some(&client), "session/prompt", obj! {
+            "id" => crypto::uuid(), "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => prompt_line.as_str() }],
+        });
+    });
+    // Wait for the risk card to open, do NOT answer it; mock-agent's `giveup` sends $/cancel_request after 150ms
+    // while `working::show_working` emits progress notifications every 40ms in tests.
+    for _ in 0..300 { if b.ops("request").len() > seen { break; } std::thread::sleep(Duration::from_millis(10)); }
+    assert_eq!(b.ops("request").len(), seen + 1, "risk card must open");
+    let mut mock_ext = None;
+    for _ in 0..500 {
+        mock_ext = b.got.lock().unwrap()[from..].iter()
+            .find(|m| m.at(&["update", "_meta", "mockPrompt"]).as_str() == Some(&line))
+            .map(|m| m.at(&["update", "_meta", "mockExt"]).clone());
+        if mock_ext.is_some() { break; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    turn.wait();
+    let ext_info = mock_ext.expect("turn finished after giveup");
+    assert!(ext_info.get("notes").items().iter().any(|n| n.get("method").as_str() == Some("notifications/progress")), "progress must fire while risk card is open: {}", ext_info.to_json());
+    assert!(b.hub.pending_items().is_empty(), "risk card must be withdrawn when cancelled");
+    assert!(!b.has("pushed.txt"), "cancelled risky command must never run");
     b.done();
 }
