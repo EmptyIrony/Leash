@@ -39,6 +39,7 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("sidebar-wide", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.select("l3") }, content = { SidebarScreens.Sidebar(it) }),
     ScreenSpec("sidebar-min", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MIN; it.navigation.select(null) }, content = { SidebarScreens.Sidebar(it) }),
     ScreenSpec("sidebar-attention", prepare = { it.navigation.select("ask") }, content = { SidebarScreens.Sidebar(it, attention = true) }),
+    ScreenSpec("sidebar-projects", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_IDEAL; it.navigation.openProject("p-leash") }, content = { SidebarScreens.WithProjects(it) }),
     // Ctrl+K over the welcome screen
     ScreenSpec("quick-switcher", prepare = { it.navigation.showQuickSwitcher = true }),
     // the cold-boot ignition held at its peak

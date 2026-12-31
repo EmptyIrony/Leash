@@ -3,6 +3,8 @@ package dev.leash.personal.ui
 import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.SessionProjectRef
 import dev.leash.personal.ui.list.FolderGroup
 import dev.leash.personal.ui.list.SidebarItem
 import dev.leash.personal.ui.list.SidebarSections
@@ -11,8 +13,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SidebarSectionsTest {
-    private fun s(id: String, cwd: String, agent: String = "claude", title: String? = id, pending: Int = 0, running: Boolean = false) =
-        SessionSummary(id, agent, cwd, title, 0L, running, pending)
+    private fun s(
+        id: String,
+        cwd: String,
+        agent: String = "claude",
+        title: String? = id,
+        pending: Int = 0,
+        running: Boolean = false,
+        project: SessionProjectRef? = null,
+    ) = SessionSummary(id, agent, cwd, title, 0L, running, pending, project = project)
 
     private fun agent(id: String, home: String? = null) = AgentInfo(id, id, "ready", home = home)
 
@@ -66,6 +75,90 @@ class SidebarSectionsTest {
 
         assertEquals(4, SidebarSections.snapshot(st, emptySet(), null, "worktrees").all.size)
         assertEquals(5, SidebarSections.snapshot(st.copy(showThreadSessions = true), emptySet(), null, "").all.size)
+    }
+
+    @Test fun sessionSummaryKeepsProjectRefFromEntry() {
+        val ref = SessionProjectRef(id = "p1", name = "Leash", taskId = "t1", earlier = false, archived = false)
+        val entry = SessionEntry(
+            sessionId = "s1",
+            agent = "claude",
+            cwd = "/home/me/workspace/Leash",
+            running = false,
+            subagents = 0,
+            loaded = true,
+            pending = 0,
+            markedUnread = false,
+            project = ref,
+        )
+        val summary = SessionSummary.of(entry)
+        assertEquals(ref, summary.project)
+        assertEquals(true, summary.livesInProject)
+    }
+
+    @Test fun activeProjectConversationsHideFromWorkingFoldersAndOrdering() {
+        val coordRef = SessionProjectRef(id = "p1", name = "Leash", taskId = null, earlier = false, archived = false)
+        val taskRef = SessionProjectRef(id = "p1", name = "Leash", taskId = "t1", earlier = false, archived = false)
+        val earlierCoordRef = SessionProjectRef(id = "p1", name = "Leash", taskId = null, earlier = true, archived = false)
+        val earlierTaskRef = SessionProjectRef(id = "p1", name = "Leash", taskId = "t1", earlier = true, archived = false)
+        val archivedCoordRef = SessionProjectRef(id = "p2", name = "Old", taskId = null, earlier = false, archived = true)
+        val archivedTaskRef = SessionProjectRef(id = "p2", name = "Old", taskId = "t9", earlier = true, archived = true)
+
+        // Newest-first as the bridge sends it: active project rows sit first in ~/Leash and ~/OnlyProject,
+        // ahead of ~/Other's ordinary conversation, so hiding them must keep ~/Other ahead of ~/Leash and drop ~/OnlyProject.
+        val rows = listOf(
+            s("coord-run", "/home/me/Leash", running = true, project = coordRef),
+            s("coord-idle", "/home/me/Leash", project = coordRef),
+            s("task-run", "/home/me/Leash", running = true, project = taskRef),
+            s("task-only", "/home/me/OnlyProject", project = taskRef),
+            s("coord-earlier", "/home/me/Leash", project = earlierCoordRef),
+            s("task-earlier", "/home/me/Leash", project = earlierTaskRef),
+            s("other-ordinary", "/home/me/Other"),
+            s("leash-ordinary", "/home/me/Leash"),
+            s("arch-coord", "/home/me/Old", project = archivedCoordRef),
+            s("arch-task", "/home/me/Old", project = archivedTaskRef),
+            s("arch-wt", "/home/me/.leash/worktrees/p2/t9", project = archivedTaskRef),
+        )
+        val st = AppState(agents = two, sessions = rows, running = setOf("coord-run", "task-run"))
+        val snap = SidebarSections.snapshot(st, emptySet(), null, "")
+
+        assertEquals(emptyList<String>(), snap.needsYou.map { it.id })
+        assertEquals(emptyList<String>(), snap.working.map { it.id })
+        assertEquals(listOf("~/Other", "~/Leash", "~/Old"), snap.folders.map { it.id })
+        assertEquals(listOf("other-ordinary"), snap.folders[0].items.map { it.id })
+        assertEquals(listOf("leash-ordinary"), snap.folders[1].items.map { it.id })
+        assertEquals(listOf("arch-coord", "arch-task"), snap.folders[2].items.map { it.id })
+    }
+
+    @Test fun projectConversationExceptionsKeepWaitingSelectedSearchAndSetting() {
+        val coordRef = SessionProjectRef(id = "p1", name = "Leash", taskId = null, earlier = false, archived = false)
+        val taskRef = SessionProjectRef(id = "p1", name = "Leash", taskId = "t1", earlier = false, archived = false)
+        val earlierRef = SessionProjectRef(id = "p1", name = "Leash", taskId = "t1", earlier = true, archived = false)
+
+        val rows = listOf(
+            s("coord-wait", "/home/me/Leash", title = "Coordinator Ask", pending = 1, project = coordRef),
+            s("task-sel", "/home/me/Leash", title = "Task Selected", project = taskRef),
+            s("task-earlier", "/home/me/Leash", title = "Task Earlier", project = earlierRef),
+            s("ordinary", "/home/me/Leash", title = "Ordinary Chat"),
+        )
+        val st = AppState(agents = two, sessions = rows)
+
+        // Waiting and selected rows stay visible; earlier stays hidden.
+        val withSelection = SidebarSections.snapshot(st, emptySet(), "task-sel", "")
+        assertEquals(listOf("coord-wait"), withSelection.needsYou.map { it.id })
+        assertEquals(listOf("task-sel", "ordinary"), withSelection.folders.single().items.map { it.id })
+
+        // Leaving selection removes the task row cleanly.
+        val afterLeaving = SidebarSections.snapshot(st, emptySet(), "ordinary", "")
+        assertEquals(listOf("coord-wait"), afterLeaving.needsYou.map { it.id })
+        assertEquals(listOf("ordinary"), afterLeaving.folders.single().items.map { it.id })
+
+        // Search surfaces hidden project conversations (including earlier ones).
+        val searched = SidebarSections.snapshot(st, emptySet(), null, "Task")
+        assertEquals(listOf("task-sel", "task-earlier"), searched.all.map { it.id })
+
+        // showThreadSessions shows every project conversation.
+        val shownAll = SidebarSections.snapshot(st.copy(showThreadSessions = true), emptySet(), null, "")
+        assertEquals(listOf("coord-wait", "task-sel", "task-earlier", "ordinary"), shownAll.all.map { it.id })
     }
 
     @Test fun filterNeedsSeveralAgentsAndAKnownOne() {

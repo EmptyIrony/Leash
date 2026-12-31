@@ -60,7 +60,7 @@ internal data class ToastContent(
 
         /** Where a click leads. Only places in the app: a toast never pairs, and anything unreadable just shows the window. */
         fun target(launch: String): LeashLink = when (val link = LeashLink.parse(launch)) {
-            is LeashLink.Session, is LeashLink.Thread -> link
+            is LeashLink.Session, is LeashLink.Thread, is LeashLink.Project -> link
             else -> LeashLink.Open
         }
     }

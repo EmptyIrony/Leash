@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.TurnChanges
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.team.TeamBoard
+import dev.leash.personal.ui.projects.allProjectWaitingItems
+import dev.leash.personal.ui.projects.ownerOfSession
 
 /** Which tab the Team workspace shows. */
 enum class TeamTab { Board, Schedules, Done }
@@ -28,7 +31,7 @@ sealed interface InspectorTarget {
 enum class TeamNewRequest { Thread, Schedule }
 
 /** Where Next Pending Approval went; [Nothing] means all caught up (the caller says so). */
-enum class PendingJump { Conversation, Thread, Nothing }
+enum class PendingJump { Project, Conversation, Thread, Nothing }
 
 /**
  * What the window shows, shared with the shell's commands, with browser-style Back / Forward history (ios MacNavigation).
@@ -128,7 +131,7 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
 
     /** Two conversations side by side or stacked. */
     val isSplitActive: Boolean
-        get() = showInspector && inspectorTab == InspectorTab.Split && selection != null && !isTeamArea(selection) && !isUsage(selection)
+        get() = showInspector && inspectorTab == InspectorTab.Split && selection != null && !isTeamArea(selection) && !isProjectsArea(selection) && !isUsage(selection)
 
     /** A tall window, or one too narrow for a column beside the chat. */
     val isPortraitLayout: Boolean get() = windowHeight > windowWidth * 1.02f || windowWidth < 1020f
@@ -230,8 +233,31 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         selection = PROJECTS_TAG
     }
 
-    fun openProject(id: String) {
+    fun openProject(
+        id: String,
+        taskId: String? = null,
+        openTask: (projectId: String, taskId: String) -> Unit = { _, _ -> },
+    ) {
         selection = projectTag(id)
+        if (taskId != null) openTask(id, taskId)
+    }
+
+    /**
+     * The active project (at the task, when it is a task's) this conversation belongs to right now, else the conversation
+     * itself (ios `MacNavigation.openOwner(ofSession:)`).
+     */
+    fun openOwner(
+        sessionId: String,
+        projectsBoard: ProjectsBoard?,
+        openTask: (projectId: String, taskId: String) -> Unit = { _, _ -> },
+        fallbackSplitId: String? = null,
+    ) {
+        val owner = projectsBoard?.ownerOfSession(sessionId)
+        if (owner != null) {
+            openProject(owner.project.id, owner.task?.id, openTask)
+        } else {
+            openConversation(sessionId, fallbackSplitId)
+        }
     }
 
     fun openThread(id: String) {
@@ -265,23 +291,66 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         inspectorTarget = null
     }
 
-    /** The oldest waiting request's conversation, else the first Team thread waiting for approval. */
-    fun jumpToNextPending(state: AppState, board: TeamBoard): PendingJump {
-        val sid = state.pending.values.sortedBy { it.key }.firstOrNull()?.sessionId
-        if (sid != null) {
-            selection = sid
-            return PendingJump.Conversation
+    private var lastJump: String? = null
+
+    /**
+     * Ctrl+Shift+U walks everything that waits on the user, one press each (ios `MacNavigation.jumpToNextPending`):
+     * what projects wait for (the longest first), other conversations' requests, and Team's approvals.
+     */
+    fun jumpToNextPending(
+        state: AppState,
+        board: TeamBoard,
+        openTask: (projectId: String, taskId: String) -> Unit = { _, _ -> },
+    ): PendingJump {
+        val waits = allProjectWaitingItems(state.projectsBoard, state.pending) { state.pendingFor(it) }
+        val covered = waits.mapNotNullTo(HashSet()) { it.request?.key }
+        val stops = mutableListOf<Triple<String, PendingJump, () -> Unit>>()
+        for (item in waits) {
+            stops += Triple(item.id, PendingJump.Project) {
+                openProject(item.project.id, item.task?.id, openTask)
+            }
         }
-        val t = board.open.firstOrNull { it.approval != null } ?: return PendingJump.Nothing
-        openThread(t.id)
-        return PendingJump.Thread
+        for (r in state.pending.values.sortedBy { it.key }) {
+            if (r.key in covered) continue
+            val sid = r.sessionId ?: continue
+            val owner = state.projectsBoard?.ownerOfSession(sid)
+            if (owner != null) {
+                stops += Triple(r.key, PendingJump.Project) {
+                    openProject(owner.project.id, owner.task?.id, openTask)
+                }
+            } else {
+                stops += Triple(r.key, PendingJump.Conversation) { selection = sid }
+            }
+        }
+        for (t in board.open) {
+            if (t.approval != null) {
+                stops += Triple(t.id, PendingJump.Thread) { openThread(t.id) }
+            }
+        }
+        if (stops.isEmpty()) return PendingJump.Nothing
+        val last = stops.indexOfFirst { it.first == lastJump }.takeIf { it >= 0 }
+        val next = stops[if (last != null) (last + 1) % stops.size else 0]
+        lastJump = next.first
+        next.third()
+        return next.second
     }
 
-    /** A notification click or a leash:// link: that conversation, or that Team thread. */
-    fun consumeOpenRequest(sessionId: String, threadId: String?) {
+    /** A notification click or a leash:// link: that project (and task), Team thread, or conversation (routing project-owned ones to their project). */
+    fun consumeOpenRequest(
+        sessionId: String,
+        threadId: String?,
+        projectId: String? = null,
+        taskId: String? = null,
+        projectsBoard: ProjectsBoard? = null,
+        openTask: (projectId: String, taskId: String) -> Unit = { _, _ -> },
+    ) {
         showNew = false
         showQuickSwitcher = false
-        if (threadId != null) openThread(threadId) else select(sessionId)
+        when {
+            projectId != null -> openProject(projectId, taskId, openTask)
+            threadId != null -> openThread(threadId)
+            sessionId.isNotEmpty() -> openOwner(sessionId, projectsBoard, openTask)
+        }
     }
 
     companion object {

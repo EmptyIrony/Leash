@@ -274,6 +274,7 @@ class AppModel(
                 set { copy(openRequest = OpenRequest(sessionId = l.id)) }
             }
             is LeashLink.Thread -> set { copy(openRequest = OpenRequest(threadId = l.id)) }
+            is LeashLink.Project -> set { copy(openRequest = OpenRequest(projectId = l.id, taskId = l.taskId)) }
             LeashLink.Open -> {}
         }
     }

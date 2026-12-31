@@ -175,12 +175,19 @@ fun DesktopRoot(shell: DesktopShell) {
             shell.autoHideSidebar()
         }
     }
-    // a notification click or a leash:// link: that conversation (Team thread), with the window back
+    // a notification click or a leash:// link: that project, Team thread, or conversation, with the window back
     LaunchedEffect(state.openRequest) {
         val request = state.openRequest ?: return@LaunchedEffect
         model.openHandled(request)
         shell.showWindow()
-        nav.consumeOpenRequest(request.sessionId, request.threadId)
+        nav.consumeOpenRequest(
+            sessionId = request.sessionId,
+            threadId = request.threadId,
+            projectId = request.projectId,
+            taskId = request.taskId,
+            projectsBoard = state.projectsBoard,
+            openTask = { pid, tid -> shell.projectDrafts(pid).openTask(tid) },
+        )
     }
 }
 

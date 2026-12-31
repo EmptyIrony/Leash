@@ -36,6 +36,9 @@ class PairingLinkTest {
         assertEquals(LeashLink.Session("s1", "claude"), LeashLink.parse("leash://session?id=s1&agent=claude"))
         assertEquals(LeashLink.Session("s1", null), LeashLink.parse("leash://session?id=s1"))
         assertNull(LeashLink.parse("leash://session?agent=claude"))
+        assertEquals(LeashLink.Project("p1", "t2"), LeashLink.parse("leash://project?id=p1&task=t2"))
+        assertEquals(LeashLink.Project("p1", null), LeashLink.parse("leash://project?id=p1"))
+        assertNull(LeashLink.parse("leash://project?task=t2"))
         assertTrue(LeashLink.parse("leash://open") is LeashLink.Open)
     }
 }
