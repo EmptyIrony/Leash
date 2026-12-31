@@ -593,7 +593,7 @@ fn only_so_many_tasks_work_at_once_and_an_unknown_agent_or_task_is_said() {
 
 #[test]
 fn archiving_leaves_all_conversations_of_the_project() {
-    let left = Arc::new(crate::ext::tests::Left { texts: ["", ""], heard: Mutex::default() });
+    let left = Arc::new(crate::ext::tests::Left { texts: ["", ""], heard: Mutex::default(), heirs: Mutex::default() });
     let proj_ext = Arc::new(ProjectExtension::new());
     let host = ExtensionHost::new(HostOptions {
         extensions: vec![proj_ext.clone(), left.clone()],
