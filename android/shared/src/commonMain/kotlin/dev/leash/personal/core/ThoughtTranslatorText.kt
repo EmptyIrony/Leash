@@ -1,6 +1,7 @@
 package dev.leash.personal.core
 
 import dev.leash.personal.core.platform.platformLanguageCode
+import dev.leash.personal.ui.markdown.CodeFence
 
 data class TranslationLanguageOption(
     val code: String,
@@ -96,20 +97,19 @@ object ThoughtTranslatorText {
     fun completedParagraphPrefix(rawText: String): String? {
         val body = rawText.trimStart()
         if (body.isEmpty()) return null
-        var inFence = false
+        var openFence: CodeFence? = null
         var sawContentBeforeBreak = false
         var lastClosedBreak = -1
         var idx = 0
         while (idx < body.length) {
             val nl = body.indexOf('\n', idx)
             val lineEnd = if (nl >= 0) nl else body.length
-            val line = body.substring(idx, lineEnd)
-            val trimmed = line.trim()
-            if (trimmed.startsWith("```")) {
-                inFence = !inFence
+            val nextFence = CodeFence.update(openFence, body, idx, lineEnd)
+            if (nextFence != openFence) {
+                openFence = nextFence
                 sawContentBeforeBreak = true
-            } else if (trimmed.isEmpty()) {
-                if (!inFence && sawContentBeforeBreak && nl >= 0) {
+            } else if (isBlankSlice(body, idx, lineEnd)) {
+                if (openFence == null && sawContentBeforeBreak && nl >= 0) {
                     lastClosedBreak = idx
                 }
             } else {
@@ -120,6 +120,13 @@ object ThoughtTranslatorText {
         }
         if (lastClosedBreak <= 0) return null
         return body.substring(0, lastClosedBreak).trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun isBlankSlice(text: CharSequence, start: Int, end: Int): Boolean {
+        for (i in start until end) {
+            if (!text[i].isWhitespace()) return false
+        }
+        return true
     }
 
     private val inlineCodeRegex = Regex("`[^`\n]+`")
@@ -161,15 +168,16 @@ object ThoughtTranslatorText {
     ): String {
         val lines = source.split('\n')
         val out = ArrayList<String>(lines.size)
-        var inFence = false
+        var openFence: CodeFence? = null
         for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.startsWith("```")) {
-                inFence = !inFence
+            val nextFence = CodeFence.update(openFence, line)
+            if (nextFence != openFence) {
+                openFence = nextFence
                 out += line
                 continue
             }
-            if (inFence || trimmed.isEmpty() || !needsTranslationFromEnglish(trimmed, targetLang)) {
+            val trimmed = line.trim()
+            if (openFence != null || trimmed.isEmpty() || !needsTranslationFromEnglish(trimmed, targetLang)) {
                 out += line
                 continue
             }

@@ -50,27 +50,36 @@ object MarkdownStreamSanitizer {
      */
     fun sanitizeDocument(raw: String): String {
         if (raw.isEmpty()) return raw
-        val lines = raw.split('\n')
-        var inFence = false
-        var fenceOpenIndex = -1
-        for (idx in lines.indices) {
-            val trimmed = lines[idx].trimStart()
-            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-                if (!inFence) {
-                    inFence = true
-                    fenceOpenIndex = idx
-                } else {
-                    inFence = false
-                    fenceOpenIndex = -1
-                }
+        var openFence: CodeFence? = null
+        var fenceOpenLineStart = -1
+        var lastFenceCloseEnd = -1
+        var lineStart = 0
+        while (lineStart <= raw.length) {
+            val nl = raw.indexOf('\n', lineStart)
+            val lineEnd = if (nl >= 0) nl else raw.length
+            val nextFence = CodeFence.update(openFence, raw, lineStart, lineEnd)
+            if (openFence == null && nextFence != null) {
+                fenceOpenLineStart = lineStart
+            } else if (openFence != null && nextFence == null) {
+                fenceOpenLineStart = -1
+                lastFenceCloseEnd = if (nl >= 0) nl + 1 else raw.length
             }
+            openFence = nextFence
+            if (nl < 0) break
+            lineStart = nl + 1
         }
-        if (inFence) {
+        if (openFence != null) {
             // Hide a brand-new fence line with zero content yet so it doesn't flash empty
-            if (fenceOpenIndex == lines.lastIndex) {
-                return lines.dropLast(1).joinToString("\n")
+            if (fenceOpenLineStart == lineStart) {
+                return if (fenceOpenLineStart == 0) "" else raw.substring(0, fenceOpenLineStart - 1)
             }
             return raw
+        }
+        if (lastFenceCloseEnd >= 0) {
+            if (lastFenceCloseEnd >= raw.length) return raw
+            val tail = raw.substring(lastFenceCloseEnd)
+            val sanitizedTail = sanitizeInline(tail)
+            return if (sanitizedTail == tail) raw else raw.substring(0, lastFenceCloseEnd) + sanitizedTail
         }
         return sanitizeInline(raw)
     }
