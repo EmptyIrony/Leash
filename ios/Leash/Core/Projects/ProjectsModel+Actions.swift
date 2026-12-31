@@ -32,7 +32,11 @@ extension ProjectsModel {
     /// Changes what is given: the name, the colour, the folder of tasks to come, whether task news wakes the coordinator.
     func update(_ id: String, name: String? = nil, tint: ProjectTint? = nil, folder: String? = nil, workspace: SessionWorkspaceRef? = nil, wakes: Bool? = nil) async throws {
         guard !isSample else { return }
-        if let workspace { app.onWorkspacePicked?(workspace) }
+        if let workspace {
+            app.onWorkspacePicked?(workspace)
+        } else if let ws = project(id)?.workspace, let root = folder.nonBlank {
+            app.onWorkspacePicked?(SessionWorkspaceRef(peerId: ws.peerId, peerName: ws.peerName, root: root, mcpServers: ws.mcpServers, skills: ws.skills))
+        }
         _ = try await call("update", ProjectUpdateParams(projectId: id, name: name.nonBlank, tint: tint, cwd: folder.nonBlank, workspace: workspace, wakes: wakes))
     }
 
