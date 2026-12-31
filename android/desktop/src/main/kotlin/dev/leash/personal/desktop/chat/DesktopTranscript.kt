@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,11 +22,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.v2.ScrollbarAdapter
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -150,49 +157,116 @@ internal fun DesktopTranscript(
     val currentItems by rememberUpdatedState(items)
     val currentHeader by rememberUpdatedState(headerCount)
     val currentOnPinned by rememberUpdatedState(onPinnedChange)
-    // scrolls this list makes itself (following, jumping): they never unpin it
-    var selfScrolls by remember { mutableIntStateOf(0) }
-    val repinPx = with(density) { REPIN_DISTANCE.toPx() }
+    val pinController = remember(listState) { TranscriptPinController(initialPinned = pinned) }
+    var userScrollTick by remember(listState) { mutableIntStateOf(0) }
+    var hadItems by remember(listState) { mutableStateOf(items.isNotEmpty()) }
+    val currentRepinPx by rememberUpdatedState(with(density) { REPIN_DISTANCE.toPx() })
 
     fun nearEnd(): Boolean {
+        if (!listState.canScrollForward) return true
         val info = listState.layoutInfo
         val last = info.visibleItemsInfo.lastOrNull() ?: return true
         if (last.index < info.totalItemsCount - 1) return false
-        return last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= repinPx
+        return last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= currentRepinPx
     }
 
     suspend fun jumpToEnd(animated: Boolean) {
         val count = listState.layoutInfo.totalItemsCount
         if (count == 0) return
-        selfScrolls++
+        pinController.beginSelfScroll()
         try {
             if (animated) listState.animateScrollToItem(count - 1, Int.MAX_VALUE / 4) else listState.scrollToItem(count - 1, Int.MAX_VALUE / 4)
         } finally {
-            selfScrolls--
+            pinController.endSelfScroll()
         }
     }
 
-    // a person's scroll decides pinning: while it moves and when it stops
-    LaunchedEffect(listState) {
-        snapshotFlow { Triple(listState.isScrollInProgress, selfScrolls == 0, nearEnd()) }.collect { (scrolling, byPerson, atEnd) ->
-            if (byPerson && (scrolling || !atEnd) && currentPinned != atEnd) currentOnPinned(atEnd)
+    // when initial history replaces the loading row while pinned, place LazyColumn at the end before layout to avoid a top flash
+    if (!hadItems && items.isNotEmpty()) {
+        hadItems = true
+        if (pinned) {
+            val targetIndex = headerCount + items.lastIndex
+            SideEffect {
+                if (pinController.pinned) listState.requestScrollToItem(targetIndex, Int.MAX_VALUE / 4)
+            }
         }
     }
-    // follow the end while pinned: any change at the end (new rows, a row growing, the inset under the composer)
-    LaunchedEffect(listState) {
+
+    val userScrollConnection = remember(listState, pinController) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y != 0f && !pinController.isSelfScrolling) {
+                    val changed = pinController.onUserScrollMoved(nearEnd())
+                    userScrollTick++
+                    if (changed) currentOnPinned(pinController.pinned)
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val baseScrollbarAdapter = rememberScrollbarAdapter(listState)
+    val scrollbarAdapter = remember(baseScrollbarAdapter, pinController) {
+        object : ScrollbarAdapter by baseScrollbarAdapter {
+            override suspend fun scrollTo(scrollOffset: Double) {
+                pinController.beginScrollbarScroll()
+                try {
+                    baseScrollbarAdapter.scrollTo(scrollOffset)
+                } finally {
+                    val changed = pinController.endScrollbarScroll(nearEnd())
+                    userScrollTick++
+                    if (changed) currentOnPinned(pinController.pinned)
+                }
+            }
+        }
+    }
+
+    // a person's scroll decides pinning; otherwise follow the end while pinned (new rows, growing rows, composer/window resize)
+    LaunchedEffect(listState, pinController) {
         snapshotFlow {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()
-            listOf(info.totalItemsCount, last?.index ?: -1, (last?.offset ?: 0) + (last?.size ?: 0), info.viewportEndOffset, info.afterContentPadding)
-        }.collect {
-            if (currentPinned && !(listState.isScrollInProgress && selfScrolls == 0) && !nearEndExactly(listState)) jumpToEnd(animated = false)
+            val tick = userScrollTick
+            val sig = listOf(
+                info.totalItemsCount,
+                last?.index ?: -1,
+                last?.key,
+                (last?.offset ?: 0) + (last?.size ?: 0),
+                info.viewportEndOffset,
+                info.afterContentPadding,
+            )
+            Pair(
+                tick,
+                TranscriptSnapshot(
+                    totalItems = info.totalItemsCount,
+                    isScrollInProgress = listState.isScrollInProgress,
+                    nearEnd = nearEnd(),
+                    atExactEnd = nearEndExactly(listState),
+                    layoutSignature = sig,
+                ),
+            )
+        }.collect { (_, snap) ->
+            val action = pinController.onSnapshot(snap)
+            if (action.pinnedChanged) currentOnPinned(action.pinned)
+            if (action.followEnd) jumpToEnd(animated = false)
         }
     }
-    LaunchedEffect(pinned) { if (pinned && !nearEndExactly(listState)) jumpToEnd(animated = false) }
-    LaunchedEffect(scrollToEndTick) { if (scrollToEndTick > 0) { currentOnPinned(true); jumpToEnd(animated = true) } }
+    LaunchedEffect(pinned) {
+        if (pinController.pinned != pinned) {
+            pinController.setExternalPinned(pinned)
+            if (pinned && !nearEndExactly(listState)) jumpToEnd(animated = false)
+        }
+    }
+    LaunchedEffect(scrollToEndTick) {
+        if (scrollToEndTick > 0) {
+            pinController.setExternalPinned(true)
+            currentOnPinned(true)
+            jumpToEnd(animated = true)
+        }
+    }
 
     // older history: near the top, unpinned, load the previous page and keep the first real row where it was on screen
-    var anchor by remember { mutableStateOf<Pair<Any, Int>?>(null) }
+    var anchor by remember(listState) { mutableStateOf<Pair<Any, Int>?>(null) }
     fun loadOlder() {
         if (!store.hasMoreHistory || store.loadingMoreHistory) return
         anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != LOADER_KEY }?.let { it.key to it.offset }
@@ -200,15 +274,25 @@ internal fun DesktopTranscript(
     }
     LaunchedEffect(listState, store.hasMoreHistory, loadingMore, pinned) {
         if (!store.hasMoreHistory || loadingMore || pinned) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { if (it <= 2 && !currentPinned) loadOlder() }
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.visibleItemsInfo.isNotEmpty() }
+            .collect { (idx, laidOut) -> if (laidOut && idx <= 2 && !currentPinned) loadOlder() }
     }
     LaunchedEffect(items.size, headerCount) {
         val a = anchor ?: return@LaunchedEffect
         anchor = null
         val idx = currentItems.indexOfFirst { it.id == a.first }
         if (idx >= 0) {
-            selfScrolls++
-            try { listState.scrollToItem(currentHeader + idx, -a.second) } finally { selfScrolls-- }
+            val targetIndex = currentHeader + idx
+            pinController.beginSelfScroll()
+            try {
+                if (a.second <= 0) listState.scrollToItem(targetIndex, -a.second)
+                else {
+                    listState.scrollToItem(targetIndex, 0)
+                    listState.scrollBy(-a.second.toFloat())
+                }
+            } finally {
+                pinController.endSelfScroll()
+            }
         }
     }
 
@@ -219,7 +303,7 @@ internal fun DesktopTranscript(
     val c = Leash.colors
     Box(modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().nestedScroll(userScrollConnection),
             state = listState,
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottomInset + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -291,7 +375,7 @@ internal fun DesktopTranscript(
             }
         }
         VerticalScrollbar(
-            rememberScrollbarAdapter(listState),
+            scrollbarAdapter,
             Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(top = 4.dp, bottom = bottomInset + 4.dp, end = 2.dp),
         )
         val reduced = LocalReduceMotion.current
@@ -300,7 +384,7 @@ internal fun DesktopTranscript(
             Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset + 10.dp),
             enter = Motion.popEnter(reduced), exit = Motion.popExit(reduced),
         ) {
-            ScrollToBottomButton(stringResource(Res.string.chatd_jump_to_latest), { scope.launch { currentOnPinned(true); jumpToEnd(animated = true) } }, running = running)
+            ScrollToBottomButton(stringResource(Res.string.chatd_jump_to_latest), { scope.launch { pinController.setExternalPinned(true); currentOnPinned(true); jumpToEnd(animated = true) } }, running = running)
         }
     }
 }
