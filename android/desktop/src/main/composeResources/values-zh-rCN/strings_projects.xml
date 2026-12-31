@@ -42,7 +42,7 @@
     <string name="proj_form_name">项目名称</string>
     <string name="proj_form_name_hint">例如：核心重构与测试</string>
     <string name="proj_form_color">颜色</string>
-    <string name="proj_form_agent">代理</string>
+    <string name="proj_form_agent">Agent</string>
     <string name="proj_form_folder">工作目录</string>
     <string name="proj_form_goal">第一句话</string>
     <string name="proj_form_goal_hint">想让大管家先做什么？</string>

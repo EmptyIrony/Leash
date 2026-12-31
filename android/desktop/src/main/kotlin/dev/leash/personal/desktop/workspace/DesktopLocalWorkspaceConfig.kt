@@ -3,6 +3,12 @@ package dev.leash.personal.desktop.workspace
 import dev.leash.personal.core.protocol.WorkspacePeerPlatform
 import java.io.File
 import java.net.InetAddress
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -32,8 +38,10 @@ data class DesktopLocalWorkspaceConfig(
     val enabled: Boolean = false,
     val peerId: String = defaultPeerId(),
     val name: String = defaultHostName(),
-    /** Optional root allowlist; empty permits any folder picked by the user. */
+    /** Optional root allowlist (Settings); empty permits the folders in `pickedRoots` and no others. */
     val allowedRoots: List<String> = emptyList(),
+    /** The folders the user chose on this computer for a conversation or a project. */
+    val pickedRoots: List<String> = emptyList(),
     /** `"auto"`, `"git-bash"`, `"powershell"`, `"cmd"`, `"zsh"`, `"bash"`. */
     val shellPreference: String = "auto",
     val mcpServers: List<DesktopLocalMcpServerConfig> = emptyList(),
@@ -44,6 +52,40 @@ data class DesktopLocalWorkspaceConfig(
     ),
     val disabledSkills: List<String> = emptyList(),
 ) {
+    /** The folders a request may work in: the allowlist, or without one the folders picked on this computer. */
+    val permittedRoots: List<String> get() = allowedRoots.ifEmpty { pickedRoots }
+
+    /** This config with `path` remembered as picked; unchanged when it is no folder or a picked one covers it already. */
+    fun withPickedRoot(path: String): DesktopLocalWorkspaceConfig {
+        val added = runCatching { File(expandHome(path)).toPath().toRealPath() }.getOrNull()?.takeIf { Files.isDirectory(it) } ?: return this
+        fun real(root: String) = runCatching { File(expandHome(root)).toPath().toRealPath() }.getOrNull()
+        if (pickedRoots.any { root -> real(root)?.let { added.startsWith(it) } == true }) return this
+        val kept = pickedRoots.filterNot { root -> real(root)?.startsWith(added) == true }
+        return copy(pickedRoots = kept + added.toString())
+    }
+
+    /** The servers in `found` this config does not have yet (by name, or started the same way), each with an id of its own. */
+    fun newServersFrom(found: List<DesktopLocalMcpServerConfig>): List<DesktopLocalMcpServerConfig> {
+        fun target(s: DesktopLocalMcpServerConfig) = if (s.transport == "http") listOf(s.url, s.headers) else listOf(s.command, s.args, s.env)
+        val names = mcpServers.mapTo(HashSet()) { it.name.trim().lowercase() }
+        val targets = mcpServers.mapTo(HashSet()) { target(it) }
+        val taken = mcpServers.mapTo(HashSet()) { it.id }
+        return found.mapNotNull { server ->
+            if (server.name.trim().lowercase() in names || target(server) in targets) return@mapNotNull null
+            val id = uniqueServerId(server.name, taken)
+            taken += id
+            names += server.name.trim().lowercase()
+            targets += target(server)
+            server.copy(id = id)
+        }
+    }
+
+    /** Every server with an id that works as a tool name prefix and that no other server has. */
+    private fun withUsableServerIds(): DesktopLocalWorkspaceConfig {
+        val taken = HashSet<String>()
+        return copy(mcpServers = mcpServers.map { server -> server.copy(id = uniqueServerId(server.id, taken).also { taken += it }) })
+    }
+
     companion object {
         private val json = Json {
             ignoreUnknownKeys = true
@@ -78,22 +120,52 @@ data class DesktopLocalWorkspaceConfig(
 
         fun configFile(): File = File(File(homeDir(), ".leash"), "desktop-workspace.json")
 
+        /** The saved config. One that cannot be read is moved aside (never overwritten), and the defaults apply. */
         fun load(file: File = configFile()): DesktopLocalWorkspaceConfig {
             if (!file.isFile) return DesktopLocalWorkspaceConfig()
-            return runCatching { json.decodeFromString<DesktopLocalWorkspaceConfig>(file.readText()) }
-                .getOrElse { DesktopLocalWorkspaceConfig() }
+            restrictToOwner(file)
+            decode(file)?.let { return it.withUsableServerIds() }
+            setAside(file)
+            return DesktopLocalWorkspaceConfig()
         }
 
-        fun save(config: DesktopLocalWorkspaceConfig, file: File = configFile()) {
-            runCatching {
-                file.parentFile?.mkdirs()
-                val tmp = File(file.parentFile, "${file.name}.tmp")
-                tmp.writeText(json.encodeToString(config) + "\n")
-                if (!tmp.renameTo(file)) {
-                    file.writeText(json.encodeToString(config) + "\n")
-                    tmp.delete()
+        /**
+         * Writes `config` in one step into a file only its owner can read (MCP environments and headers hold secrets). On
+         * Windows it takes over the access rules of the user's profile folder. False when nothing was written: the disk
+         * refused, or a file that cannot be read is in the way and cannot be moved aside.
+         */
+        fun save(config: DesktopLocalWorkspaceConfig, file: File = configFile()): Boolean = runCatching {
+            val target = file.absoluteFile
+            val folder = target.parentFile.toPath()
+            Files.createDirectories(folder)
+            if (target.isFile && decode(target) == null && !setAside(target)) return false
+            // createTempFile makes it readable by its owner only where the file system knows POSIX permissions.
+            val tmp = Files.createTempFile(folder, ".${target.name}-", ".tmp")
+            try {
+                Files.write(tmp, (json.encodeToString(config) + "\n").toByteArray(Charsets.UTF_8))
+                try {
+                    Files.move(tmp, target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(tmp, target.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
+            } finally {
+                Files.deleteIfExists(tmp)
             }
+            true
+        }.getOrDefault(false)
+
+        private fun decode(file: File): DesktopLocalWorkspaceConfig? =
+            runCatching { json.decodeFromString<DesktopLocalWorkspaceConfig>(file.readText()) }.getOrNull()
+
+        private fun setAside(file: File): Boolean = runCatching {
+            val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
+            Files.move(file.toPath(), File(file.absoluteFile.parentFile, "${file.nameWithoutExtension}.bad-$stamp.json").toPath())
+        }.isSuccess
+
+        private fun restrictToOwner(file: File) {
+            val path = file.toPath()
+            if ("posix" !in path.fileSystem.supportedFileAttributeViews()) return
+            runCatching { Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------")) }
         }
 
         fun expandHome(raw: String): String {
@@ -108,12 +180,27 @@ data class DesktopLocalWorkspaceConfig(
             return trimmed
         }
 
+        /** A server's id is the prefix of its tools' names, `<id>__<tool>`: letters, digits, `-` and single `_` only. */
         fun sanitizeServerId(raw: String): String {
             val cleaned = raw.map { ch ->
                 if (ch.code < 128 && (ch.isLetterOrDigit() || ch == '_' || ch == '-')) ch else '_'
-            }.joinToString("").trim('_')
+            }.joinToString("").replace(Regex("_{2,}"), "_").trim('_')
             return cleaned.ifEmpty { "mcp" }
         }
+
+        /** The id for a server named `raw`, numbered (`-2`, `-3`) when another server has it: names in Chinese all end up as `mcp`. */
+        fun uniqueServerId(raw: String, taken: Set<String>): String {
+            val base = sanitizeServerId(raw)
+            if (base !in taken) return base
+            return generateSequence(2) { it + 1 }.map { "$base-$it" }.first { it !in taken }
+        }
+
+        /** An MCP server's arguments as the editor shows them: one per line, so that spaces inside one survive. */
+        fun argsToText(args: List<String>): String = args.joinToString("\n")
+
+        /** The arguments in the editor's `text`; exactly `original` while the text was not touched. */
+        fun argsFromText(text: String, original: List<String> = emptyList()): List<String> =
+            if (text == argsToText(original)) original else text.lines().filter { it.isNotBlank() }
 
         /** Discovers MCP servers from `~/.claude.json`, `~/.claude/settings.json`, Claude Desktop config, and optional `.mcp.json`. */
         fun discoverClaudeMcpServers(projectRoot: String? = null): List<DesktopLocalMcpServerConfig> {
@@ -128,7 +215,7 @@ data class DesktopLocalWorkspaceConfig(
             if (!projectRoot.isNullOrBlank()) {
                 candidates += File(projectRoot, ".mcp.json")
             }
-            val byId = linkedMapOf<String, DesktopLocalMcpServerConfig>()
+            val byName = linkedMapOf<String, DesktopLocalMcpServerConfig>()
             for (file in candidates) {
                 if (!file.isFile) continue
                 val root = runCatching { json.parseToJsonElement(file.readText()).jsonObject }.getOrNull() ?: continue
@@ -142,7 +229,7 @@ data class DesktopLocalWorkspaceConfig(
                         val headers = (obj["headers"] as? JsonObject)?.mapValues { (_, v) ->
                             (v as? JsonPrimitive)?.content.orEmpty()
                         }.orEmpty()
-                        byId[id] = DesktopLocalMcpServerConfig(
+                        byName[key] = DesktopLocalMcpServerConfig(
                             id = id, name = key, transport = "http", url = url, headers = headers, enabled = true,
                         )
                     } else if (cmd.isNotEmpty()) {
@@ -150,13 +237,13 @@ data class DesktopLocalWorkspaceConfig(
                         val env = (obj["env"] as? JsonObject)?.mapValues { (_, v) ->
                             (v as? JsonPrimitive)?.content.orEmpty()
                         }.orEmpty()
-                        byId[id] = DesktopLocalMcpServerConfig(
+                        byName[key] = DesktopLocalMcpServerConfig(
                             id = id, name = key, transport = "stdio", command = cmd, args = args, env = env, enabled = true,
                         )
                     }
                 }
             }
-            return byId.values.sortedBy { it.name.lowercase() }
+            return byName.values.sortedBy { it.name.lowercase() }
         }
     }
 }

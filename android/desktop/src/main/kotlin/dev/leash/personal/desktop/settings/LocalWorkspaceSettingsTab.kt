@@ -39,7 +39,7 @@ import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.newsession_cancel
 import dev.leash.personal.desktop.res.ws_add_folder
 import dev.leash.personal.desktop.res.ws_allowed_folders
-import dev.leash.personal.desktop.res.ws_allowed_folders_any
+import dev.leash.personal.desktop.res.ws_allowed_folders_picked
 import dev.leash.personal.desktop.res.ws_allowed_folders_scoped
 import dev.leash.personal.desktop.res.ws_choose_folder
 import dev.leash.personal.desktop.res.ws_computer_name
@@ -221,7 +221,7 @@ internal fun LocalWorkspaceSettingsTab() {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(stringResource(Res.string.ws_allowed_folders), style = DeskType.of(13f), color = c.textPrimary)
                     Text(
-                        stringResource(if (cfg.allowedRoots.isEmpty()) Res.string.ws_allowed_folders_any else Res.string.ws_allowed_folders_scoped),
+                        stringResource(if (cfg.allowedRoots.isEmpty()) Res.string.ws_allowed_folders_picked else Res.string.ws_allowed_folders_scoped),
                         style = DeskType.of(11.5f),
                         color = c.textSecondary,
                     )
@@ -238,12 +238,17 @@ internal fun LocalWorkspaceSettingsTab() {
                     size = ButtonSize.Small,
                 )
             }
-            cfg.allowedRoots.forEach { root ->
+            // Without a list, the folders picked for conversations and projects are the ones agents may work in.
+            val listed = cfg.allowedRoots.isNotEmpty()
+            cfg.permittedRoots.forEach { root ->
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = c.accent)
+                    Icon(Icons.Outlined.Folder, null, Modifier.size(14.dp), tint = if (listed) c.accent else c.textTertiary)
                     Text(root, style = DeskType.of(12f, mono = true), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     IconButtonSmall(Icons.Outlined.RemoveCircleOutline, stringResource(Res.string.ws_remove)) {
-                        shell.localWorkspace.updateConfig({ it.copy(allowedRoots = it.allowedRoots.filterNot { r -> r == root }) })
+                        shell.localWorkspace.updateConfig({
+                            if (listed) it.copy(allowedRoots = it.allowedRoots.filterNot { r -> r == root })
+                            else it.copy(pickedRoots = it.pickedRoots.filterNot { r -> r == root })
+                        })
                     }
                 }
             }
@@ -407,6 +412,7 @@ internal fun LocalWorkspaceSettingsTab() {
     DesktopSheet(visible = showModal, onDismiss = { addingServer = false; editingServer = null }, maxWidth = 460.dp) {
         McpServerEditorDialogContent(
             existing = modalTarget,
+            takenIds = cfg.mcpServers.mapTo(HashSet()) { it.id },
             onDismiss = { addingServer = false; editingServer = null },
             onSave = { saved ->
                 if (modalTarget == null) {
@@ -447,6 +453,7 @@ private fun IconButtonSmall(icon: androidx.compose.ui.graphics.vector.ImageVecto
 @Composable
 private fun McpServerEditorDialogContent(
     existing: DesktopLocalMcpServerConfig?,
+    takenIds: Set<String>,
     onDismiss: () -> Unit,
     onSave: (DesktopLocalMcpServerConfig) -> Unit,
 ) {
@@ -454,7 +461,7 @@ private fun McpServerEditorDialogContent(
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var transport by remember(existing) { mutableStateOf(existing?.transport ?: "stdio") }
     var command by remember(existing) { mutableStateOf(existing?.command.orEmpty()) }
-    var argsText by remember(existing) { mutableStateOf(existing?.args?.joinToString(" ").orEmpty()) }
+    var argsText by remember(existing) { mutableStateOf(DesktopLocalWorkspaceConfig.argsToText(existing?.args.orEmpty())) }
     var url by remember(existing) { mutableStateOf(existing?.url.orEmpty()) }
     var kvText by remember(existing) {
         mutableStateOf(
@@ -469,8 +476,8 @@ private fun McpServerEditorDialogContent(
 
     fun commit() {
         val trimmedName = name.trim()
-        val id = existing?.id ?: DesktopLocalWorkspaceConfig.sanitizeServerId(trimmedName)
-        val args = argsText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val id = existing?.id ?: DesktopLocalWorkspaceConfig.uniqueServerId(trimmedName, takenIds)
+        val args = DesktopLocalWorkspaceConfig.argsFromText(argsText, existing?.args.orEmpty())
         val env = linkedMapOf<String, String>()
         val headers = linkedMapOf<String, String>()
         for (line in kvText.lines()) {
@@ -529,7 +536,7 @@ private fun McpServerEditorDialogContent(
                 Text(stringResource(Res.string.ws_mcp_command), style = DeskType.of(12f, FontWeight.Medium), color = c.textSecondary)
                 FormField(command, { command = it }, "npx", mono = true)
                 Text(stringResource(Res.string.ws_mcp_args), style = DeskType.of(12f, FontWeight.Medium), color = c.textSecondary)
-                FormField(argsText, { argsText = it }, "-y @modelcontextprotocol/server-postgres", mono = true)
+                FormField(argsText, { argsText = it }, "-y\n@modelcontextprotocol/server-postgres", mono = true, singleLine = false, minLines = 2, maxLines = 6)
                 Text(stringResource(Res.string.ws_mcp_env), style = DeskType.of(12f, FontWeight.Medium), color = c.textSecondary)
                 FormField(kvText, { kvText = it }, "DATABASE_URL=postgres://...", mono = true, singleLine = false, minLines = 3, maxLines = 5)
             } else {
