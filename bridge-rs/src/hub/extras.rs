@@ -149,9 +149,10 @@ impl Hub {
             if s.is_none() && cwd.is_none() { return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session")); }
             (cwd, s.map(|s| model_of(&s.config_options)).unwrap_or(Value::Null))
         };
-        if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, cwd, model); }
+        let agent_cwd = self.agent_cwd(&sid_s, cwd.as_deref());
+        if self.helper.is_none() { return self.btw_via_fork(&sid_s, &q, Some(agent_cwd), cwd, model); }
         let env = self.session_meta.as_ref().map(|m| m.at(&["claudeCode", "options", "settings", "env"]).clone()).unwrap_or(Value::Null);
-        let input = obj! { "sessionId" => sid_s.as_str(), "cwd" => cwd.clone(), "question" => q, "model" => model.clone(), "env" => env }.to_json();
+        let input = obj! { "sessionId" => sid_s.as_str(), "cwd" => agent_cwd.as_str(), "question" => q, "model" => model.clone(), "env" => env }.to_json();
         let r = self.run_helper(&["btw".into()], 170000, None, Some(input))?;
         if let Some(store) = &self.usage {
             let fallback_model = model.as_str().unwrap_or("");
@@ -179,13 +180,12 @@ impl Hub {
     /// /btw over ACP: fork the conversation (told by system prompt to only answer), ask there, collect the reply.
     /// The fork's permission and form requests are refused (inbound.rs), it is never listed, and afterwards it is
     /// closed and removed from the agent's storage.
-    fn btw_via_fork(&self, sid: &str, question: &str, cwd: Option<String>, parent_model: Value) -> RpcResult {
+    fn btw_via_fork(&self, sid: &str, question: &str, agent_cwd: Option<String>, cwd_for_usage: Option<String>, parent_model: Value) -> RpcResult {
         let started = rt::now_ms();
-        let cwd_for_usage = cwd.clone();
         let (agent, fork_params) = {
             let st = self.lock();
             let agent = self.require_agent(&st)?;
-            let p = obj! { "sessionId" => sid, "cwd" => cwd.filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone()), "mcpServers" => arr![] };
+            let p = obj! { "sessionId" => sid, "cwd" => agent_cwd.filter(|c| !c.is_empty()).unwrap_or_else(|| self.home.clone()), "mcpServers" => arr![] };
             (agent, self.with_session_meta(self.with_prompts(&st, p, &arr![BTW_SYSTEM_PROMPT])))
         };
         let forked = agent.call("session/fork", fork_params, 30000)?;

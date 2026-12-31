@@ -1859,6 +1859,17 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
         skills: vec![],
     }));
 
+    let proj_ext = Arc::new(ProjectExtension::new());
+    let ws_host = ExtensionHost::new(HostOptions {
+        extensions: vec![
+            proj_ext.clone(),
+            Arc::new(crate::workspace::WorkspaceExtension::with_peers(None, None, peers.clone())),
+        ],
+        state_dir: Some(format!("{}/.leash", home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
     let claude = Hub::new(HubOptions {
         id: "claude".into(),
         label: "Claude Code".into(),
@@ -1868,6 +1879,7 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
         home: home.clone(),
         locks: Locks::Off,
         idle_close_ms: 0,
+        extensions: Some(ws_host as Arc<dyn crate::hub::ExtensionsApi>),
         workspace_peers: Some(peers.clone()),
         ..Default::default()
     });
@@ -1881,6 +1893,7 @@ fn peer_bound_project_binds_coordinator_and_routes_task_worktrees_to_desktop_pee
         workspace_peers: Some(peers.clone()),
         ..ProjectsOptions::new(vec![claude.clone()])
     });
+    proj_ext.set_projects(&p);
 
     // 1. Create project bound to Windows desktop peer.
     let ws_ref = SessionWorkspaceRef {
@@ -1997,10 +2010,22 @@ fn peer_project_spawn_task_folder_is_confined_to_project_root() {
         peer_id: "mac-desk".into(), name: "Mac".into(), platform: WorkspacePeerPlatform::Macos,
         enabled: true, home: "/Users/me".into(), roots: vec![], mcp_servers: vec![], skills: vec![],
     });
+    let proj_ext = Arc::new(ProjectExtension::new());
+    let ws_host = ExtensionHost::new(HostOptions {
+        extensions: vec![
+            proj_ext.clone(),
+            Arc::new(crate::workspace::WorkspaceExtension::with_peers(None, None, peers.clone())),
+        ],
+        state_dir: Some(format!("{}/.leash", home)),
+        version: "test".into(),
+        log: Arc::new(|_| {}),
+        relay_command: vec![node(), here("tests/fixtures/mcp-relay.mjs")],
+    });
     let claude = Hub::new(HubOptions {
         id: "claude".into(), label: "Claude Code".into(),
         agent_command: node(), agent_args: vec![here("tests/fixtures/mock-agent.mjs")],
         log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+        extensions: Some(ws_host as Arc<dyn crate::hub::ExtensionsApi>),
         workspace_peers: Some(peers.clone()), ..Default::default()
     });
     claude.start_agent();
@@ -2010,6 +2035,7 @@ fn peer_project_spawn_task_folder_is_confined_to_project_root() {
         dir: Some(format!("{}/.leash", home)), timing: QUICK, workspace_peers: Some(peers),
         ..ProjectsOptions::new(vec![claude.clone()])
     });
+    proj_ext.set_projects(&p);
     let ws_ref = SessionWorkspaceRef { peer_id: "mac-desk".into(), peer_name: Some("Mac".into()), root: "/Users/me/code/app".into(), mcp_servers: None, skills: None };
     let created = p.handle("projects/create", &obj! { "name" => "App", "agent" => "claude", "cwd" => "/Users/me/code/app", "workspace" => to_value(&ws_ref) }).unwrap();
     let pid = created.at(&["project", "id"]).to_js_string();

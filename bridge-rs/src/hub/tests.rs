@@ -1787,3 +1787,102 @@ fn claude_default_mode_shows_one_approval_card_never_two_and_never_none() {
     h.stop();
 }
 
+#[test]
+fn workspace_session_preserves_binding_on_undo_uses_agent_home_after_reload_and_refuses_no_mcp_transport() {
+    use crate::ext::{ExtensionHost, HostOptions};
+    use crate::protocol::{AgentFeature, CallFailure, SessionWorkspaceRef};
+    use crate::workspace::{WorkspaceExtension, WorkspacePeers};
+
+    let tmp = std::env::temp_dir().join(format!("leash-hub-ws-{}", crate::crypto::random_hex(4)));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let home = tmp.to_string_lossy().into_owned();
+    let peers = WorkspacePeers::new(Some(&home));
+    let ws_ref = SessionWorkspaceRef {
+        peer_id: "win-1".into(), peer_name: Some("WinPC".into()),
+        root: r"D:\Projects\Demo".into(), mcp_servers: None, skills: None,
+    };
+
+    // 1) BR S4: remote hub without MCP-over-ACP refuses workspace session creation cleanly and leaves no binding.
+    let host_no_acp = ExtensionHost::new(HostOptions {
+        extensions: vec![Arc::new(WorkspaceExtension::with_peers(None, None, peers.clone()))],
+        state_dir: None, version: "test".into(), log: Arc::new(|_| {}),
+        relay_command: vec![node(), format!("{}/tests/fixtures/mcp-relay.mjs", env!("CARGO_MANIFEST_DIR"))],
+    });
+    let mut env_no_acp = platform::process_env();
+    env_no_acp.insert("MOCK_NO_MCP_ACP".into(), "1".into());
+    let remote_hub = Hub::new(HubOptions {
+        id: "remote".into(), label: "Remote".into(),
+        agent_command: node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        agent_env: env_no_acp, log: Arc::new(|_| {}), home: home.clone(),
+        remote: Some(true), locks: Locks::Off, idle_close_ms: 0,
+        extensions: Some(host_no_acp.clone() as Arc<dyn ExtensionsApi>),
+        workspace_peers: Some(peers.clone()), ..Default::default()
+    });
+    remote_hub.start_agent();
+    assert_eq!(remote_hub.agent_state(), "ready");
+    let p_remote = Phone::new(2);
+    remote_hub.add_client(&p_remote.client);
+    let err = remote_hub.handle_call(Some(&p_remote.client), "session/new", obj! {
+        "cwd" => r"D:\Projects\Demo",
+        "workspace" => protocol::to_value(&ws_ref),
+    }).unwrap_err();
+    let prob = err.problem.expect("CallProblem");
+    assert_eq!(prob.kind, CallFailure::Unsupported);
+    assert_eq!(prob.feature, Some(AgentFeature::Workspace));
+    remote_hub.stop();
+    host_no_acp.close();
+
+    // 2) BR S1 + BR S2: local hub with WorkspaceExtension binds session, uses hub.home for agent_cwd even when
+    // s.cwd holds the desktop path after a reload, skips file checkpoints, and preserves workspace across undo_via_new_session.
+    let host = ExtensionHost::new(HostOptions {
+        extensions: vec![Arc::new(WorkspaceExtension::with_peers(None, None, peers.clone()))],
+        state_dir: None, version: "test".into(), log: Arc::new(|_| {}),
+        relay_command: vec![node(), format!("{}/tests/fixtures/mcp-relay.mjs", env!("CARGO_MANIFEST_DIR"))],
+    });
+    let mut env_fork = platform::process_env();
+    env_fork.insert("MOCK_AIR_FORK".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "claude".into(), label: "Claude".into(),
+        agent_command: node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        agent_env: env_fork, log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+        extensions: Some(host.clone() as Arc<dyn ExtensionsApi>),
+        workspace_peers: Some(peers.clone()), ..Default::default()
+    });
+    h.start_agent();
+    assert_eq!(h.agent_state(), "ready");
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+
+    let created = h.handle_call(Some(&p.client), "session/new", obj! {
+        "cwd" => r"D:\Projects\Demo",
+        "workspace" => protocol::to_value(&ws_ref),
+    }).unwrap();
+    let sid = created.get("sessionId").to_js_string();
+    assert_eq!(peers.session_workspace(&sid), Some(ws_ref.clone()));
+
+    // Simulate a restart/reload where the app attached with cwd = desktop root (BR S2).
+    {
+        let mut st = h.lock();
+        if let Some(s) = st.sessions.get_mut(&sid) {
+            s.cwd = Some(r"D:\Projects\Demo".into());
+        }
+    }
+    assert_eq!(h.agent_cwd(&sid, Some(r"D:\Projects\Demo")), home, "agent_cwd must return hub.home for peer-bound sessions");
+
+    // Run turn 0 so we have a turn to undo back to turn 0 (forces undo_via_new_session on mock-agent without rewind).
+    h.prompt(Some(&p.client), obj! { "sessionId" => sid.as_str(), "prompt" => arr![obj! { "type" => "text", "text" => "hello" }] }).unwrap();
+    assert!(h.lock().checkpoints.get(&sid).is_none(), "peer-bound sessions must not create local file checkpoints");
+
+    // Undo to turn 0 via new_session must preserve the desktop workspace binding (BR S1).
+    let undone = h.handle_call(Some(&p.client), "bridge/undo", obj! {
+        "sessionId" => sid.as_str(), "userIndex" => 0, "revertFiles" => false,
+    }).unwrap();
+    let new_sid = undone.get("newSessionId").as_str().expect("newSessionId from undo_via_new_session");
+    assert_ne!(new_sid, sid);
+    assert_eq!(peers.session_workspace(new_sid), Some(ws_ref), "undo_via_new_session must preserve workspace binding");
+
+    h.stop();
+    host.close();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+

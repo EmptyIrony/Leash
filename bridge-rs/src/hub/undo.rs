@@ -727,12 +727,13 @@ impl Hub {
         air_message_id: Option<&str>,
         undo: bool,
     ) -> RpcResult<String> {
+        let agent_cwd = self.agent_cwd(sid, Some(cwd));
         let phone = if phone_use { Some(self.phone.declare()) } else { None };
         let client_id = client.map(|c| c.wire_id());
         let project = self.lock().project_sessions.get(sid).cloned();
         // the conversation that takes a coordinator's place after an undo has its tools; a copy of it has not
         let coordinator = project.clone().filter(|p| undo && !p.is_empty());
-        let ext = self.extensions_for_fork(cwd, sid, coordinator.as_deref(), client_id.as_deref())?;
+        let ext = self.extensions_for_fork(&agent_cwd, sid, coordinator.as_deref(), client_id.as_deref())?;
         let drop_all = |phone: &Option<Value>, ext: &Value| {
             if let Some(p) = phone { self.phone.drop_server(p.get("serverId").str_or_empty()); }
             if let Some(e) = &self.extensions { if !ext.is_null() { e.drop_ids(ext.get("ids")); } }
@@ -743,7 +744,7 @@ impl Hub {
 
         let mut fork_params = obj! {
             "sessionId" => sid,
-            "cwd" => cwd,
+            "cwd" => agent_cwd.as_str(),
             "mcpServers" => mcp,
         };
         if let Some(cid) = cursor_id {
@@ -837,7 +838,7 @@ impl Hub {
             };
 
             let copied_notes = st.sessions.get(sid).map(|p| p.tool_notes.clone()).unwrap_or_default();
-            let s = self.session_mut(&mut st, &new_sid, Some(cwd));
+            let s = self.session_mut(&mut st, &new_sid, Some(&agent_cwd));
             s.archive = copied_archive;
             s.tool_notes = copied_notes;
             s.archive_tools = copied_archive_tools;
@@ -888,7 +889,7 @@ impl Hub {
         if let (Some(peers), Some(ws)) = (&self.workspace_peers, &inherited_ws) {
             peers.bind_session(&new_sid, ws.clone());
         }
-        let display_cwd = inherited_ws.as_ref().map(|w| w.root.clone()).unwrap_or_else(|| cwd.to_string());
+        let display_cwd = inherited_ws.as_ref().map(|w| w.root.clone()).unwrap_or(agent_cwd);
         self.sync_session_options(agent, &new_sid, &parent_config_options, &parent_modes);
         self.broadcast(protocol::push("session_created", &SessionCreatedPush {
             agent_id: self.id.clone(),
@@ -923,8 +924,11 @@ impl Hub {
                 None => (Value::Null, Value::Null, false),
             }
         };
-        let mut req = obj! { "cwd" => cwd, "phoneUse" => phone_use };
+        let inherited_ws = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(sid));
+        let agent_cwd = self.agent_cwd(sid, Some(cwd));
+        let mut req = obj! { "cwd" => agent_cwd.as_str(), "phoneUse" => phone_use };
         if let Some(p) = project.as_deref().filter(|p| !p.is_empty()) { req.set("projectCoordinator", p); }
+        if let Some(ws) = inherited_ws { req.set("workspace", protocol::to_value(&ws)); }
         let created = self.new_session(client, req)?;
         let new_sid = created.get("sessionId").as_str().filter(|s| !s.is_empty())
             .ok_or_else(|| RpcError::internal("session/new returned no sessionId"))?
