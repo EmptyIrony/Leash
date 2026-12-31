@@ -12,13 +12,14 @@
 //! Zero extra tokens, ports, or bridge config.json edits are needed. Cloud sessions (created without `workspace`)
 //! do not attach a peer binding and remain 100% unchanged.
 
+use crate::acp::RpcError;
 use crate::client::ClientRef;
 use crate::ext::{AttachCtx, CallCtx, Extension, PermissionAsk, PermissionDecision};
 use crate::json::{self, Value};
 use crate::protocol::{
-    self, SessionWorkspaceRef, WorkspaceAnnounceFrame, WorkspaceCancelPush, WorkspaceMcpServerInfo,
-    WorkspacePeerSummary, WorkspaceRequestKind, WorkspaceRequestPush, WorkspaceResponseFrame,
-    WorkspaceSkillInfo, WorkspacesPush,
+    self, CallFailure, CallProblem, SessionWorkspaceRef, WorkspaceAnnounceFrame, WorkspaceCancelPush,
+    WorkspaceMcpServerInfo, WorkspacePeerSummary, WorkspaceRequestKind, WorkspaceRequestPush,
+    WorkspaceResponseFrame, WorkspaceSkillInfo, WorkspacesPush,
 };
 use crate::rt::{Cancel, Deferred};
 use std::collections::{HashMap, VecDeque};
@@ -31,6 +32,42 @@ const MCP_CALL_TIMEOUT_MS: u64 = 120_000;
 const MAX_PERMISSION_STRING: usize = 2000;
 const MAX_TITLE_CHARS: usize = 120;
 
+/// Structured failure from calling a desktop workspace peer, so RPC endpoints return protocol `CallFailure` kinds
+/// (`WorkspaceOffline` / `TimedOut`) instead of raw English sentences.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeerCallError {
+    Offline { peer_id: String, detail: String },
+    TimedOut { peer_id: String, timeout_secs: u64 },
+    Cancelled,
+    Other(String),
+}
+
+impl std::fmt::Display for PeerCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PeerCallError::Offline { detail, .. } => f.write_str(detail),
+            PeerCallError::TimedOut { peer_id, timeout_secs } => {
+                write!(f, "workspace peer '{}' timed out after {}s", peer_id, timeout_secs)
+            }
+            PeerCallError::Cancelled => f.write_str("cancelled"),
+            PeerCallError::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl PeerCallError {
+    pub fn into_rpc_error(self) -> RpcError {
+        let msg = self.to_string();
+        match self {
+            PeerCallError::Offline { peer_id, .. } => {
+                RpcError::of(-32060, CallProblem { path: Some(peer_id), ..CallFailure::WorkspaceOffline.into() }, msg)
+            }
+            PeerCallError::TimedOut { .. } => RpcError::of(-32098, CallFailure::TimedOut, msg),
+            PeerCallError::Cancelled | PeerCallError::Other(_) => RpcError::internal(msg),
+        }
+    }
+}
+
 struct PeerConn {
     client: ClientRef,
     info: WorkspacePeerSummary,
@@ -38,23 +75,33 @@ struct PeerConn {
 
 struct PendingCall {
     client_id: u64,
-    tx: Deferred<Result<Value, String>>,
+    peer_id: String,
+    tx: Deferred<Result<Value, PeerCallError>>,
 }
 
 #[derive(Default)]
 struct State {
     peers: HashMap<String, PeerConn>,
+    /// Last announced summary per peer id (retained across temporary disconnects so reloads keep tool schemas).
+    known_peers: HashMap<String, WorkspacePeerSummary>,
+    /// Latest known `readOnlyHint` per `(peer_id, prefixed_tool_name)` from peer announces and live `tools/list`.
+    local_mcp_read_only: HashMap<(String, String), bool>,
     waits: HashMap<String, PendingCall>,
     /// Persisted sessionId -> desktop workspace binding (oldest first, capped at MAX_REMEMBERED_SESSIONS).
     sessions: VecDeque<(String, SessionWorkspaceRef)>,
 }
 
-fn drain_client_waits(st: &mut State, client_id: u64) -> Vec<Deferred<Result<Value, String>>> {
+pub(crate) fn sanitize_mcp_segment(s: &str) -> String {
+    let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    if out.is_empty() { "server".into() } else { out }
+}
+
+fn drain_client_waits(st: &mut State, client_id: u64) -> Vec<(String, Deferred<Result<Value, PeerCallError>>)> {
     let mut dropped = Vec::new();
     let keys: Vec<String> = st.waits.iter().filter(|(_, w)| w.client_id == client_id).map(|(k, _)| k.clone()).collect();
     for k in keys {
         if let Some(w) = st.waits.remove(&k) {
-            dropped.push(w.tx);
+            dropped.push((w.peer_id, w.tx));
         }
     }
     dropped
@@ -64,6 +111,8 @@ fn drain_client_waits(st: &mut State, client_id: u64) -> Vec<Deferred<Result<Val
 pub struct WorkspacePeers {
     state_file: Option<String>,
     st: Mutex<State>,
+    /// Serializes atomic disk writes of `workspace-sessions.json` outside `st`.
+    saving: Mutex<()>,
 }
 
 impl WorkspacePeers {
@@ -72,18 +121,23 @@ impl WorkspacePeers {
         let mut st = State::default();
         if let Some(ref f) = state_file {
             if let Ok(raw) = std::fs::read_to_string(f) {
-                if let Ok(v) = json::parse(&raw) {
-                    if let Some(map) = v.get("sessions").as_object() {
+                match json::parse(&raw).ok().and_then(|v| v.get("sessions").as_object().cloned()) {
+                    Some(map) => {
                         for (sid, val) in map.iter() {
                             if let Ok(binding) = protocol::from_value::<SessionWorkspaceRef>(val) {
                                 st.sessions.push_back((sid.clone(), binding));
                             }
                         }
                     }
+                    None => {
+                        // Keep an unreadable/corrupt file aside instead of silently overwriting it on the next bind.
+                        let aside = format!("{}.unreadable-{}", f, crate::rt::now_ms());
+                        let _ = std::fs::rename(f, aside);
+                    }
                 }
             }
         }
-        Arc::new(WorkspacePeers { state_file, st: Mutex::new(st) })
+        Arc::new(WorkspacePeers { state_file, st: Mutex::new(st), saving: Mutex::new(()) })
     }
 
     /// Process a `workspace_announce` frame from a desktop client. Returns `true` if the online peer snapshot changed.
@@ -96,7 +150,14 @@ impl WorkspacePeers {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
             if !frame.enabled {
                 let before = st.peers.len();
+                let removed_ids: Vec<String> = st.peers.iter().filter(|(_, p)| p.client.id == client.id).map(|(id, _)| id.clone()).collect();
                 st.peers.retain(|_, p| p.client.id != client.id);
+                for id in removed_ids {
+                    st.known_peers.remove(&id);
+                    st.local_mcp_read_only.retain(|(pid, _), _| pid != &id);
+                }
+                st.known_peers.remove(&peer_id);
+                st.local_mcp_read_only.retain(|(pid, _), _| pid != &peer_id);
                 let dropped = drain_client_waits(&mut st, client.id);
                 (st.peers.len() != before, dropped, "the desktop workspace peer disabled local workspace hosting")
             } else {
@@ -120,13 +181,23 @@ impl WorkspacePeers {
                     if old.client.id != client.id { Some(old.client.id) } else { None }
                 });
                 let changed = st.peers.get(&peer_id).map(|p| p.info != next || p.client.id != client.id).unwrap_or(true);
+                st.local_mcp_read_only.retain(|(pid, _), _| pid != &peer_id);
+                for srv in &next.mcp_servers {
+                    let sid = sanitize_mcp_segment(&srv.id);
+                    for t in srv.tools.as_deref().unwrap_or(&[]) {
+                        if !t.name.is_empty() {
+                            st.local_mcp_read_only.insert((peer_id.clone(), format!("{}__{}", sid, t.name)), t.read_only.unwrap_or(false));
+                        }
+                    }
+                }
+                st.known_peers.insert(peer_id.clone(), next.clone());
                 st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
                 let dropped = displaced_client.map(|old_id| drain_client_waits(&mut st, old_id)).unwrap_or_default();
                 (changed, dropped, "the desktop workspace peer reconnected")
             }
         };
-        for tx in dropped {
-            tx.resolve(Err(reason.into()));
+        for (pid, tx) in dropped {
+            tx.resolve(Err(PeerCallError::Offline { peer_id: pid, detail: reason.into() }));
         }
         changed
     }
@@ -137,12 +208,18 @@ impl WorkspacePeers {
         let (changed, dropped) = {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
             let before = st.peers.len();
+            let gone: Vec<String> = st.peers.iter().filter(|(_, p)| p.client.id == client_id).map(|(id, _)| id.clone()).collect();
+            for id in &gone {
+                if let Some(cached) = st.known_peers.get_mut(id) {
+                    cached.online = false;
+                }
+            }
             st.peers.retain(|_, p| p.client.id != client_id);
             let dropped = drain_client_waits(&mut st, client_id);
             (st.peers.len() != before, dropped)
         };
-        for tx in dropped {
-            tx.resolve(Err("the desktop workspace peer disconnected".into()));
+        for (pid, tx) in dropped {
+            tx.resolve(Err(PeerCallError::Offline { peer_id: pid, detail: "the desktop workspace peer disconnected".into() }));
         }
         changed
     }
@@ -163,7 +240,7 @@ impl WorkspacePeers {
                 Some(ref raw) if !raw.is_empty() => match json::parse(raw) {
                     Ok(v) => v,
                     Err(e) => {
-                        wait.tx.resolve(Err(format!("workspace peer returned invalid JSON: {}", e)));
+                        wait.tx.resolve(Err(PeerCallError::Other(format!("workspace peer returned invalid JSON: {}", e))));
                         return;
                     }
                 },
@@ -172,7 +249,7 @@ impl WorkspacePeers {
             wait.tx.resolve(Ok(val));
         } else {
             let msg = frame.error.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| "workspace peer returned an error".into());
-            wait.tx.resolve(Err(msg));
+            wait.tx.resolve(Err(PeerCallError::Other(msg)));
         }
     }
 
@@ -188,21 +265,77 @@ impl WorkspacePeers {
         self.st.lock().unwrap_or_else(|p| p.into_inner()).peers.get(peer_id).map(|p| p.info.clone())
     }
 
+    /// Online peer summary, falling back to the last known summary if the peer temporarily disconnected.
+    pub fn peer_or_cached(&self, peer_id: &str) -> Option<WorkspacePeerSummary> {
+        let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        st.peers.get(peer_id).map(|p| p.info.clone())
+            .or_else(|| st.known_peers.get(peer_id).cloned())
+    }
+
+    pub fn set_local_mcp_read_only(&self, peer_id: &str, prefixed_tool: &str, read_only: bool) {
+        self.st.lock().unwrap_or_else(|p| p.into_inner())
+            .local_mcp_read_only.insert((peer_id.to_string(), prefixed_tool.to_string()), read_only);
+    }
+
+    pub fn is_local_mcp_read_only(&self, peer_id: &str, prefixed_tool: &str) -> bool {
+        self.st.lock().unwrap_or_else(|p| p.into_inner())
+            .local_mcp_read_only.get(&(peer_id.to_string(), prefixed_tool.to_string())).copied().unwrap_or(false)
+    }
+
+    pub fn is_known_local_mcp_tool(&self, peer_id: &str, prefixed_tool: &str) -> bool {
+        self.st.lock().unwrap_or_else(|p| p.into_inner())
+            .local_mcp_read_only.contains_key(&(peer_id.to_string(), prefixed_tool.to_string()))
+    }
+
+    /// Exact Claude `permissions.allow` rules for `local_mcp` tools marked `readOnlyHint: true` on `ws`'s peer.
+    /// Never emits a wildcard (and skips any tool name containing `*` or `?`), so mutating local MCP tools always go
+    /// through Claude's Auto mode classifier and the bridge gate.
+    pub fn read_only_local_mcp_allow_rules(&self, ws: &SessionWorkspaceRef) -> Vec<String> {
+        let Some(peer) = self.peer_or_cached(&ws.peer_id) else { return vec![] };
+        let servers = filter_mcp_servers(&peer.mcp_servers, ws.mcp_servers.as_deref());
+        let mut rules = Vec::new();
+        for srv in servers {
+            let sid = sanitize_mcp_segment(&srv.id);
+            for t in srv.tools.unwrap_or_default() {
+                if t.read_only == Some(true) && !t.name.is_empty() && !t.name.contains('*') && !t.name.contains('?') {
+                    rules.push(format!("mcp__{}__{}__{}", LOCAL_MCP_SERVER, sid, t.name));
+                }
+            }
+        }
+        rules.sort();
+        rules.dedup();
+        rules
+    }
+
     /// Wire push frame for broadcasting peer changes.
     pub fn push_frame(&self) -> Value {
         protocol::push("workspaces", &WorkspacesPush { peers: self.peers() })
     }
 
-    /// Persist a conversation's desktop workspace binding.
+    /// Persist a conversation's desktop workspace binding atomically.
+    /// Acquires `saving` BEFORE snapshotting `st` (BR R2) so two concurrent bindings can never write an older
+    /// snapshot over a newer one, while still dropping `st` before any disk I/O.
     pub fn bind_session(&self, session_id: &str, binding: SessionWorkspaceRef) {
         if session_id.is_empty() { return; }
-        let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
-        st.sessions.retain(|(sid, _)| sid != session_id);
-        st.sessions.push_back((session_id.to_string(), binding));
-        while st.sessions.len() > MAX_REMEMBERED_SESSIONS {
-            st.sessions.pop_front();
+        let _one = self.saving.lock().unwrap_or_else(|p| p.into_inner());
+        let snapshot = {
+            let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            st.sessions.retain(|(sid, _)| sid != session_id);
+            st.sessions.push_back((session_id.to_string(), binding));
+            while st.sessions.len() > MAX_REMEMBERED_SESSIONS {
+                st.sessions.pop_front();
+            }
+            self.state_file.as_ref().map(|_| {
+                let mut sessions = Value::object();
+                for (sid, b) in &st.sessions {
+                    sessions.set(sid.clone(), protocol::to_value(b));
+                }
+                obj! { "sessions" => sessions }.to_json_pretty() + "\n"
+            })
+        };
+        if let Some(text) = snapshot {
+            self.write_snapshot_locked(&text);
         }
-        self.save_locked(&st);
     }
 
     pub fn session_workspace(&self, session_id: &str) -> Option<SessionWorkspaceRef> {
@@ -233,20 +366,21 @@ impl WorkspacePeers {
         }
     }
 
-    fn save_locked(&self, st: &State) {
+    fn write_snapshot_locked(&self, text: &str) {
         let Some(ref file) = self.state_file else { return };
-        let mut sessions = Value::object();
-        for (sid, b) in &st.sessions {
-            sessions.set(sid.clone(), protocol::to_value(b));
-        }
         if let Some(dir) = std::path::Path::new(file).parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = crate::config::write_private(file, &(obj! { "sessions" => sessions }.to_json_pretty() + "\n"));
+        let tmp = format!("{}.{}.tmp", file, crate::crypto::random_hex(4));
+        if crate::config::write_private(&tmp, text).is_ok() {
+            if std::fs::rename(&tmp, file).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
     }
 
     /// Send a request over WebSocket to a connected desktop peer and await its response (with cancellation support).
-    pub fn call_peer(
+    pub fn call_peer_typed(
         self: &Arc<Self>,
         peer_id: &str,
         kind: WorkspaceRequestKind,
@@ -254,39 +388,33 @@ impl WorkspacePeers {
         payload: Value,
         timeout_ms: u64,
         cancel: Option<&Cancel>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, PeerCallError> {
         if cancel.is_some_and(Cancel::is_cancelled) {
-            return Err("cancelled".into());
+            return Err(PeerCallError::Cancelled);
         }
-        let client = {
-            let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
-            st.peers.get(peer_id).map(|p| p.client.clone())
-        };
-        let Some(client) = client else {
-            return Err(format!(
-                "workspace peer '{}' is offline — open Leash on that computer with Local Workspace enabled",
-                peer_id
-            ));
-        };
         let req_id = format!("ws-{}", crate::crypto::uuid());
-        let tx: Deferred<Result<Value, String>> = Deferred::new();
-        {
+        let tx: Deferred<Result<Value, PeerCallError>> = Deferred::new();
+        // Look up peer and register the waiter under ONE lock so a disconnect cannot slip in between (BR S6).
+        let client = {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
-            st.waits.insert(req_id.clone(), PendingCall { client_id: client.id, tx: tx.clone() });
+            let Some(peer) = st.peers.get(peer_id) else {
+                return Err(PeerCallError::Offline {
+                    peer_id: peer_id.to_string(),
+                    detail: format!(
+                        "workspace peer '{}' is offline — open Leash on that computer with Local Workspace enabled",
+                        peer_id
+                    ),
+                });
+            };
+            let client = peer.client.clone();
+            st.waits.insert(req_id.clone(), PendingCall { client_id: client.id, peer_id: peer_id.to_string(), tx: tx.clone() });
+            client
+        };
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            self.st.lock().unwrap_or_else(|p| p.into_inner()).waits.remove(&req_id);
+            return Err(PeerCallError::Cancelled);
         }
-        if let Some(c) = cancel {
-            let peers_weak = Arc::downgrade(self);
-            let req_id_c = req_id.clone();
-            let client_c = client.clone();
-            let tx_c = tx.clone();
-            c.on_cancel(move || {
-                if let Some(p) = peers_weak.upgrade() {
-                    p.st.lock().unwrap_or_else(|e| e.into_inner()).waits.remove(&req_id_c);
-                }
-                client_c.send(protocol::push("workspace_cancel", &WorkspaceCancelPush { id: req_id_c }));
-                tx_c.resolve(Err("cancelled".into()));
-            });
-        }
+        // Send workspace_request BEFORE registering cancel handler so workspace_cancel can never overtake it (BR S6).
         client.send(protocol::push(
             "workspace_request",
             &WorkspaceRequestPush {
@@ -297,14 +425,41 @@ impl WorkspacePeers {
                 timeout_ms,
             },
         ));
+        if let Some(c) = cancel {
+            let peers_weak = Arc::downgrade(self);
+            let req_id_c = req_id.clone();
+            let client_c = client.clone();
+            let tx_c = tx.clone();
+            c.on_cancel(move || {
+                let removed = peers_weak.upgrade()
+                    .and_then(|p| p.st.lock().unwrap_or_else(|e| e.into_inner()).waits.remove(&req_id_c))
+                    .is_some();
+                if removed {
+                    client_c.send(protocol::push("workspace_cancel", &WorkspaceCancelPush { id: req_id_c }));
+                }
+                tx_c.resolve(Err(PeerCallError::Cancelled));
+            });
+        }
         match tx.wait_timeout(timeout_ms) {
             Some(r) => r,
             None => {
                 self.st.lock().unwrap_or_else(|p| p.into_inner()).waits.remove(&req_id);
                 client.send(protocol::push("workspace_cancel", &WorkspaceCancelPush { id: req_id }));
-                Err(format!("workspace peer '{}' timed out after {}s", peer_id, (timeout_ms / 1000).max(1)))
+                Err(PeerCallError::TimedOut { peer_id: peer_id.to_string(), timeout_secs: (timeout_ms / 1000).max(1) })
             }
         }
+    }
+
+    pub fn call_peer(
+        self: &Arc<Self>,
+        peer_id: &str,
+        kind: WorkspaceRequestKind,
+        root: Option<&str>,
+        payload: Value,
+        timeout_ms: u64,
+        cancel: Option<&Cancel>,
+    ) -> Result<Value, String> {
+        self.call_peer_typed(peer_id, kind, root, payload, timeout_ms, cancel).map_err(|e| e.to_string())
     }
 }
 
@@ -352,9 +507,9 @@ pub fn peer_workspace_instructions(
     let mut s = format!(
         "This conversation is attached to the user's local desktop workspace on \"{}\" ({}) at root directory `{}`.\n\
          All project files, git repositories, builds, and tests live on that computer — NOT on the bridge/container host.\n\
-         Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) for file operations and commands. \
+         Always use the `{}` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) for file operations and commands. \
          Paths are resolved relative to `{}` (or absolute paths within it). Do not attempt to access the bridge host's local filesystem for project files.",
-        peer_name, platform, root, root
+        peer_name, platform, root, super::WORKSPACE_SERVER, root
     );
     if !skills.is_empty() {
         s.push_str("\n\nAvailable local Skills on this desktop (call `ReadSkill` with the skill `name` to load full instructions when relevant):");
@@ -368,13 +523,11 @@ pub fn peer_workspace_instructions(
 /// Extension `"local_mcp"` exposing MCP servers running locally on the conversation's bound desktop peer.
 pub struct LocalMcpExtension {
     peers: Arc<WorkspacePeers>,
-    /// Cached readOnlyHint per `(peer_id, prefixed_tool_name)` from the latest `tools/list`.
-    read_only_cache: Mutex<HashMap<(String, String), bool>>,
 }
 
 impl LocalMcpExtension {
     pub fn new(peers: Arc<WorkspacePeers>) -> Self {
-        LocalMcpExtension { peers, read_only_cache: Mutex::new(HashMap::new()) }
+        LocalMcpExtension { peers }
     }
 
     fn allowed_servers(binding: &Value) -> Option<Vec<String>> {
@@ -382,22 +535,18 @@ impl LocalMcpExtension {
         Some(arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
     }
 
-    fn sanitize_segment(s: &str) -> String {
-        let out: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-        if out.is_empty() { "server".into() } else { out }
-    }
+    fn sanitize_segment(s: &str) -> String { sanitize_mcp_segment(s) }
 
     fn fallback_tools(&self, peer_id: &str, allow: Option<&[String]>) -> Vec<Value> {
-        let Some(peer) = self.peers.peer(peer_id) else { return vec![] };
+        let Some(peer) = self.peers.peer_or_cached(peer_id) else { return vec![] };
         let servers = filter_mcp_servers(&peer.mcp_servers, allow);
         let mut out = Vec::new();
-        let mut cache = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner());
         for srv in servers {
             let sid = Self::sanitize_segment(&srv.id);
             for t in srv.tools.unwrap_or_default() {
                 let prefixed = format!("{}__{}", sid, t.name);
                 let ro = t.read_only.unwrap_or(false);
-                cache.insert((peer_id.to_string(), prefixed.clone()), ro);
+                self.peers.set_local_mcp_read_only(peer_id, &prefixed, ro);
                 let desc = match t.description {
                     Some(d) if !d.is_empty() => format!("[Local MCP: {}] {}", srv.name, d),
                     _ => format!("[Local MCP: {}]", srv.name),
@@ -452,12 +601,11 @@ impl Extension for LocalMcpExtension {
 
     fn attach(&self, cx: &AttachCtx) -> Result<Value, String> {
         let Some(ws) = cx.workspace else { return Ok(Value::Null) };
-        if let Some(ref allow) = ws.mcp_servers {
-            if allow.is_empty() { return Ok(Value::Null); }
+        if let Some(ref allow) = ws.mcp_servers && allow.is_empty() {
+            return Ok(Value::Null);
         }
-        let Some(peer) = self.peers.peer(&ws.peer_id) else { return Ok(Value::Null) };
-        let active = filter_mcp_servers(&peer.mcp_servers, ws.mcp_servers.as_deref());
-        if active.is_empty() { return Ok(Value::Null); }
+        // Attach whenever a workspace is bound (even if the desktop peer is temporarily offline at creation time)
+        // so local_mcp is not permanently missing from the conversation once the desktop reconnects (BR S9).
         let mut b = obj! {
             "peerId" => ws.peer_id.as_str(),
             "root" => ws.root.as_str(),
@@ -472,7 +620,7 @@ impl Extension for LocalMcpExtension {
         let peer_id = binding.get("peerId").str_or_empty();
         if peer_id.is_empty() { return Ok(None); }
         let allow = Self::allowed_servers(binding);
-        let Some(peer) = self.peers.peer(peer_id) else { return Ok(None) };
+        let Some(peer) = self.peers.peer_or_cached(peer_id) else { return Ok(None) };
         let servers = filter_mcp_servers(&peer.mcp_servers, allow.as_deref());
         if servers.is_empty() { return Ok(None); }
         let names: Vec<String> = servers.iter().map(|s| format!("{} (`{}__*`)", s.name, Self::sanitize_segment(&s.id))).collect();
@@ -497,7 +645,6 @@ impl Extension for LocalMcpExtension {
             return Ok(self.fallback_tools(peer_id, allow.as_deref()));
         };
         let mut out = Vec::new();
-        let mut cache = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner());
         for entry in resp.get("tools").items() {
             let server_id = entry.get("serverId").str_or_empty();
             let server_name = entry.get("serverName").as_str().unwrap_or(server_id);
@@ -509,7 +656,7 @@ impl Extension for LocalMcpExtension {
                 format!("{}__{}", Self::sanitize_segment(server_id), raw_name)
             };
             let ro = tool.get("annotations").get("readOnlyHint").as_bool().unwrap_or(false);
-            cache.insert((peer_id.to_string(), prefixed.clone()), ro);
+            self.peers.set_local_mcp_read_only(peer_id, &prefixed, ro);
             let mut t = tool.clone();
             t.set("name", prefixed);
             let desc = tool.get("description").as_str().unwrap_or("");
@@ -527,7 +674,6 @@ impl Extension for LocalMcpExtension {
             out.push(t);
         }
         if out.is_empty() {
-            drop(cache);
             return Ok(self.fallback_tools(peer_id, allow.as_deref()));
         }
         Ok(out)
@@ -542,8 +688,7 @@ impl Extension for LocalMcpExtension {
         let Some((server_id, tool_name)) = tool.split_once("__") else {
             return Err(format!("invalid local MCP tool name: {}", tool));
         };
-        let is_read_only = self.read_only_cache.lock().unwrap_or_else(|p| p.into_inner())
-            .get(&(peer_id.to_string(), tool.to_string())).copied().unwrap_or(false);
+        let is_read_only = self.peers.is_local_mcp_read_only(peer_id, tool);
         if !is_read_only {
             let Some(permission) = cx.permission.clone() else {
                 return Err(format!("{} was not run: no approval gate wired for this conversation", tool));
@@ -796,5 +941,137 @@ mod tests {
             .unwrap_err();
         assert!(t1.elapsed() < std::time::Duration::from_secs(2), "takeover took too long: {:?}", t1.elapsed());
         assert!(err2.contains("reconnected"), "expected reconnected error, got {}", err2);
+    }
+
+    #[test]
+    fn call_peer_returns_typed_offline_and_timeout_rpc_problems_and_orders_cancel_after_request() {
+        let peers = WorkspacePeers::new(None);
+        // Offline peer returns CallFailure::WorkspaceOffline with its own error code -32060 (BR S7, R5).
+        let err = peers
+            .call_peer_typed("missing-pc", WorkspaceRequestKind::Browse, Some("/app"), obj! {}, 1000, None)
+            .unwrap_err()
+            .into_rpc_error();
+        assert_eq!(err.code, -32060);
+        assert_eq!(err.problem.as_ref().map(|p| p.kind), Some(CallFailure::WorkspaceOffline));
+
+        // Connected peer that never answers returns CallFailure::TimedOut (BR S7).
+        let inbox = Arc::new(Mutex::new(Vec::new()));
+        let c = fake_client(31, inbox.clone());
+        peers.announce(&c, announce_frame("win-1", "PC", true));
+        let err = peers
+            .call_peer_typed("win-1", WorkspaceRequestKind::Browse, Some("D:\\App"), obj! {}, 60, None)
+            .unwrap_err()
+            .into_rpc_error();
+        assert_eq!(err.problem.as_ref().map(|p| p.kind), Some(CallFailure::TimedOut));
+
+        // Pre-cancelled call sends neither workspace_request nor workspace_cancel (BR S6).
+        inbox.lock().unwrap().clear();
+        let pre = Cancel::new();
+        pre.cancel();
+        let err = peers
+            .call_peer_typed("win-1", WorkspaceRequestKind::Browse, Some("D:\\App"), obj! {}, 1000, Some(&pre))
+            .unwrap_err();
+        assert_eq!(err, PeerCallError::Cancelled);
+        assert!(inbox.lock().unwrap().is_empty(), "pre-cancelled call must not send any frame: {:?}", inbox.lock().unwrap());
+
+        // Mid-flight cancel always sends workspace_request BEFORE workspace_cancel (BR S6).
+        let cancel = Cancel::new();
+        let c_bg = cancel.clone();
+        crate::rt::spawn("mid-cancel", move || {
+            crate::rt::sleep_ms(30);
+            c_bg.cancel();
+        });
+        let err = peers
+            .call_peer_typed("win-1", WorkspaceRequestKind::WorkspaceTool, Some("D:\\App"), obj! { "tool" => "slow" }, 5000, Some(&cancel))
+            .unwrap_err();
+        assert_eq!(err, PeerCallError::Cancelled);
+        let ops: Vec<String> = inbox.lock().unwrap().iter().map(|m| m.get("op").str_or_empty().to_string()).collect();
+        assert_eq!(ops, vec!["workspace_request".to_string(), "workspace_cancel".to_string()]);
+    }
+
+    #[test]
+    fn local_mcp_attaches_when_peer_is_offline_and_retains_cached_summary_across_disconnect() {
+        let peers = WorkspacePeers::new(None);
+        let mcp_ext = LocalMcpExtension::new(peers.clone());
+        let ws_ref = SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("PC".into()), root: "D:\\App".into(),
+            mcp_servers: None, skills: None,
+        };
+        let cx = AttachCtx {
+            agent_id: "claude", agent_label: "Claude Code", cwd: "/home/claude",
+            thread: false, project: None, client_id: None, forked_from: None, workspace: Some(&ws_ref),
+        };
+        // Even while peer is completely offline, local_mcp still attaches (BR S9).
+        let binding = mcp_ext.attach(&cx).unwrap();
+        assert_eq!(binding.get("peerId").as_str(), Some("win-1"));
+
+        // Explicit empty mcp_servers allowlist still opts out cleanly.
+        let empty_ref = SessionWorkspaceRef { mcp_servers: Some(vec![]), ..ws_ref.clone() };
+        let empty_cx = AttachCtx { workspace: Some(&empty_ref), ..cx };
+        assert!(mcp_ext.attach(&empty_cx).unwrap().is_null());
+
+        // After the peer announces and then disconnects, cached summary still supplies fallback tools and instructions.
+        let c = fake_client(41, Arc::new(Mutex::new(Vec::new())));
+        peers.announce(&c, announce_frame("win-1", "PC-14900K", true));
+        assert!(peers.on_disconnect(41));
+        assert!(peers.peer("win-1").is_none());
+        let cached_tools = mcp_ext.tools(&binding).unwrap();
+        assert!(cached_tools.iter().any(|t| t.get("name").as_str() == Some("db__query")), "cached fallback tools missing: {:?}", cached_tools);
+        let instr = mcp_ext.instructions(&binding).unwrap().unwrap();
+        assert!(instr.contains("PC-14900K"), "{}", instr);
+    }
+
+    #[test]
+    fn unreadable_workspace_sessions_file_is_kept_aside_and_saves_are_atomic() {
+        let tmp = std::env::temp_dir().join(format!("leash-ws-bad-{}", crate::crypto::uuid()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("workspace-sessions.json");
+        std::fs::write(&file, "{not valid json").unwrap();
+
+        let peers = WorkspacePeers::new(Some(&tmp.to_string_lossy()));
+        let ws_ref = SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("PC".into()), root: "D:\\App".into(),
+            mcp_servers: None, skills: None,
+        };
+        peers.bind_session("s-new", ws_ref.clone());
+
+        let entries: Vec<String> = std::fs::read_dir(&tmp).unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        assert!(entries.iter().any(|n| n.starts_with("workspace-sessions.json.unreadable-")), "bad file must be kept aside: {:?}", entries);
+        assert!(!entries.iter().any(|n| n.ends_with(".tmp")), "no temp file left behind: {:?}", entries);
+        let reloaded = WorkspacePeers::new(Some(&tmp.to_string_lossy()));
+        assert_eq!(reloaded.session_workspace("s-new"), Some(ws_ref));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn concurrent_bind_session_preserves_both_bindings_on_disk() {
+        let tmp = std::env::temp_dir().join(format!("leash-ws-race-{}", crate::crypto::uuid()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let dir = tmp.to_string_lossy().into_owned();
+        let peers = WorkspacePeers::new(Some(&dir));
+        let mk = |root: &str| SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("PC".into()), root: root.into(),
+            mcp_servers: None, skills: None,
+        };
+        for round in 0..20 {
+            let sid_a = format!("s-a-{}", round);
+            let sid_b = format!("s-b-{}", round);
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let (p1, b1, sa) = (peers.clone(), barrier.clone(), sid_a.clone());
+            let (p2, b2, sb) = (peers.clone(), barrier.clone(), sid_b.clone());
+            let wa = mk(&format!("D:\\A\\{}", round));
+            let wb = mk(&format!("D:\\B\\{}", round));
+            let (wa2, wb2) = (wa.clone(), wb.clone());
+            let t1 = std::thread::spawn(move || { b1.wait(); p1.bind_session(&sa, wa2); });
+            let t2 = std::thread::spawn(move || { b2.wait(); p2.bind_session(&sb, wb2); });
+            t1.join().unwrap();
+            t2.join().unwrap();
+            let reloaded = WorkspacePeers::new(Some(&dir));
+            assert_eq!(reloaded.session_workspace(&sid_a), Some(wa), "round {} lost sid_a", round);
+            assert_eq!(reloaded.session_workspace(&sid_b), Some(wb), "round {} lost sid_b", round);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

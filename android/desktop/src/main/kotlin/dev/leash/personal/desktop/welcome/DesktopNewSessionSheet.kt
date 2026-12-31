@@ -48,7 +48,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
-import dev.leash.personal.core.protocol.SessionWorkspaceRef
+import dev.leash.personal.core.WorkspacePick
+import dev.leash.personal.core.permits
+import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import dev.leash.personal.core.toProblem
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
@@ -70,6 +72,8 @@ import dev.leash.personal.desktop.res.newsession_subtitle
 import dev.leash.personal.desktop.res.newsession_title
 import dev.leash.personal.desktop.res.ws_choose_folder
 import dev.leash.personal.desktop.res.ws_no_recent_local_hint
+import dev.leash.personal.desktop.res.ws_not_permitted
+import dev.leash.personal.desktop.res.ws_peer_offline
 import dev.leash.personal.desktop.settings.pickLocalDirectory
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
@@ -101,8 +105,9 @@ import org.jetbrains.compose.resources.stringResource
 fun DesktopNewSessionSheet(visible: Boolean, onCreated: (String) -> Unit, onDismiss: () -> Unit) {
     var browsing by remember { mutableStateOf<BrowseRequest?>(null) }
     var picked by remember { mutableStateOf<String?>(null) }
+    var broadAsk by remember { mutableStateOf<BroadFolderAsk?>(null) }
     DesktopSheet(visible, onDismiss, maxWidth = 564.dp) {
-        NewSessionContent(onCreated, onDismiss, onBrowse = { browsing = it }, browsedFolder = picked, onBrowsedTaken = { picked = null })
+        NewSessionContent(onCreated, onDismiss, onBrowse = { browsing = it }, onBroadFolder = { broadAsk = it }, browsedFolder = picked, onBrowsedTaken = { picked = null })
     }
     val req = browsing
     DesktopFolderBrowserSheet(
@@ -112,6 +117,7 @@ fun DesktopNewSessionSheet(visible: Boolean, onCreated: (String) -> Unit, onDism
         onPick = { picked = it },
         onDismiss = { browsing = null },
     )
+    DesktopBroadFolderDialog(broadAsk.takeIf { visible }) { broadAsk = null }
 }
 
 /** What the folder browser opens on. */
@@ -123,6 +129,7 @@ private fun NewSessionContent(
     onCreated: (String) -> Unit,
     onDismiss: () -> Unit,
     onBrowse: (BrowseRequest) -> Unit,
+    onBroadFolder: (BroadFolderAsk) -> Unit,
     browsedFolder: String?,
     onBrowsedTaken: () -> Unit,
 ) {
@@ -141,14 +148,14 @@ private fun NewSessionContent(
             if (localWs.config.enabled && onlinePeers.any { it.peerId == localPeerId }) localPeerId else null,
         )
     }
-    val activePeer = selectedPeerId?.let { id -> onlinePeers.firstOrNull { it.peerId == id } }
+    var lastPeer by remember { mutableStateOf<WorkspacePeerSummary?>(null) }
+    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer) { WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer) }
+    LaunchedEffect(pick) { if (pick.online) lastPeer = pick.peer }
+    val activePeer = pick.peer
     val isLocalThisComputer = activePeer?.peerId == localPeerId
-    var selectedMcpIds by remember(activePeer?.peerId, activePeer?.mcpServers) {
-        mutableStateOf(activePeer?.mcpServers?.filter { it.error == null }?.mapTo(HashSet()) { it.id } ?: emptySet())
-    }
-    var selectedSkillNames by remember(activePeer?.peerId, activePeer?.skills) {
-        mutableStateOf(activePeer?.skills?.mapTo(HashSet()) { it.name } ?: emptySet())
-    }
+    // What the user switched off, per computer: a fresh announcement of the same one must not switch it on again.
+    var mcpOff by remember(selectedPeerId) { mutableStateOf(emptySet<String>()) }
+    var skillsOff by remember(selectedPeerId) { mutableStateOf(emptySet<String>()) }
 
     val agentIds = if (state.agents.isEmpty()) listOf("agy") else state.agents.map { it.id }
     var agent by remember { mutableStateOf(state.lastNewAgent.takeIf { it in agentIds } ?: agentIds.first()) }
@@ -160,6 +167,7 @@ private fun NewSessionContent(
     val listFocus = remember { FocusRequester() }
     var fieldFocused by remember { mutableStateOf(false) }
 
+    val peerChoices = pick.choices(state.workspacePeers)
     val recent = remember(state.sessions, agent, activePeer) {
         if (activePeer != null) {
             (state.recentLocalFolders(activePeer.peerId) + activePeer.roots).distinct()
@@ -174,7 +182,8 @@ private fun NewSessionContent(
 
     val activeHome = activePeer?.home ?: state.home(agent)
     val resolvedPath = selectedFolder?.takeIf { folderPath == displayPath(it) } ?: FolderPaths.expandHome(folderPath, activeHome)
-    val canStart = resolvedPath.isNotEmpty() && ready && creating == null
+    val canStart = resolvedPath.isNotEmpty() && ready && creating == null && !pick.blocked
+    val notPermitted = activePeer != null && !isLocalThisComputer && pick.online && !activePeer.permits(resolvedPath)
     // one height across agents, so switching never resizes the sheet; short only when no agent has any
     val wellHeight = if (agentIds.any { state.recentFolders(it).isNotEmpty() } || recent.isNotEmpty()) 216.dp else 140.dp
 
@@ -185,13 +194,14 @@ private fun NewSessionContent(
     }
     fun resetFolder(st: AppState, a: String) {
         val list = if (activePeer != null) (st.recentLocalFolders(activePeer.peerId) + activePeer.roots).distinct() else st.recentFolders(a)
-        val first = list.firstOrNull()
+        val first = if (isLocalThisComputer) localWs.config.proposal(list) else list.firstOrNull()
         if (first != null) {
             selectedFolder = first
             folderPath = displayPath(first)
         } else if (activePeer != null) {
+            // Which folder agents get on a desktop is the user's choice.
             selectedFolder = null
-            folderPath = displayPath(activePeer.roots.firstOrNull() ?: activePeer.home)
+            folderPath = ""
         } else {
             selectedFolder = null
             folderPath = st.home(a)?.let { st.shortPath(it, a) }.orEmpty()
@@ -220,21 +230,18 @@ private fun NewSessionContent(
         }
     }
     // Enter can arrive twice (the field and the sheet), so it checks creating first
-    fun start(folder: String? = null) {
-        if (creating != null || !ready) return
+    fun start(folder: String? = null, agreed: Boolean = false) {
+        if (creating != null || !ready || pick.blocked) return
         if (folder != null) choose(folder)
         val cwd = folder ?: resolvedPath
         if (cwd.isEmpty()) return
-        val a = agent
-        val wsRef = activePeer?.let { peer ->
-            SessionWorkspaceRef(
-                peerId = peer.peerId,
-                peerName = peer.name,
-                root = cwd,
-                mcpServers = selectedMcpIds.sorted(),
-                skills = selectedSkillNames.sorted(),
-            )
+        if (isLocalThisComputer && !agreed && localWs.config.needsConsent(cwd)) {
+            onBroadFolder(BroadFolderAsk(cwd) { start(cwd, agreed = true) })
+            return
         }
+        val a = agent
+        val wsRef = pick.ref(cwd, mcpOff, skillsOff)
+        if (isLocalThisComputer) shell.localWorkspace.rememberPickedRoot(cwd, agreed)
         creating = cwd
         error = null
         scope.launch {
@@ -297,19 +304,22 @@ private fun NewSessionContent(
                 }
             }
 
-            if (onlinePeers.isNotEmpty()) {
+            if (peerChoices.isNotEmpty()) {
                 DesktopNewSessionWorkspacePicker(
-                    peers = onlinePeers,
+                    peers = peerChoices,
                     localPeerId = localPeerId,
                     bridgeHostname = state.bridgeHostname,
                     selectedPeerId = selectedPeerId,
                     onSelectPeer = { selectedPeerId = it },
-                    selectedMcpIds = selectedMcpIds,
-                    onToggleMcp = { id -> selectedMcpIds = if (id in selectedMcpIds) selectedMcpIds - id else selectedMcpIds + id },
-                    selectedSkillNames = selectedSkillNames,
-                    onToggleSkill = { name -> selectedSkillNames = if (name in selectedSkillNames) selectedSkillNames - name else selectedSkillNames + name },
+                    selectedMcpIds = pick.mcpServers.mapTo(HashSet()) { it.id } - mcpOff,
+                    onToggleMcp = { id -> mcpOff = if (id in mcpOff) mcpOff - id else mcpOff + id },
+                    selectedSkillNames = activePeer?.skills.orEmpty().mapTo(HashSet()) { it.name } - skillsOff,
+                    onToggleSkill = { name -> skillsOff = if (name in skillsOff) skillsOff - name else skillsOff + name },
                     onOpenSettings = { shell.openSettings() },
                 )
+                AnimatedVisibility(pick.blocked) {
+                    SheetBanner(stringResource(Res.string.ws_peer_offline, activePeer?.name.orEmpty()), LeashIcons.warning, c.attention)
+                }
             }
 
             // Folder
@@ -341,6 +351,9 @@ private fun NewSessionContent(
                             runCatching { fieldFocus.requestFocus() }
                         }
                     }
+                }
+                AnimatedVisibility(notPermitted) {
+                    SheetBanner(stringResource(Res.string.ws_not_permitted, activePeer?.name.orEmpty()), LeashIcons.warning, c.attention)
                 }
             }
 

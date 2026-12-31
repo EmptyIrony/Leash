@@ -17,7 +17,9 @@ extension ChatView {
     /// The Mac's chat sits on a plain canvas (crisp text, no gradient or glow behind it); the iPhone's on space.
     @ViewBuilder var canvas: some View {
         #if os(macOS)
-        Theme.macCanvas.ignoresSafeArea()
+        if !transparentCanvas {
+            Theme.macCanvas.ignoresSafeArea()
+        }
         #else
         SpaceBackground(stars: false)
         #endif
@@ -405,9 +407,10 @@ extension ChatView {
         guard let cwd = store.cwd, !startingNew else { return }
         startingNew = true
         let agent = store.agent, here = store.sessionId
+        let workspace = model.workspace(of: here)
         Task {
             do {
-                let id = try await model.newSession(cwd: cwd, agent: agent)
+                let id = try await model.newSession(cwd: workspace?.root ?? cwd, agent: agent, workspace: workspace)
                 startingNew = false
                 Haptics.impact(.medium)
                 // only if the user is still here; a late answer must not pull them out of wherever they went

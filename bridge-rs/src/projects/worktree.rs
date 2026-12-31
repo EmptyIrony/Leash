@@ -9,6 +9,7 @@ use crate::hub::Hub;
 use crate::json::Value;
 use crate::protocol::*;
 use crate::rt;
+use std::sync::{Arc, Mutex};
 
 const GIT_TIMEOUT_MS: u64 = 120_000;
 
@@ -24,15 +25,21 @@ pub fn branch_name(title: &str, id: &str) -> String {
 }
 
 impl Projects {
+    pub(super) fn git_lock(&self, peer_id: Option<&str>) -> Arc<Mutex<()>> {
+        let mut locks = self.git_locks.lock().unwrap();
+        locks.entry(peer_id.map(String::from)).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+    }
+
     fn git(&self, h: &Hub, peer_id: Option<&str>, root: Option<&str>, args: &[&str]) -> RpcResult {
-        let _one = self.git.lock().unwrap();
+        let lock = self.git_lock(peer_id);
+        let _one = lock.lock().unwrap();
         if let Some(pid) = peer_id {
             let peers = self.workspace_peers.as_ref()
                 .ok_or_else(|| RpcError::internal("workspace peers not configured on this bridge"))?;
             let op = args.first().and_then(|s| s.strip_prefix("worktree-")).unwrap_or("");
             let rest: Vec<Value> = args.iter().skip(1).map(|a| Value::from(*a)).collect();
-            return peers.call_peer(pid, WorkspaceRequestKind::Worktree, root, obj! { "op" => op, "args" => rest }, GIT_TIMEOUT_MS, None)
-                .map_err(RpcError::internal);
+            return peers.call_peer_typed(pid, WorkspaceRequestKind::Worktree, root, obj! { "op" => op, "args" => rest }, GIT_TIMEOUT_MS, None)
+                .map_err(crate::workspace::PeerCallError::into_rpc_error);
         }
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         h.run_helper(&args, GIT_TIMEOUT_MS, Some(&h.helper_or_local()), None)

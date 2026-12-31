@@ -6,6 +6,7 @@ struct MacProjectPane: View {
     let project: Project
     let state: MacProjectsState
     let layout: MacProjectLayout
+    var drawsBackground = true
 
     private var stacked: Bool { layout.kind == .stacked }
     private var collapsed: Bool { stacked && state.paneMode == .collapsed }
@@ -23,7 +24,7 @@ struct MacProjectPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.macSunkenBg)
+        .background(drawsBackground ? Theme.macSunkenBg : Color.clear)
         .clipped()
     }
 

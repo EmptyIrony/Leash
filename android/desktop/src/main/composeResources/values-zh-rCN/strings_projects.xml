@@ -42,7 +42,7 @@
     <string name="proj_form_name">项目名称</string>
     <string name="proj_form_name_hint">例如：核心重构与测试</string>
     <string name="proj_form_color">颜色</string>
-    <string name="proj_form_agent">代理</string>
+    <string name="proj_form_agent">Agent</string>
     <string name="proj_form_folder">工作目录</string>
     <string name="proj_form_goal">第一句话</string>
     <string name="proj_form_goal_hint">想让大管家先做什么？</string>
@@ -54,4 +54,12 @@
     <string name="proj_form_folder_footer">对之后新派发的任务生效。</string>
     <string name="proj_local_footer">子任务和 git worktree 将在 %1$s 本机运行。</string>
     <string name="proj_close">关闭</string>
+    <string name="proj_archive_ask">归档“%1$s”？</string>
+    <string name="proj_archive_detail">正在跑的任务会停下，什么都不会删。</string>
+    <string name="proj_fresh_ask">给大管家换个新 session？</string>
+    <string name="proj_fresh_detail">当前对话到此为止。新 session 会带上备忘录和各任务的摘要。</string>
+    <string name="proj_fresh_confirm">换新 session</string>
+    <string name="proj_notes_conflict">你编辑的时候，大管家改了备忘录。</string>
+    <string name="proj_notes_take_theirs">用新版本</string>
+    <string name="proj_notes_keep_mine">保留我的编辑</string>
 </resources>

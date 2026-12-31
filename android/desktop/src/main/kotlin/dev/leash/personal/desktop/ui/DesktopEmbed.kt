@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.fileSession
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.embed_failed
@@ -37,13 +38,13 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * An agent's widget in a transcript (`<agent-embed>`): there is no web view in the desktop app, so the widget's HTML is
- * fetched from the agent's computer through the bridge, wrapped in the same host page as on the phone, and opened in the
+ * fetched through the bridge from the computer that has it, wrapped in the same host page as on the phone, and opened in the
  * default browser.
  */
 @Composable
 fun DesktopEmbedLink(src: String, modifier: Modifier = Modifier) {
     val model = LocalAppModel.current
-    val agent = LocalTranscript.current.agent
+    val transcript = LocalTranscript.current
     val dark = Leash.colors.dark
     val scope = rememberCoroutineScope()
     Row(
@@ -60,7 +61,11 @@ fun DesktopEmbedLink(src: String, modifier: Modifier = Modifier) {
                 scope.launch {
                     val ok = try {
                         val path = AgentEmbed.localPath(src)
-                        val (text, truncated, binary) = if (path != null) m.readFile(path, agent) else Triple(null, false, true)
+                        val (text, truncated, binary) = if (path != null) {
+                            m.readFile(path, transcript.agent, m.state.value.fileSession(path, transcript.sessionId))
+                        } else {
+                            Triple(null, false, true)
+                        }
                         if (text == null || truncated || binary) false else DesktopOpener.openUrl(writePage(src, EmbedHost.prepare(text, dark)).toURI().toString())
                     } catch (e: CancellationException) {
                         throw e

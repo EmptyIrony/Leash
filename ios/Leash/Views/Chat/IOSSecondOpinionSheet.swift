@@ -92,25 +92,27 @@ enum IOSSecondOpinion {
         )
     }
 
-    @MainActor static func resolveWorkspace(from store: ChatStore, for targetAgentId: String, in model: AppModel) -> (cwd: String, unmountedNote: String?) {
+    @MainActor static func resolveWorkspace(from store: ChatStore, for targetAgentId: String, in model: AppModel) -> (cwd: String, unmountedNote: String?, workspace: SessionWorkspaceRef?) {
+        // a conversation in a desktop's folder is reviewed right there, on that desktop
+        if let workspace = model.workspace(of: store.sessionId) { return (workspace.root, nil, workspace) }
         let raw = store.cwd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let targetHome = model.home(for: targetAgentId)?.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
         let isContainerCC = targetHome == "/config"
-        guard !raw.isEmpty, raw != "~" else { return (targetHome ?? "~", nil) }
+        guard !raw.isEmpty, raw != "~" else { return (targetHome ?? "~", nil, nil) }
 
         let short = model.shortPath(raw, agent: store.agent)
-        if short == "~" { return (targetHome ?? "~", nil) }
+        if short == "~" { return (targetHome ?? "~", nil, nil) }
         if short.hasPrefix("~/") {
             let rel = String(short.dropFirst(2))
             if isContainerCC {
                 let mounted = rel == "workspace" || rel.hasPrefix("workspace/") || rel == "Downloads" || rel.hasPrefix("Downloads/")
-                return mounted ? ("/config/\(rel)", nil) : ("/config", short)
+                return mounted ? ("/config/\(rel)", nil, nil) : ("/config", short, nil)
             }
-            if let targetHome, !targetHome.isEmpty { return ("\(targetHome)/\(rel)", nil) }
-            return (short, nil)
+            if let targetHome, !targetHome.isEmpty { return ("\(targetHome)/\(rel)", nil, nil) }
+            return (short, nil, nil)
         }
-        return isContainerCC ? ("/config", short) : (raw, nil)
+        return isContainerCC ? ("/config", short, nil) : (raw, nil, nil)
     }
 
     static func buildReviewPrompt(
@@ -356,7 +358,7 @@ struct IOSSecondOpinionSheet: View {
         launchTask?.cancel()
         launchTask = Task { @MainActor in
             do {
-                let newId = try await model.newSession(cwd: resolved.cwd, agent: peer.id)
+                let newId = try await model.newSession(cwd: resolved.cwd, agent: peer.id, workspace: resolved.workspace)
                 let reviewStore = model.store(for: newId)
                 guard !Task.isCancelled else { model.detach(reviewStore); return }
                 if !reviewStore.attached { await model.attach(reviewStore) }

@@ -36,7 +36,7 @@ const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const TOOL_KEYS: [&str; 7] = ["name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta"];
 const MAX_REMEMBERED: usize = 500;
 /// Names of the bridge's own servers.
-pub const RESERVED: [&str; 4] = ["team", "project", "workspace", "local_mcp"];
+pub const RESERVED: [&str; 4] = ["team", "project", crate::workspace::WORKSPACE_SERVER, crate::workspace::LOCAL_MCP_SERVER];
 
 /// What attach() learns about a conversation about to be created.
 pub struct AttachCtx<'a> { pub agent_id: &'a str, pub agent_label: &'a str, pub cwd: &'a str, pub thread: bool,
@@ -54,7 +54,7 @@ pub struct PermissionAsk {
     pub hub_id: String,
     pub agent_id: String,
     pub session_id: Option<String>,
-    /// What `allow_always` remembers for this conversation (e.g. `workspace:Write`).
+    /// What `allow_always` remembers for this conversation (e.g. `leash_workspace:Write`).
     pub tool_key: String,
     /// ACP `toolCall` metadata: title, kind, status, rawInput (already redacted and bounded by the caller).
     pub tool_call: Value,

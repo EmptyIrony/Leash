@@ -184,7 +184,7 @@ extension ProjectCoordinator {
 extension Project {
     var updatedDate: Date { Date(ms: updatedAt) }
     /// The folder's own name, for a chip.
-    var folderName: String { cwd.split(separator: "/").last.map(String.init) ?? cwd }
+    var folderName: String { WorkspacePath.name(cwd) }
     var hasWork: Bool { coordinator.running || tasks.contains(where: \.running) }
 
     /// Its tasks as a board shows them: by status, the latest change first; done ones last.

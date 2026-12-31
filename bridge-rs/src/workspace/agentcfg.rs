@@ -10,23 +10,30 @@ use crate::json::Value;
 use crate::platform::{self, Platform};
 
 /// The paragraph every agent gets (the reference appendix in docs/remote-workspace.md).
-pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `workspace` MCP server. Your local working directory is an isolated empty stub on the server and does NOT contain the user's files. Always use the `workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
+pub const PROMPT_APPENDIX: &str = "You are connected to the user's remote workspace via the `leash_workspace` MCP server. Your local working directory on the bridge host does NOT contain the user's remote workspace files. Always use the `leash_workspace` MCP tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`) to inspect and modify files or run commands in the user's workspace.";
 
 /// Claude Code's built-in tools that would act on the local machine instead of the remote workspace.
-pub const CLAUDE_CONFLICTING_TOOLS: [&str; 8] = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit"];
+pub const CLAUDE_CONFLICTING_TOOLS: [&str; 10] = [
+    "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "NotebookEdit", "PowerShell", "Monitor",
+];
 
 /// The `disallowedTools` list for a Claude Code session attached to a remote workspace.
 pub fn claude_disallowed_tools() -> Vec<String> { CLAUDE_CONFLICTING_TOOLS.iter().map(|s| s.to_string()).collect() }
 
-/// Claude Code's MCP permission rule for the remote workspace server: Claude does not ask for the `workspace` tools
-/// itself, because the bridge raises the native Leash approval card for the mutating ones (`Write`, `Edit`, `Bash`)
-/// and never asks for `Read`/`Glob`/`Grep`. Letting Claude ask too would show two cards for one tool call.
-pub const CLAUDE_WORKSPACE_ALLOW_RULE: &str = "mcp__workspace__*";
+/// Claude Code's MCP permission rules for the remote workspace server: allow only the read-only tools so Claude's
+/// own Auto mode classifier still evaluates mutating tools (`Write`, `Edit`, `Bash`).
+pub const CLAUDE_WORKSPACE_ALLOW_RULES: [&str; 4] = [
+    "mcp__leash_workspace__Read",
+    "mcp__leash_workspace__Glob",
+    "mcp__leash_workspace__Grep",
+    "mcp__leash_workspace__ReadSkill",
+];
 
-/// The Claude Code settings fragment (`{"disallowedTools": [...], "permissions": {"allow": ["mcp__workspace__*"]}}`),
-/// for a session's `_meta.claudeCode.options.settings`.
+/// The Claude Code settings fragment (`{"permissions": {"allow": ["mcp__leash_workspace__Read", ...]}}`),
+/// for a session's `_meta.claudeCode.options.settings`. (`disallowedTools` is an SDK option on
+/// `_meta.claudeCode.options`, not a settings key.)
 pub fn claude_settings_fragment() -> Value {
-    obj! { "disallowedTools" => claude_disallowed_tools(), "permissions" => obj! { "allow" => arr![CLAUDE_WORKSPACE_ALLOW_RULE] } }
+    obj! { "permissions" => obj! { "allow" => CLAUDE_WORKSPACE_ALLOW_RULES.iter().map(|s| Value::from(*s)).collect::<Vec<_>>() } }
 }
 
 /// The Antigravity custom agent fields for `--agent`: `excludeDefaultComponents: false` keeps Antigravity's own
@@ -48,7 +55,7 @@ pub fn antigravity_agent_markdown(name: &str) -> String {
 /// gets an explicit sentence to route file and shell work through `workspace` (with an empty stub as its local cwd).
 pub fn prompt_appendix_for(agent_id: &str) -> String {
     if agent_id.to_ascii_lowercase().contains("codex") {
-        format!("{} Do not use local file or shell tools for the project: run every file and shell operation through the `workspace` MCP tools instead.", PROMPT_APPENDIX)
+        format!("{} Do not use local file or shell tools for the project: run every file and shell operation through the `{}` MCP tools instead.", PROMPT_APPENDIX, WORKSPACE_SERVER)
     } else {
         PROMPT_APPENDIX.to_string()
     }
@@ -96,20 +103,24 @@ pub fn family_of(agent_id: &str, agent_label: &str, kind: &str, is_agy: bool) ->
 }
 
 /// `base` (a hub's config.json `sessionMeta`) with the remote-workspace `disallowedTools` merged into
-/// `claudeCode.options.settings`, keeping every other key (for example the `env` a `--code-mode` Claude entry carries).
+/// `claudeCode.options.disallowedTools` (SDK option, not `settings`) and read-only workspace allow rules merged into
+/// `claudeCode.options.settings.permissions.allow`, keeping every other key (for example the `env` a `--code-mode`
+/// Claude entry carries).
 pub fn claude_session_meta_with_workspace(base: Option<&Value>) -> Value {
     let mut out = match base { Some(v) if v.is_object() => v.clone(), _ => Value::object() };
     let mut cc = match out.get("claudeCode") { Value::Object(_) => out.get("claudeCode").clone(), _ => Value::object() };
     let mut opts = match cc.get("options") { Value::Object(_) => cc.get("options").clone(), _ => Value::object() };
-    let mut settings = match opts.get("settings") { Value::Object(_) => opts.get("settings").clone(), _ => Value::object() };
-    let mut tools: Vec<Value> = settings.get("disallowedTools").items().iter().filter_map(|v| v.as_str().map(Value::from)).collect();
+    let mut tools: Vec<Value> = opts.get("disallowedTools").items().iter().filter_map(|v| v.as_str().map(Value::from)).collect();
     for t in claude_disallowed_tools() {
         if !tools.iter().any(|v| v.as_str() == Some(t.as_str())) { tools.push(Value::from(t)); }
     }
-    settings.set("disallowedTools", Value::Array(tools));
+    opts.set("disallowedTools", Value::Array(tools));
+    let mut settings = match opts.get("settings") { Value::Object(_) => opts.get("settings").clone(), _ => Value::object() };
     let mut perms = match settings.get("permissions") { Value::Object(_) => settings.get("permissions").clone(), _ => Value::object() };
     let mut allow: Vec<Value> = perms.get("allow").items().to_vec();
-    if !allow.iter().any(|v| v.as_str() == Some(CLAUDE_WORKSPACE_ALLOW_RULE)) { allow.push(Value::from(CLAUDE_WORKSPACE_ALLOW_RULE)); }
+    for rule in CLAUDE_WORKSPACE_ALLOW_RULES {
+        if !allow.iter().any(|v| v.as_str() == Some(rule)) { allow.push(Value::from(rule)); }
+    }
     perms.set("allow", Value::Array(allow));
     settings.set("permissions", perms);
     opts.set("settings", settings);

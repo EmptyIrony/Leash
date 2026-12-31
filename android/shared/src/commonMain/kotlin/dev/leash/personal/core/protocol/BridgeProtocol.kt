@@ -1104,7 +1104,7 @@ data class WorkspacePeerSummary (
     val platform: WorkspacePeerPlatform,
     /// Home folder on the peer computer (for `~` shortening).
     val home: String,
-    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    /// Allowed root directories on the peer computer; empty means no directory is permitted.
     val roots: List<String>,
     val mcpServers: List<WorkspaceMcpServerInfo>,
     val skills: List<WorkspaceSkillInfo>,
@@ -1386,6 +1386,9 @@ enum class CallFailure(val string: String) {
     /// changed.
     @SerialName("mergeConflict")
     MergeConflict("mergeConflict"),
+    /// Desktop workspace peer is offline or disconnected.
+    @SerialName("workspaceOffline")
+    WorkspaceOffline("workspaceOffline"),
 }
 
 /// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
@@ -1424,6 +1427,9 @@ enum class AgentFeature(val string: String) {
     /// Use an MCP server Leash serves (Phone Use).
     @SerialName("phoneUse")
     PhoneUse("phoneUse"),
+    /// Attach a remote or desktop workspace via MCP.
+    @SerialName("workspace")
+    Workspace("workspace"),
 }
 
 /// Why the agent would not rewind (`rewindRefused`).

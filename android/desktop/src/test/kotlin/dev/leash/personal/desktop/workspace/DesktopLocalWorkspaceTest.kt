@@ -18,7 +18,9 @@ class DesktopLocalWorkspaceTest {
 
     @Test
     fun executorEnforcesPathConfinementAndRunsWorkspaceTools() {
-        val root = Files.createTempDirectory("leash-desk-ws-").toFile()
+        val home = Files.createTempDirectory("leash-desk-ws-").toFile()
+        val root = File(home, "project").apply { mkdirs() }
+        File(home, "secret.txt").writeText("not yours")
         try {
             val executor = DesktopLocalWorkspaceExecutor()
             val mcp = DesktopLocalMcpManager()
@@ -74,7 +76,7 @@ class DesktopLocalWorkspaceTest {
                     id = "r4",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Read","arguments":{"path":"../../etc/passwd"}}""",
+                    payload = """{"tool":"Read","arguments":{"path":"../secret.txt"}}""",
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -99,7 +101,7 @@ class DesktopLocalWorkspaceTest {
             val dirs = json.parseToJsonElement(browseResp.payload!!).jsonObject["dirs"]!!.jsonArray.map { it.jsonPrimitive.content }
             assertEquals(listOf("src"), dirs)
         } finally {
-            root.deleteRecursively()
+            home.deleteRecursively()
         }
     }
 
@@ -151,7 +153,8 @@ class DesktopLocalWorkspaceTest {
     @Test
     fun worktreeExecutorCreatesStatusesMergesAndRemovesManagedWorktrees() {
         val repo = Files.createTempDirectory("leash-desk-wt-repo-").toFile()
-        val projectId = "proj_${System.nanoTime()}"
+        val worktrees = Files.createTempDirectory("leash-desk-wt-base-").toFile()
+        val projectId = "proj_a"
         val taskA = "task_a"
         val taskB = "task_b"
         fun git(dir: File, vararg args: String) {
@@ -174,9 +177,9 @@ class DesktopLocalWorkspaceTest {
             git(repo, "add", "README.md")
             git(repo, "commit", "-m", "init")
 
-            val executor = DesktopLocalWorkspaceExecutor()
+            val executor = DesktopLocalWorkspaceExecutor(worktreesBase = worktrees)
             val mcp = DesktopLocalMcpManager()
-            // Notice allowedRoots ONLY contains the repo root; managed worktrees under ~/.leash/worktrees/<proj>/<task> must still be allowed.
+            // Notice allowedRoots ONLY contains the repo root; its managed worktrees under <base>/<proj>/<task> must still be allowed.
             val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(repo.absolutePath))
 
             // 1. Create worktree for taskA.
@@ -305,7 +308,7 @@ class DesktopLocalWorkspaceTest {
             assertEquals("true", forceRmObj["branchGone"]!!.jsonPrimitive.content)
             assertFalse("taskB worktree removed", File(wtPathB).exists())
         } finally {
-            File(DesktopLocalWorktree.worktreesBaseDir(), projectId).deleteRecursively()
+            worktrees.deleteRecursively()
             repo.deleteRecursively()
         }
     }

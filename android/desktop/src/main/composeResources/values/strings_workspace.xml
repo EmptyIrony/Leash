@@ -3,7 +3,7 @@
     <string name="ws_section_title">Local Workspace</string>
     <string name="ws_section_footer">Cloud projects on the bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.</string>
     <string name="ws_enable_title">Enable Local Workspace</string>
-    <string name="ws_enable_detail">Expose local project folders, MCP servers, and Skills to agents running on the bridge over the existing connection.</string>
+    <string name="ws_enable_detail">Agents running on the bridge can read and edit files, run shell commands, and use the MCP servers and Skills on this computer. Allowed Folders limits where they work, but a shell command can reach anything your account can.</string>
     <string name="ws_status_off">Off</string>
     <string name="ws_status_online">Online · Connected to bridge</string>
     <string name="ws_status_announcing">Announcing…</string>
@@ -17,7 +17,7 @@
     <string name="ws_shell_powershell">PowerShell</string>
     <string name="ws_shell_cmd">Command Prompt</string>
     <string name="ws_allowed_folders">Allowed Folders</string>
-    <string name="ws_allowed_folders_any">Any folder you pick when starting a conversation is allowed.</string>
+    <string name="ws_allowed_folders_picked">Without a list, agents may work only in folders you have picked on this computer for a conversation or project.</string>
     <string name="ws_allowed_folders_scoped">Restricts local workspace sessions to folders inside this list.</string>
     <string name="ws_add_folder">Add Folder…</string>
     <string name="ws_remove">Remove</string>
@@ -38,7 +38,7 @@
     <string name="ws_mcp_stdio">stdio</string>
     <string name="ws_mcp_http">Streamable HTTP</string>
     <string name="ws_mcp_command">Command</string>
-    <string name="ws_mcp_args">Arguments (space-separated)</string>
+    <string name="ws_mcp_args">Arguments (one per line)</string>
     <string name="ws_mcp_env">Environment (KEY=VALUE, one per line)</string>
     <string name="ws_mcp_url">Endpoint URL</string>
     <string name="ws_mcp_headers">Headers (Key: Value, one per line)</string>
@@ -58,6 +58,11 @@
     <string name="ws_caps_mcp_label">MCP</string>
     <string name="ws_caps_skills_label">Skills</string>
     <string name="ws_choose_folder">Choose Folder</string>
+    <string name="ws_location_offline">Offline</string>
     <string name="ws_peer_offline">%1$s is offline</string>
+    <string name="ws_not_permitted">Agents may not use this folder on %1$s yet. On that computer, start a conversation or project in it once, or add it in Settings › Local › Allowed Folders.</string>
+    <string name="ws_broad_title">Allow agents to use all of this folder?</string>
+    <string name="ws_broad_detail">%1$s is your home folder or a whole drive. Agents will be able to read everything in it without asking, including saved keys and passwords. It’s safer to choose just the project’s folder.</string>
+    <string name="ws_broad_confirm">Allow and Continue</string>
     <string name="ws_no_recent_local_hint">Type a folder path above or choose a folder on %1$s.</string>
 </resources>

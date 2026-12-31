@@ -91,8 +91,8 @@ fun SecondOpinionSheet(
         error = null
         scope.launch {
             try {
-                val cwd = SecondOpinion.resolveWorkspace(store.cwd, store.agent, targetId, state)
-                val newId = model.newSession(cwd, targetId)
+                val place = SecondOpinion.placeFor(store, targetId, state)
+                val newId = model.newSession(place.cwd, targetId, workspace = place.workspace)
                 val targetStore = model.store(newId)
                 val prompt = SecondOpinion.buildReviewPrompt(state.agentLabel(store.agent), ex, focus, note)
                 model.send(targetStore, prompt)

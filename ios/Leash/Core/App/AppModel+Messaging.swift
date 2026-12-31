@@ -301,8 +301,9 @@ extension AppModel {
         workspacePeers.first { $0.peerId == peerId }
     }
 
-    func readFile(_ path: String, agent: String = "agy") async throws -> (text: String?, truncated: Bool, binary: Bool) {
-        let params = ReadFileParams(path: path, sessionId: nil, maxBytes: nil, mode: nil, agent: agent)
+    /// `sessionId` only for a file in that conversation's own folder on a desktop (see `fileSession`).
+    func readFile(_ path: String, agent: String = "agy", sessionId: String? = nil) async throws -> (text: String?, truncated: Bool, binary: Bool) {
+        let params = ReadFileParams(path: path, sessionId: sessionId, maxBytes: nil, mode: nil, agent: agent)
         let r = try await link.call("bridge/readFile", JSON(encoding: params), timeout: 60).decoded(as: FileText.self, what: "bridge/readFile result")
         return (r.text, r.truncated, r.binary)
     }
@@ -340,7 +341,7 @@ extension AppModel {
 
     func recentLocalFolders(peerId: String) -> [String] {
         var seen = Set<String>(); var out: [String] = []
-        for s in sessions where s.workspace?.peerId == peerId && !s.cwd.isEmpty && !seen.contains(s.cwd) {
+        for s in sessions where s.workspace?.peerId == peerId && !s.cwd.isEmpty && !s.isTaskWorktree && !seen.contains(s.cwd) {
             seen.insert(s.cwd); out.append(s.cwd)
             if out.count == 12 { break }
         }

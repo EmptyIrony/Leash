@@ -21,6 +21,7 @@ Download prebuilt binaries and apps from the repository's **GitHub Releases** pa
    * Run `leash-bridge` to start the server and display the pairing `leash://pair?...` link and host/port/token.
 2. **Install the client on your device**:
    * **Android**: download `Leash-Android-<version>-arm64.apk` (includes built-in Tailscale) and install.
+   * **Windows (10/11, x64)**: download `Leash-Windows-<version>-x64.msi` and double-click it. The installer is unsigned: if SmartScreen stops it, choose **More info → Run anyway**. It installs for your user only (no administrator needed) and adds Leash to the Start menu. To update, quit Leash from its tray icon and run the newer installer; your settings are kept.
    * **macOS (26+)**: download `Leash-macOS-<version>.dmg`, drag `Leash.app` into `/Applications`, then clear the quarantine attribute before first launch (the build is ad-hoc signed, not Apple-notarized):
      ```bash
      xattr -cr /Applications/Leash.app
@@ -215,6 +216,7 @@ git push origin v0.2.0
 Artifacts produced per release:
 * **Bridge**: `leash-bridge-macos-arm64.tar.gz`, `leash-bridge-linux-{arm64,x86_64}.tar.gz`, `leash-bridge-windows-x86_64.zip`, `install-bridge.sh`, `install-bridge.ps1`
 * **Android**: `Leash-Android-<tag>-arm64.apk` (with built-in Tailscale)
+* **Windows**: `Leash-Windows-<tag>-x64.msi` (the desktop app, unsigned, per-user)
 * **macOS**: `Leash-macOS-<tag>.dmg` (ad-hoc signed)
 * **iOS**: `Leash-iOS-<tag>-unsigned.ipa` (with built-in Tailscale, unsigned for self-signing / sideloading)
 * **Checksums**: `SHA256SUMS.txt`

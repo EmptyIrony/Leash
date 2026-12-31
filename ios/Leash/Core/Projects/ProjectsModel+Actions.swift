@@ -179,10 +179,24 @@ extension AppModel {
 
     /// The projects from the bridge ({op: "projects"}, projects/list), read strictly: a board that does not match empties
     /// the screens and says why (ProjectsModel.availability) instead of drawing part of it.
-    func applyProjectsBoard(_ j: JSON?) {
+    /// When `live` is true (a live `projects` push), newly added task ids are staged before `projectsBoard` mutates so
+    /// incoming Mac rows start collapsed without a single-frame flash.
+    func applyProjectsBoard(_ j: JSON?, live: Bool = false) {
         do {
             let board = try j.decodedIfPresent(as: ProjectsBoard.self, what: "projects board")
             projectsBoardError = nil
+            #if os(macOS)
+            if live, let prev = projectsBoard, let next = board {
+                for p in next.projects {
+                    guard let old = prev.projects.first(where: { $0.id == p.id }) else { continue }
+                    let oldIds = Set(old.tasks.map(\.id))
+                    let added = p.tasks.map(\.id).filter { !oldIds.contains($0) }
+                    if !added.isEmpty {
+                        MacProjectThreadEvents.shared.emitBoardAdded(projectId: p.id, taskIds: added, project: p)
+                    }
+                }
+            }
+            #endif
             if board != projectsBoard { withAnimation(Motion.layout) { projectsBoard = board } }
             settleAgents()
         } catch {

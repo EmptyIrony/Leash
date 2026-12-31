@@ -398,7 +398,8 @@ class AppModel(
     fun previewQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) { set { copy(quotaBudgetDrafts = quotaBudgetDrafts + (key to adjustment)) } }
     suspend fun commitQuotaBudget(key: String, adjustment: QuotaBudgetAdjustment) = commitQuotaBudgetImpl(key, adjustment)
     suspend fun browse(path: String?, agent: String = "agy", sessionId: String? = null): BrowseResult = browseImpl(path, agent, sessionId)
-    suspend fun readFile(path: String, agent: String = "agy"): Triple<String?, Boolean, Boolean> = readFileImpl(path, agent)
+    /** [sessionId] only for a file in that conversation's own folder on a desktop (see [fileSession]). */
+    suspend fun readFile(path: String, agent: String = "agy", sessionId: String? = null): Triple<String?, Boolean, Boolean> = readFileImpl(path, agent, sessionId)
     fun restartAgent(id: String = "agy") { scope.launch { runCatching { link.call("bridge/restartAgent", AgentParams(id).toProtocolJson()) } } }
 
     fun updateAgent(id: String = "agy") {

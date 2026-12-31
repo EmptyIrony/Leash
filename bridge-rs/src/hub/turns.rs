@@ -486,8 +486,10 @@ impl Hub {
 
     fn run_turn_cancellable(&self, sid: &str, items: Vec<QueueItem>, params: Value, continued: bool, cancel: Option<&rt::Cancel>) -> RpcResult {
         // Capture a lightweight git working-tree snapshot before a top-level user turn runs so "Undo to this point"
-        // can optionally revert workspace files. Runs outside the hub lock and silently skips non-git dirs.
-        let checkpoint_cwd: Option<String> = if super::undo::is_continue_only(&items) {
+        // can optionally revert workspace files. Runs outside the hub lock and silently skips non-git dirs and
+        // desktop peer workspace sessions (their files live on the desktop, never on the bridge host — BR S2).
+        let is_peer_ws = self.workspace_peers.as_ref().is_some_and(|wp| wp.session_workspace(sid).is_some());
+        let checkpoint_cwd: Option<String> = if super::undo::is_continue_only(&items) || is_peer_ws {
             None
         } else {
             let st = self.lock();

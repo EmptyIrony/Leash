@@ -22,8 +22,11 @@ use crate::protocol::WorkspaceRequestKind;
 use crate::rt::Cancel;
 use std::sync::Arc;
 
-/// Longest string kept in a permission request's `rawInput` (the full arguments still go to the remote machine).
+/// Longest non-command string kept in a permission request's `rawInput` (the full arguments still go to the remote machine).
 const MAX_PERMISSION_STRING: usize = 2000;
+/// Maximum Bash command length accepted for an approval card: commands are never clipped in the card so a tail
+/// action cannot be hidden, and oversized commands are refused before asking.
+const MAX_BASH_APPROVAL_CHARS: usize = 65_536;
 /// Longest command/path preview in a permission request's `title`.
 const MAX_TITLE_CHARS: usize = 120;
 const PEER_TOOL_TIMEOUT_MS: u64 = 120_000;
@@ -39,7 +42,10 @@ pub struct WorkspaceExtension {
 
 /// Read-only tools run without an approval card. Everything else (mutating Write/Edit/Bash, and any unknown tool)
 /// is gated, so a new tool cannot slip through ungated by default.
-fn is_read_only_tool(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill") }
+pub(crate) fn is_read_only_tool(tool: &str) -> bool { matches!(tool, "Read" | "Glob" | "Grep" | "ReadSkill") }
+
+/// Known mutating tools served by `WORKSPACE_SERVER` (used to validate unattributed `mcp_<server>_<tool>` names).
+pub(crate) fn is_known_mutating_tool(tool: &str) -> bool { matches!(tool, "Write" | "Edit" | "Bash") }
 
 fn clip_chars(s: &str, max: usize) -> String {
     if s.chars().count() <= max { return s.to_string(); }
@@ -73,7 +79,7 @@ impl WorkspaceExtension {
     fn serves_static(&self, agent_id: &str) -> bool {
         if self.client.is_none() { return false; }
         match &self.agents {
-            None => true,
+            None => false,
             Some(list) => list.iter().any(|a| a == agent_id),
         }
     }
@@ -93,7 +99,7 @@ impl WorkspaceExtension {
     /// The `toolCall` a native approval card shows: a descriptive title, the ACP kind (`edit` or `execute`), and the
     /// arguments redacted of any static workspace token and bounded in size.
     fn permission_tool_call(&self, tool: &str, args: &Value) -> Value {
-        let kind = if tool == "Bash" { "execute" } else { "edit" };
+        let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
         let path = args.get("path").as_str().map(str::trim).filter(|p| !p.is_empty())
             .map(|p| clip_chars(&self.redact(p), MAX_TITLE_CHARS));
         let title = match tool {
@@ -101,18 +107,42 @@ impl WorkspaceExtension {
             "Bash" => format!("Run {}", command_preview(&self.redact(args.get("command").as_str().unwrap_or("")))),
             _ => format!("Run {}", tool),
         };
+        let raw_input = if tool == "Bash" {
+            self.redact_bash_input(args)
+        } else {
+            self.redact_capped(args)
+        };
         let mut tc = obj! {
             "toolCallId" => format!("workspace-{}", crate::crypto::uuid()),
             "name" => tool,
             "title" => title,
             "kind" => kind,
             "status" => "pending",
-            "rawInput" => self.redact_capped(args),
+            "rawInput" => raw_input,
         };
         if let (Some(p), true) = (path, matches!(tool, "Write" | "Edit")) {
             tc.set("locations", arr![obj! { "path" => p }]);
         }
         tc
+    }
+
+    /// Redacts Bash `rawInput` without clipping `"command"` so the user always sees the full shell command they approve.
+    fn redact_bash_input(&self, args: &Value) -> Value {
+        let Value::Object(map) = args else { return self.redact_capped(args); };
+        let mut out = crate::json::Map::new();
+        for (k, x) in map.iter() {
+            let rk = self.redact(k);
+            let rv = if k == "command" {
+                match x {
+                    Value::String(s) => Value::from(self.redact(s)),
+                    other => self.redact_capped(other),
+                }
+            } else {
+                self.redact_capped(x)
+            };
+            out.insert(rk, rv);
+        }
+        Value::Object(out)
     }
 
     fn redact_capped(&self, v: &Value) -> Value {
@@ -144,6 +174,14 @@ impl WorkspaceExtension {
     /// tool error, so the remote workspace is never called without approval.
     fn approve(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<(), String> {
         if is_read_only_tool(tool) { return Ok(()); }
+        if tool == "Bash" {
+            if let Some(cmd) = args.get("command").as_str() && cmd.chars().count() > MAX_BASH_APPROVAL_CHARS {
+                return Err(format!(
+                    "Bash was not run: command is {} characters, exceeding the {} character limit for approval review",
+                    cmd.chars().count(), MAX_BASH_APPROVAL_CHARS
+                ));
+            }
+        }
         let Some(permission) = cx.permission.clone() else {
             return Err(format!("{} was not run: the bridge has no approval gate wired for this conversation", tool));
         };
@@ -196,7 +234,7 @@ impl Extension for WorkspaceExtension {
         if Self::is_peer_binding(binding) {
             let peer_id = binding.get("peerId").str_or_empty();
             let root = binding.get("root").str_or_empty();
-            let peer = self.peers.as_ref().and_then(|p| p.peer(peer_id));
+            let peer = self.peers.as_ref().and_then(|p| p.peer_or_cached(peer_id));
             let peer_name = peer.as_ref().map(|p| p.name.as_str())
                 .or_else(|| binding.get("peerName").as_str())
                 .unwrap_or(peer_id);
@@ -214,7 +252,7 @@ impl Extension for WorkspaceExtension {
             let mut tools = super::default_tool_definitions();
             let peer_id = binding.get("peerId").str_or_empty();
             let has_skills = self.peers.as_ref()
-                .and_then(|p| p.peer(peer_id))
+                .and_then(|p| p.peer_or_cached(peer_id))
                 .map(|p| !filter_skills(&p.skills, Self::allowed_skills(binding).as_deref()).is_empty())
                 .unwrap_or(false);
             if has_skills {

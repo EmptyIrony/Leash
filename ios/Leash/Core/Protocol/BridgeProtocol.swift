@@ -1454,7 +1454,7 @@ struct WorkspacePeerSummary: Codable, Hashable, Sendable {
     let platform: WorkspacePeerPlatform
     /// Home folder on the peer computer (for `~` shortening).
     let home: String
-    /// Optional root allowlist; empty means any directory chosen by the user is accepted.
+    /// Allowed root directories on the peer computer; empty means no directory is permitted.
     let roots: [String]
     let mcpServers: [WorkspaceMcpServerInfo]
     let skills: [WorkspaceSkillInfo]
@@ -1733,6 +1733,8 @@ enum CallFailure: String, Codable, Hashable, Sendable {
     /// Projects: the task's branch does not merge cleanly (or the project's folder has changes in the way); nothing was
     /// changed.
     case mergeConflict
+    /// Desktop workspace peer is offline or disconnected.
+    case workspaceOffline
 }
 
 /// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
@@ -1765,6 +1767,8 @@ enum AgentFeature: String, Codable, Hashable, Sendable {
     case nativeUpdate
     /// Use an MCP server Leash serves (Phone Use).
     case phoneUse
+    /// Attach a remote or desktop workspace via MCP.
+    case workspace
 }
 
 /// Why the agent would not rewind (`rewindRefused`).

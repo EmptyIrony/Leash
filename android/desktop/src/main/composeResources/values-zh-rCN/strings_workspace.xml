@@ -3,7 +3,7 @@
     <string name="ws_section_title">本机工作区</string>
     <string name="ws_section_footer">云端（Bridge）上的原有项目完全不受影响。新建对话时可自由切换本机项目或云端项目。</string>
     <string name="ws_enable_title">启用本机工作区</string>
-    <string name="ws_enable_detail">通过现有连接将本机项目目录、本地 MCP 服务器与 Skills 暴露给运行在 Bridge 上的 Agent。</string>
+    <string name="ws_enable_detail">Bridge 上的 Agent 可以读写这台电脑上的文件、执行 Shell 命令，并使用本机的 MCP 服务器和 Skills。“允许访问的目录”只限定工作目录，Shell 命令仍能访问你的账号能访问的所有内容。</string>
     <string name="ws_status_off">已关闭</string>
     <string name="ws_status_online">在线 · 已连接到 Bridge</string>
     <string name="ws_status_announcing">正在注册…</string>
@@ -17,7 +17,7 @@
     <string name="ws_shell_powershell">PowerShell</string>
     <string name="ws_shell_cmd">命令提示符 (cmd)</string>
     <string name="ws_allowed_folders">允许访问的目录</string>
-    <string name="ws_allowed_folders_any">留空时允许访问新建对话中选择的任意本机目录。</string>
+    <string name="ws_allowed_folders_picked">未添加目录时，Agent 只能在你于这台电脑上新建对话或项目时选过的目录里工作。</string>
     <string name="ws_allowed_folders_scoped">仅允许本机工作区会话访问以下目录中的项目。</string>
     <string name="ws_add_folder">添加目录…</string>
     <string name="ws_remove">移除</string>
@@ -38,7 +38,7 @@
     <string name="ws_mcp_stdio">stdio</string>
     <string name="ws_mcp_http">Streamable HTTP</string>
     <string name="ws_mcp_command">命令</string>
-    <string name="ws_mcp_args">参数（空格分隔）</string>
+    <string name="ws_mcp_args">参数（每行一个）</string>
     <string name="ws_mcp_env">环境变量（每行 KEY=VALUE）</string>
     <string name="ws_mcp_url">服务地址 URL</string>
     <string name="ws_mcp_headers">请求头（每行 Key: Value）</string>
@@ -58,6 +58,11 @@
     <string name="ws_caps_mcp_label">MCP</string>
     <string name="ws_caps_skills_label">Skills</string>
     <string name="ws_choose_folder">选择目录</string>
+    <string name="ws_location_offline">离线</string>
     <string name="ws_peer_offline">%1$s 已离线</string>
+    <string name="ws_not_permitted">%1$s 尚未允许 Agent 使用这个目录。请先在那台电脑上用它新建一次对话或项目，或在“设置 › 本机 › 允许访问的目录”中添加。</string>
+    <string name="ws_broad_title">允许 Agent 使用整个目录？</string>
+    <string name="ws_broad_detail">%1$s 是你的主目录或整个磁盘。允许后，Agent 无需询问就能读取其中的所有内容，包括保存在里面的密钥和密码。只选择项目所在的目录会更安全。</string>
+    <string name="ws_broad_confirm">允许并继续</string>
     <string name="ws_no_recent_local_hint">在上方输入路径，或选择 %1$s 上的本机目录。</string>
 </resources>

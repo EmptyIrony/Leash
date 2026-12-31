@@ -13,9 +13,8 @@ pub struct WorkspaceConfig {
     /// The workspace token (also the tunnel shared secret). It stays in the bridge: never in a binding, an
     /// agent's environment, a log line or an MCP response. (No Debug, on purpose.)
     pub token: String,
-    /// Agent ids to attach to; None: every agent that takes an MCP server from the bridge. An explicit list is
-    /// strict: it must name at least one agent, and only those ids get the workspace.
-    pub agents: Option<Vec<String>>,
+    /// Agent ids allowed for static remote workspace mode (always explicit and non-empty).
+    pub agents: Vec<String>,
     /// Reverse tunnel listener (`"tunnel": {"listen": "host:port"}`); present only when explicitly configured.
     pub tunnel: Option<TunnelConfig>,
     /// Opt-in for the Antigravity `--agent workspace` launch wiring (json `"antigravityAgent": true`), whose
@@ -35,12 +34,9 @@ pub enum WorkspaceSetting {
     On(WorkspaceConfig),
 }
 
-/// Whether the workspace is enabled for one agent id: no `agents` list means every agent; a list allows only its ids.
-pub fn agent_enabled(agents: Option<&[String]>, agent_id: &str) -> bool {
-    match agents {
-        None => true,
-        Some(list) => list.iter().any(|a| a == agent_id),
-    }
+/// Whether the static remote workspace is enabled for one agent id (explicit allowlist only; empty allows nobody).
+pub fn agent_enabled(agents: &[String], agent_id: &str) -> bool {
+    agents.iter().any(|a| a == agent_id)
 }
 
 /// Reads the workspace configuration. `cfg` is the bridge's config.json value; env vars fill in whatever the config
@@ -82,10 +78,21 @@ pub fn workspace_setting(cfg: &Value, env: &Env) -> WorkspaceSetting {
         return WorkspaceSetting::Invalid("a tunnel:// workspace URL needs workspace \"tunnel\": {\"listen\": \"host:port\"} so the Windows workspace server can connect".into());
     }
     let agents = match entry.get("agents") {
-        Value::Null => None,
+        Value::Null => match env.get("LEASH_WORKSPACE_AGENTS") {
+            Some(raw) => {
+                let list: Vec<String> = raw.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                if list.is_empty() {
+                    return WorkspaceSetting::Invalid("workspace \"agents\" is required and must list at least one agent id (or set LEASH_WORKSPACE_AGENTS)".into());
+                }
+                list
+            }
+            None => {
+                return WorkspaceSetting::Invalid("workspace \"agents\" is required so static remote workspace does not attach unexpectedly to every agent (list agent ids in config.json or LEASH_WORKSPACE_AGENTS)".into());
+            }
+        },
         Value::Array(items) => {
             if items.is_empty() {
-                return WorkspaceSetting::Invalid("workspace \"agents\" must list at least one agent id; remove it to allow every agent, or set \"enabled\": false to turn the workspace off".into());
+                return WorkspaceSetting::Invalid("workspace \"agents\" must list at least one agent id, or set \"enabled\": false to turn the workspace off".into());
             }
             let mut list = Vec::with_capacity(items.len());
             for item in items {
@@ -94,7 +101,7 @@ pub fn workspace_setting(cfg: &Value, env: &Env) -> WorkspaceSetting {
                 };
                 list.push(id.to_string());
             }
-            Some(list)
+            list
         }
         _ => return WorkspaceSetting::Invalid("workspace \"agents\" must be an array of agent ids".into()),
     };

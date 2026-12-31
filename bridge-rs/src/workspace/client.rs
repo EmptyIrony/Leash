@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 /// Offered in initialize; the workspace server answers with the revision it speaks.
 const MCP_VERSION: &str = "2025-06-18";
-const INIT_TIMEOUT_MS: u64 = 20_000;
-const LIST_TIMEOUT_MS: u64 = 20_000;
+const INIT_TIMEOUT_MS: u64 = 5_000;
+const LIST_TIMEOUT_MS: u64 = 5_000;
 /// A tool call without a `timeout_ms` of its own (Bash allows up to 300 s).
 const CALL_TIMEOUT_MS: u64 = 360_000;
 /// On top of a tool's own `timeout_ms`: the way to the workspace machine and back.
@@ -39,6 +39,12 @@ fn clip(s: &str) -> String { s.trim().chars().take(200).collect() }
 #[derive(Default)]
 struct Session { protocol: Option<String> }
 
+#[derive(Default)]
+struct ToolsCache {
+    last_ok: Option<(u64, Vec<Value>)>,
+    last_err: Option<(u64, String)>,
+}
+
 /// One configured remote workspace server, shared by every conversation the extension attaches to.
 pub struct RemoteWorkspaceClient {
     url: String,
@@ -47,9 +53,10 @@ pub struct RemoteWorkspaceClient {
     session: Mutex<Session>,
     /// held while initialize runs: requests that start together share one handshake
     starting: Mutex<()>,
+    /// serializes concurrent tools/list refreshes so callers share the cached result/error
+    listing: Mutex<()>,
     next_id: AtomicU64,
-    /// the last successful tools/list: (when fetched, tools)
-    tools: Mutex<Option<(u64, Vec<Value>)>>,
+    tools: Mutex<ToolsCache>,
 }
 
 impl RemoteWorkspaceClient {
@@ -57,7 +64,8 @@ impl RemoteWorkspaceClient {
         RemoteWorkspaceClient {
             url: url.into(), token: token.into(), post,
             session: Mutex::new(Session::default()), starting: Mutex::new(()),
-            next_id: AtomicU64::new(1), tools: Mutex::new(None),
+            listing: Mutex::new(()), next_id: AtomicU64::new(1),
+            tools: Mutex::new(ToolsCache::default()),
         }
     }
 
@@ -150,24 +158,36 @@ impl RemoteWorkspaceClient {
         self.exchange(method, Some(params), timeout_ms.max(1), cancel)
     }
 
-    /// The remote server's tool list (Refresh: at most every TOOLS_TTL_MS). When the remote machine is away the last
-    /// successful list is served, so the agent keeps its tools; the failing tools/call then says why.
+    /// The remote server's tool list (Refresh: at most every TOOLS_TTL_MS). Both successes and failures are cached
+    /// for TOOLS_TTL_MS so an unreachable host does not stall every subsequent tool call or queue callers.
     pub fn list_tools(&self) -> Result<Vec<Value>, String> {
-        {
+        let check_cache = || -> Option<Result<Vec<Value>, String>> {
             let g = self.tools.lock().unwrap();
-            if let Some((at, tools)) = g.as_ref() {
-                if rt::now_ms().saturating_sub(*at) < TOOLS_TTL_MS { return Ok(tools.clone()); }
+            let now = rt::now_ms();
+            if let Some((at, tools)) = g.last_ok.as_ref() && now.saturating_sub(*at) < TOOLS_TTL_MS {
+                return Some(Ok(tools.clone()));
             }
-        }
+            if let Some((at, err)) = g.last_err.as_ref() && now.saturating_sub(*at) < TOOLS_TTL_MS {
+                if let Some((_, tools)) = g.last_ok.as_ref() { return Some(Ok(tools.clone())); }
+                return Some(Err(err.clone()));
+            }
+            None
+        };
+        if let Some(cached) = check_cache() { return cached; }
+        let _listing = self.listing.lock().unwrap();
+        if let Some(cached) = check_cache() { return cached; }
         match self.request("tools/list", Value::object(), LIST_TIMEOUT_MS, None) {
             Ok(r) => {
                 let tools: Vec<Value> = r.get("tools").items().iter().filter(|t| t.get("name").is_string()).cloned().collect();
-                *self.tools.lock().unwrap() = Some((rt::now_ms(), tools.clone()));
+                let mut g = self.tools.lock().unwrap();
+                g.last_ok = Some((rt::now_ms(), tools.clone()));
+                g.last_err = None;
                 Ok(tools)
             }
             Err(e) => {
-                let g = self.tools.lock().unwrap();
-                if let Some((_, tools)) = g.as_ref() { return Ok(tools.clone()); }
+                let mut g = self.tools.lock().unwrap();
+                g.last_err = Some((rt::now_ms(), e.0.clone()));
+                if let Some((_, tools)) = g.last_ok.as_ref() { return Ok(tools.clone()); }
                 Err(e.0)
             }
         }
@@ -180,6 +200,7 @@ impl RemoteWorkspaceClient {
         let timeout_ms = own.map(|n| n.min(MAX_TOOL_TIMEOUT_MS) as u64 + CALL_SLACK_MS).unwrap_or(CALL_TIMEOUT_MS);
         let params = obj! { "name" => name, "arguments" => arguments.clone() };
         let r = self.request("tools/call", params, timeout_ms, Some(cancel)).map_err(|e| e.0)?;
+        self.tools.lock().unwrap().last_err = None;
         if r.get("content").is_array() { Ok(r) } else { Ok(Value::from(format!("the remote workspace answered: {}", r.to_json()))) }
     }
 }

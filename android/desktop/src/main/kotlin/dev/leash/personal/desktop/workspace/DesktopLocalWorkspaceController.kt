@@ -6,10 +6,13 @@ import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
 import dev.leash.personal.core.protocol.WorkspaceResponseFrame
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,6 +47,9 @@ class DesktopLocalWorkspaceController(
     private val mcp = DesktopLocalMcpManager()
     private val executor = DesktopLocalWorkspaceExecutor()
 
+    /** Counts the refreshes: a slow one must not put its result over a later one's. */
+    private val refreshes = AtomicInteger()
+
     private val _state = MutableStateFlow(DesktopLocalWorkspaceState(config = DesktopLocalWorkspaceConfig.load(configFile)))
     val state: StateFlow<DesktopLocalWorkspaceState> = _state
 
@@ -52,6 +58,10 @@ class DesktopLocalWorkspaceController(
             model.onBridgeReadyForWorkspace = { announceCurrentState() }
             model.onWorkspaceRequest = { req -> handleRequest(req) }
             model.onWorkspaceCancel = { c -> executor.cancel(c.id) }
+            // Without the bridge nobody waits for the answers any more, and no cancel can arrive.
+            scope.launch {
+                model.state.map { it.isConnected }.distinctUntilChanged().collect { connected -> if (!connected) stopRequests() }
+            }
             refreshAll()
         }
     }
@@ -61,9 +71,11 @@ class DesktopLocalWorkspaceController(
     }
 
     fun updateConfig(mutate: (DesktopLocalWorkspaceConfig) -> DesktopLocalWorkspaceConfig, reloadRuntime: Boolean = false) {
-        val next = mutate(_state.value.config)
+        val before = DesktopLocalWorkspaceConfig.current(_state.value.config, configFile)
+        val next = mutate(before)
         DesktopLocalWorkspaceConfig.save(next, configFile)
         _state.update { it.copy(config = next) }
+        if (before.enabled && !next.enabled) switchedOff()
         if (reloadRuntime) {
             refreshAll()
         } else {
@@ -72,10 +84,34 @@ class DesktopLocalWorkspaceController(
         }
     }
 
+    /**
+     * The user chose `path` on this computer for a conversation or a project: agents may work in it from now on. `agreed`
+     * when they were asked about their home folder or a whole drive (`needsConsent`).
+     */
+    fun rememberPickedRoot(path: String, agreed: Boolean = false) {
+        val before = DesktopLocalWorkspaceConfig.current(_state.value.config, configFile)
+        val next = before.withPickedRoot(path, agreed)
+        if (next == before) return
+        DesktopLocalWorkspaceConfig.save(next, configFile)
+        _state.update { it.copy(config = next) }
+        announceCurrentState()
+    }
+
+    private fun switchedOff() {
+        refreshes.incrementAndGet()
+        stopRequests()
+        mcp.stop()
+        _state.update { it.copy(mcpSummaries = emptyList(), reloading = false) }
+    }
+
+    private fun stopRequests() {
+        val running = executor.running()
+        // Listing and ending processes takes a moment: not on the UI thread.
+        if (running.isNotEmpty()) scope.launch(Dispatchers.IO) { running.forEach { it.cancel() } }
+    }
+
     fun importFromClaude(): Int {
-        val found = DesktopLocalWorkspaceConfig.discoverClaudeMcpServers()
-        val existing = _state.value.config.mcpServers.mapTo(HashSet()) { it.id }
-        val fresh = found.filter { it.id !in existing }
+        val fresh = _state.value.config.newServersFrom(DesktopLocalWorkspaceConfig.discoverClaudeMcpServers())
         if (fresh.isEmpty()) return 0
         updateConfig({ it.copy(mcpServers = it.mcpServers + fresh) }, reloadRuntime = true)
         return fresh.size
@@ -88,15 +124,27 @@ class DesktopLocalWorkspaceController(
     }
 
     fun refreshAll() {
+        val number = refreshes.incrementAndGet()
+        val cfg = _state.value.config
+        val probing = mcp.begin(if (cfg.enabled) cfg.mcpServers else emptyList())
+        _state.update { it.copy(reloading = true, mcpSummaries = mcp.summaries()) }
         scope.launch {
-            _state.update { it.copy(reloading = true) }
-            val cfg = _state.value.config
-            val (skills, summaries) = withContext(Dispatchers.IO) {
-                val scanned = DesktopLocalSkillScanner.scan(cfg.skillPaths)
-                val mcps = if (cfg.enabled) mcp.reload(cfg.mcpServers) else emptyList()
-                scanned to mcps
+            val skills = withContext(Dispatchers.IO) { DesktopLocalSkillScanner.scan(cfg.skillPaths) }
+            if (number != refreshes.get()) return@launch
+            _state.update { it.copy(discoveredSkills = skills) }
+            val summaries = withContext(Dispatchers.IO) {
+                probing.await { known ->
+                    // Someone is slow: the servers that did answer are usable already.
+                    scope.launch {
+                        if (number == refreshes.get()) {
+                            _state.update { it.copy(mcpSummaries = known) }
+                            announceCurrentState()
+                        }
+                    }
+                }
             }
-            _state.update { it.copy(discoveredSkills = skills, mcpSummaries = summaries, reloading = false) }
+            if (summaries == null || number != refreshes.get()) return@launch
+            _state.update { it.copy(mcpSummaries = summaries, reloading = false) }
             announceCurrentState()
         }
     }
@@ -112,7 +160,7 @@ class DesktopLocalWorkspaceController(
             name = name,
             platform = DesktopLocalWorkspaceConfig.detectPlatform(),
             home = DesktopLocalWorkspaceConfig.homeDir(),
-            roots = cfg.allowedRoots.map(DesktopLocalWorkspaceConfig::expandHome),
+            roots = cfg.permittedRoots.map(DesktopLocalWorkspaceConfig::expandHome),
             mcpServers = if (cfg.enabled) st.mcpSummaries else emptyList(),
             skills = if (cfg.enabled) st.enabledSkills.map { it.toWire() } else emptyList(),
         )
@@ -127,9 +175,10 @@ class DesktopLocalWorkspaceController(
             )
             return
         }
+        val job = executor.open(req)
         scope.launch {
             val response = withContext(Dispatchers.IO) {
-                executor.execute(req, cfg, mcp)
+                executor.execute(req, cfg, mcp, job)
             }
             model.sendWorkspaceResponse(response)
         }

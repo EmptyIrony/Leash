@@ -14,7 +14,6 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -23,8 +22,6 @@ import java.nio.file.StandardOpenOption
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.isDirectory
-import kotlin.io.path.name
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -43,23 +40,26 @@ import kotlinx.serialization.json.put
  * local MCP calls, `ReadSkill`, Inspector file ops (`Browse`, `ReadFile`, `ReadFileChunk`), and `!` shell
  * commands on this desktop PC.
  */
-class DesktopLocalWorkspaceExecutor {
+class DesktopLocalWorkspaceExecutor(worktreesBase: File = DesktopLocalWorktree.defaultBaseDir()) {
     private val json = Json { ignoreUnknownKeys = true }
-    private val runningProcs = ConcurrentHashMap<String, Process>()
+    private val worktrees = DesktopLocalWorktree(worktreesBase)
+    private val jobs = DesktopLocalJobs()
     private val pathLocks = ConcurrentHashMap<Path, Any>()
 
-    fun cancel(id: String) {
-        val proc = runningProcs.remove(id) ?: return
-        runCatching { proc.descendants().forEach { it.destroyForcibly() } }
-        runCatching { proc.destroyForcibly() }
-    }
+    /** Registers a request before its work starts, so that a cancel arriving in between is not lost. */
+    fun open(req: WorkspaceRequestPush): DesktopLocalJobs.Job = jobs.open(req.id)
+    fun cancel(id: String) = jobs.cancel(id)
+    fun running(): List<DesktopLocalJobs.Job> = jobs.running()
 
     fun execute(
         req: WorkspaceRequestPush,
         config: DesktopLocalWorkspaceConfig,
         mcp: DesktopLocalMcpManager,
+        job: DesktopLocalJobs.Job = open(req),
     ): WorkspaceResponseFrame {
+        val roots = DesktopLocalRoots(config, worktrees)
         return try {
+            job.check()
             val payloadObj = runCatching { json.parseToJsonElement(req.payload).jsonObject }.getOrElse { JsonObject(emptyMap()) }
             val resultJson = when (req.kind) {
                 WorkspaceRequestKind.McpListTools -> {
@@ -70,7 +70,7 @@ class DesktopLocalWorkspaceExecutor {
                     val serverId = (payloadObj["serverId"] as? JsonPrimitive)?.content ?: error("missing serverId")
                     val tool = (payloadObj["tool"] as? JsonPrimitive)?.content ?: error("missing tool")
                     val args = (payloadObj["arguments"] as? JsonObject) ?: JsonObject(emptyMap())
-                    mcp.callTool(serverId, tool, args)
+                    mcp.callTool(serverId, tool, args, job)
                 }
                 WorkspaceRequestKind.ReadSkill -> {
                     val name = (payloadObj["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("missing skill name")
@@ -80,62 +80,49 @@ class DesktopLocalWorkspaceExecutor {
                         relativeFile = rel,
                         skillPaths = config.skillPaths,
                         disabledSkills = config.disabledSkills.toSet(),
-                        projectRoot = req.root,
+                        // The user's own skills need no project; a project's skills are read only from a permitted folder.
+                        projectRoot = roots.validatedOrNull(req.root)?.toString(),
                     )
                     textResultJson(text)
                 }
                 WorkspaceRequestKind.WorkspaceTool -> {
-                    val root = validatedRoot(req.root, config.allowedRoots)
+                    val root = roots.validated(req.root)
                     val tool = (payloadObj["tool"] as? JsonPrimitive)?.content ?: error("missing tool")
                     val args = (payloadObj["arguments"] as? JsonObject) ?: JsonObject(emptyMap())
-                    textResultJson(runWorkspaceTool(req.id, tool, args, root, config.shellPreference))
+                    textResultJson(runWorkspaceTool(job, tool, args, root, config.shellPreference))
                 }
                 WorkspaceRequestKind.Browse -> {
-                    val root = validatedRoot(req.root, config.allowedRoots)
+                    val root = roots.validated(req.root)
                     val target = (payloadObj["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: root.toString()
                     runBrowse(target, root).toProtocolJson().toString()
                 }
                 WorkspaceRequestKind.ReadFile -> {
-                    val root = validatedRoot(req.root, config.allowedRoots)
+                    val root = roots.validated(req.root)
                     runReadFile(payloadObj, root)
                 }
                 WorkspaceRequestKind.ReadFileChunk -> {
-                    val root = validatedRoot(req.root, config.allowedRoots)
+                    val root = roots.validated(req.root)
                     runReadFileChunk(payloadObj, root).toProtocolJson().toString()
                 }
                 WorkspaceRequestKind.Shell -> {
-                    val root = validatedRoot(req.root, config.allowedRoots)
+                    val root = roots.validated(req.root)
                     val cmd = (payloadObj["command"] as? JsonPrimitive)?.content.orEmpty()
-                    runShellJson(req.id, cmd, root, 120_000L, config.shellPreference).toString()
+                    runShellJson(job, cmd, root, 120_000L, config.shellPreference).toString()
                 }
                 WorkspaceRequestKind.Worktree -> {
-                    DesktopLocalWorktree.execute(payloadObj, config.allowedRoots, ::validatedRoot)
+                    // Once started, git runs to its end (its own limits apply): killed halfway it leaves locks and half a merge.
+                    worktrees.execute(payloadObj, roots)
                 }
             }
             WorkspaceResponseFrame(id = req.id, ok = true, payload = resultJson, error = null)
         } catch (e: Exception) {
             WorkspaceResponseFrame(id = req.id, ok = false, payload = null, error = e.message ?: e.javaClass.simpleName)
+        } finally {
+            jobs.close(req.id, job)
         }
     }
 
     // MARK: - Path Confinement
-
-    internal fun validatedRoot(raw: String?, allowedRoots: List<String>): Path {
-        val text = raw?.trim().orEmpty()
-        if (text.isEmpty() || '\u0000' in text) error("workspace root is missing")
-        val expanded = DesktopLocalWorkspaceConfig.expandHome(text)
-        val file = File(expanded)
-        if (!file.isDirectory) error("workspace root does not exist: $raw")
-        val resolved = file.toPath().toRealPath()
-        if (allowedRoots.isNotEmpty() && !DesktopLocalWorktree.isManagedWorktreeDir(resolved)) {
-            val ok = allowedRoots.any { allow ->
-                val allowPath = runCatching { File(DesktopLocalWorkspaceConfig.expandHome(allow)).toPath().toRealPath() }.getOrNull()
-                allowPath != null && resolved.startsWith(allowPath)
-            }
-            if (!ok) error("folder is outside allowed workspace folders in Settings")
-        }
-        return resolved
-    }
 
     internal fun confinedPath(raw: String, root: Path, mustExist: Boolean): Path {
         if (raw.isEmpty() || '\u0000' in raw) error("invalid path")
@@ -201,25 +188,13 @@ class DesktopLocalWorkspaceExecutor {
 
     // MARK: - Workspace Tools
 
-    private fun runWorkspaceTool(reqId: String, tool: String, args: JsonObject, root: Path, shellPref: String): String {
+    private fun runWorkspaceTool(job: DesktopLocalJobs.Job, tool: String, args: JsonObject, root: Path, shellPref: String): String {
         return when (tool) {
             "Read" -> {
                 val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
-                val file = confinedPath(p, root, mustExist = true).toFile()
-                if (!file.isFile) error("not a file: $p")
-                val cap = 256 * 1024
-                val bytes = readBounded(file, cap)
-                if (isBinary(bytes)) error("cannot read binary file as text: $p")
-                val text = String(bytes, Charsets.UTF_8)
-                val lines = text.split('\n')
                 val offset = ((args["offset"] as? JsonPrimitive)?.intOrNull ?: 1).coerceAtLeast(1)
                 val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 2000).coerceIn(1, 2000)
-                if (offset > lines.size) return "(file has ${lines.size} lines; offset $offset is past EOF)"
-                val end = (offset - 1 + limit).coerceAtMost(lines.size)
-                (offset - 1 until end).joinToString("\n") { idx ->
-                    val line = lines[idx].trimEnd('\r')
-                    String.format("%6d\t%s", idx + 1, line)
-                }
+                DesktopLocalFileTools.read(confinedPath(p, root, mustExist = true).toFile(), p, offset, limit)
             }
             "Write" -> {
                 val p = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("path required")
@@ -266,36 +241,19 @@ class DesktopLocalWorkspaceExecutor {
                 val pattern = (args["pattern"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: "*"
                 val baseArg = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
                 val start = if (baseArg != null) confinedPath(baseArg, root, mustExist = true) else root
-                val matches = walkFiles(start, root, maxFiles = 500) { globMatches(pattern, it) }
-                if (matches.isEmpty()) "(no matches)" else matches.joinToString("\n")
+                DesktopLocalFileTools.glob(start, root, pattern, job::check)
             }
             "Grep" -> {
                 val pattern = (args["pattern"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() } ?: error("pattern required")
                 val baseArg = (args["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
                 val globPat = (args["glob"] as? JsonPrimitive)?.content?.takeIf { it.isNotEmpty() }
                 val start = if (baseArg != null) confinedPath(baseArg, root, mustExist = true) else root
-                val regex = Regex(pattern)
-                val hits = mutableListOf<String>()
-                for (rel in walkFiles(start, root, maxFiles = 2000) { globPat == null || globMatches(globPat, it) }) {
-                    val f = root.resolve(rel).toFile()
-                    if (!f.isFile || f.length() > 512 * 1024) continue
-                    val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
-                    if (isBinary(bytes)) continue
-                    val lines = String(bytes, Charsets.UTF_8).lines()
-                    for ((i, line) in lines.withIndex()) {
-                        if (regex.containsMatchIn(line)) {
-                            hits += "$rel:${i + 1}:${line.take(300)}"
-                            if (hits.size >= 200) break
-                        }
-                    }
-                    if (hits.size >= 200) break
-                }
-                if (hits.isEmpty()) "(no matches)" else hits.joinToString("\n")
+                DesktopLocalFileTools.grep(start, root, Regex(pattern), globPat, job::check)
             }
             "Bash" -> {
                 val cmd = (args["command"] as? JsonPrimitive)?.content.orEmpty()
                 val timeoutMs = ((args["timeout_ms"] as? JsonPrimitive)?.longOrNull ?: 120_000L).coerceIn(5_000L, 600_000L)
-                val r = runShellJson(reqId, cmd, root, timeoutMs, shellPref)
+                val r = runShellJson(job, cmd, root, timeoutMs, shellPref)
                 val stdout = (r["stdout"] as? JsonPrimitive)?.content.orEmpty()
                 val stderr = (r["stderr"] as? JsonPrimitive)?.content.orEmpty()
                 val code = (r["exitCode"] as? JsonPrimitive)?.intOrNull ?: 0
@@ -314,37 +272,30 @@ class DesktopLocalWorkspaceExecutor {
         }
     }
 
-    private fun runShellJson(reqId: String, command: String, root: Path, timeoutMs: Long, shellPref: String): JsonObject {
-        val argv = shellCommand(command, shellPref)
-        val pb = ProcessBuilder(argv).directory(root.toFile())
-        val proc = pb.start()
-        runningProcs[reqId] = proc
-        try {
-            val outBuf = ByteArrayOutputStreamCapped(256 * 1024)
-            val errBuf = ByteArrayOutputStreamCapped(256 * 1024)
-            val tOut = Thread { proc.inputStream.use { outBuf.drain(it) } }.apply { isDaemon = true; start() }
-            val tErr = Thread { proc.errorStream.use { errBuf.drain(it) } }.apply { isDaemon = true; start() }
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            val timedOut = !finished
-            if (timedOut) {
-                runCatching { proc.descendants().forEach { it.destroyForcibly() } }
-                runCatching { proc.destroyForcibly() }
-            }
-            tOut.join(2000)
-            tErr.join(2000)
-            val exitCode = if (timedOut) -1 else proc.exitValue()
-            return buildJsonObject {
-                put("stdout", outBuf.text())
-                put("stderr", errBuf.text())
-                put("exitCode", exitCode)
-                put("timedOut", timedOut)
-                put("truncated", outBuf.truncated || errBuf.truncated)
-            }
-        } finally {
-            runningProcs.remove(reqId)
-            if (proc.isAlive) {
-                runCatching { proc.descendants().forEach { it.destroyForcibly() } }
-                runCatching { proc.destroyForcibly() }
+    private fun runShellJson(job: DesktopLocalJobs.Job, command: String, root: Path, timeoutMs: Long, shellPref: String): JsonObject {
+        job.check()
+        val proc = ProcessBuilder(shellCommand(command, shellPref)).directory(root.toFile()).start()
+        val tree = ProcessTree(proc)
+        return job.during(tree::kill) {
+            try {
+                val outBuf = ByteArrayOutputStreamCapped(256 * 1024)
+                val errBuf = ByteArrayOutputStreamCapped(256 * 1024)
+                val tOut = Thread { proc.inputStream.use { outBuf.drain(it) } }.apply { isDaemon = true; start() }
+                val tErr = Thread { proc.errorStream.use { errBuf.drain(it) } }.apply { isDaemon = true; start() }
+                val timedOut = !proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+                if (timedOut) tree.kill()
+                tOut.join(2000)
+                tErr.join(2000)
+                val exitCode = if (timedOut) -1 else proc.exitValue()
+                buildJsonObject {
+                    put("stdout", outBuf.text())
+                    put("stderr", errBuf.text())
+                    put("exitCode", exitCode)
+                    put("timedOut", timedOut)
+                    put("truncated", outBuf.truncated || errBuf.truncated)
+                }
+            } finally {
+                if (proc.isAlive) tree.kill()
             }
         }
     }
@@ -462,38 +413,6 @@ class DesktopLocalWorkspaceExecutor {
             binary = offset == 0L && isBinary(slice),
             data = Base64.getEncoder().encodeToString(slice),
         )
-    }
-
-    private fun walkFiles(start: Path, root: Path, maxFiles: Int, predicate: (String) -> Boolean): List<String> {
-        val skip = setOf(".git", "node_modules", "target", ".gradle", "build", ".idea", "DerivedData")
-        val out = mutableListOf<String>()
-        fun visit(dir: Path) {
-            if (out.size >= maxFiles) return
-            val children = runCatching { Files.list(dir).use { it.toList() } }.getOrNull().orEmpty()
-            for (child in children) {
-                if (out.size >= maxFiles) return
-                val name = child.name
-                if (name.startsWith(".") || name in skip) continue
-                if (Files.isSymbolicLink(child)) continue
-                if (child.isDirectory()) {
-                    visit(child)
-                } else {
-                    val rel = root.relativize(child).toString().replace('\\', '/')
-                    if (predicate(rel)) out += rel
-                }
-            }
-        }
-        if (start.isDirectory()) visit(start)
-        return out.sorted()
-    }
-
-    private fun globMatches(pattern: String, relPath: String): Boolean {
-        val normalized = pattern.replace('\\', '/')
-        val matcher = runCatching {
-            val full = if ('/' in normalized) normalized else "**/$normalized"
-            FileSystems.getDefault().getPathMatcher("glob:$full")
-        }.getOrNull() ?: return relPath.contains(normalized)
-        return matcher.matches(Path.of(relPath)) || matcher.matches(Path.of("/$relPath"))
     }
 
     private fun readBounded(file: File, cap: Int): ByteArray {

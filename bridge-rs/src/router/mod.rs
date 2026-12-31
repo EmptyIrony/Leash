@@ -305,6 +305,11 @@ impl Router {
         self.projects.stop();
         for id in &self.order { self.hubs[id].stop(); }
     }
+
+    /// Whether any hub still has an agent child running (used during shutdown to let SIGKILL escalation finish).
+    pub fn any_agent_alive(&self) -> bool {
+        self.order.iter().any(|id| self.hubs[id].has_live_agent())
+    }
 }
 
 impl Front for Router {

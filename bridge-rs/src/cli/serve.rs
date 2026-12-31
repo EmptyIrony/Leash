@@ -112,7 +112,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
     // Remote workspace per-agent wiring (Phase 3): launch args / agent_file apply only when static workspace is on;
     // workspace_session_meta (Claude disallowedTools + permissions.allow) is always prepared so dynamic per-session
     // desktop workspaces also disable host-local file tools cleanly while cloud sessions stay untouched.
-    let ws_enabled = s.workspace.as_ref().is_some_and(|w| crate::workspace::agent_enabled(w.agents.as_deref(), &p.id));
+    let ws_enabled = s.workspace.as_ref().is_some_and(|w| crate::workspace::agent_enabled(&w.agents, &p.id));
     let antigravity_opt_in = s.workspace.as_ref().is_some_and(|w| w.antigravity_agent);
     let family = crate::workspace::agentcfg::family_of(&p.id, &p.label, a.get("kind").str_or_empty(), is_agy);
     let existing_meta = a.get("sessionMeta").clone();
@@ -367,7 +367,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     match &ws_setting {
         crate::workspace::WorkspaceSetting::On(ws) => {
             log(format!("remote workspace: {} (token kept by the bridge)", ws.url));
-            if let Some(agents) = &ws.agents { log(format!("remote workspace: agents {}", agents.join(", "))); }
+            log(format!("remote workspace: agents {}", ws.agents.join(", ")));
             let ws_fetch: Result<FetchFn, String> = if crate::workspace::tunnel::is_tunnel_url(&ws.url) {
                 match &ws.tunnel {
                     Some(t) => match crate::workspace::tunnel::TunnelServer::start(&t.listen, ws.token.clone(), log_fn()) {
@@ -387,7 +387,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
             match ws_fetch {
                 Ok(ws_fetch) => {
                     static_ws_client = Some(Arc::new(crate::workspace::RemoteWorkspaceClient::new(ws.url.clone(), ws.token.clone(), ws_fetch)));
-                    static_ws_agents = ws.agents.clone();
+                    static_ws_agents = Some(ws.agents.clone());
                     workspace_run = Some(ws.clone());
                 }
                 Err(e) => log(format!("remote workspace off: {}", e)),
@@ -569,7 +569,12 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     host.close();
     if let Some(t) = &tunnel_keep { t.close(); }
     if let Some(sc) = &sidecar { sc.stop(); }
-    rt::sleep_ms(500);
+    // Wait until every stopped agent has exited (up to 2.5 s so AcpProcess::stop()'s 2 s SIGKILL escalation fires
+    // and reaps a stuck child/group before the bridge exits — BR S5).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2_500);
+    while router.any_agent_alive() && std::time::Instant::now() < deadline {
+        rt::sleep_ms(20);
+    }
     0
 }
 

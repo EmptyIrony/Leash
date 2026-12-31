@@ -24,7 +24,7 @@
 //! (`TunnelRegistry::fetch_fn`), so the extension, the client and their tests stay as they are.
 
 use super::lock;
-use super::server::handle_body;
+use super::server::handle_body_cancellable;
 use super::Workspace;
 use crate::crypto;
 use crate::hub::LogFn;
@@ -849,6 +849,7 @@ fn session_with_stream(workspace: &Arc<Workspace>, shared: &Arc<TunnelClientShar
     };
 
     let in_flight = Arc::new(AtomicUsize::new(0));
+    let session_cancel = rt::Cancel::new();
     let result: Result<(), String>;
     loop {
         let msg = match reader.read() {
@@ -856,8 +857,8 @@ fn session_with_stream(workspace: &Arc<Workspace>, shared: &Arc<TunnelClientShar
             Err(e) => { result = Err(format!("connection lost: {}", e)); break; }
         };
         match msg {
-            Message::Text(t) => handle_client_message(workspace, &tx, t.as_str(), &in_flight, &open, log),
-            Message::Binary(b) => handle_client_message(workspace, &tx, &String::from_utf8_lossy(&b), &in_flight, &open, log),
+            Message::Text(t) => handle_client_message(workspace, &tx, t.as_str(), &in_flight, &open, &session_cancel, log),
+            Message::Binary(b) => handle_client_message(workspace, &tx, &String::from_utf8_lossy(&b), &in_flight, &open, &session_cancel, log),
             Message::Ping(d) => {
                 if tx.send(TunnelOut::Pong(d)).is_err() { result = Err("connection lost".into()); break; }
             }
@@ -868,6 +869,8 @@ fn session_with_stream(workspace: &Arc<Workspace>, shared: &Arc<TunnelClientShar
         if shared.closed.load(Ordering::SeqCst) { result = Ok(()); break; }
     }
     open.store(false, Ordering::SeqCst);
+    // Cancel every in-flight tool call (e.g. Bash) from this disconnected tunnel session so it does not keep running orphaned.
+    session_cancel.cancel();
     rt::clear_timer(hb);
     shutdown_logged(&stream, log, "workspace tunnel client");
     drop(tx);
@@ -889,7 +892,7 @@ fn send_response(tx: &mpsc::Sender<TunnelOut>, id: u64, status: u16, body: &str,
     }
 }
 
-fn handle_client_message(workspace: &Arc<Workspace>, tx: &mpsc::Sender<TunnelOut>, text: &str, in_flight: &Arc<AtomicUsize>, open: &Arc<AtomicBool>, log: &LogFn) {
+fn handle_client_message(workspace: &Arc<Workspace>, tx: &mpsc::Sender<TunnelOut>, text: &str, in_flight: &Arc<AtomicUsize>, open: &Arc<AtomicBool>, session_cancel: &rt::Cancel, log: &LogFn) {
     let Ok(msg) = crate::json::parse(text) else {
         (log)("workspace tunnel: ignoring a malformed message from the bridge".to_string());
         return;
@@ -917,10 +920,10 @@ fn handle_client_message(workspace: &Arc<Workspace>, tx: &mpsc::Sender<TunnelOut
                 send_response(tx, id, 429, "", "", open, log);
                 return;
             }
-            let (ws, body, tx2, in_flight2, open2, log2) = (workspace.clone(), body.to_string(), tx.clone(), in_flight.clone(), open.clone(), log.clone());
+            let (ws, body, tx2, in_flight2, open2, sc2, log2) = (workspace.clone(), body.to_string(), tx.clone(), in_flight.clone(), open.clone(), session_cancel.clone(), log.clone());
             let spawned = std::thread::Builder::new().name(format!("workspace-tunnel-req-{}", id)).spawn(move || {
                 let _guard = InFlight(in_flight2);
-                let (status, answer, ctype) = handle_body(&ws, &body);
+                let (status, answer, ctype) = handle_body_cancellable(&ws, &body, Some(&sc2));
                 send_response(&tx2, id, status, &answer, ctype, &open2, &log2);
             });
             if let Err(e) = spawned {

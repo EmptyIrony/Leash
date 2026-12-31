@@ -319,6 +319,8 @@ impl Hub {
     pub fn downgrade(&self) -> WeakHub { WeakHub(Arc::downgrade(&self.0)) }
     /// The running agent's pid.
     pub fn agent_pid(&self) -> Option<u32> { self.lock().agent.as_ref().and_then(|a| a.pid()) }
+    /// Whether the hub currently has a live agent child process.
+    pub fn has_live_agent(&self) -> bool { self.lock().agent.as_ref().is_some_and(|a| a.is_alive()) }
 }
 
 /// The locked state. Events queued while it is held go to the listeners when it is let go.

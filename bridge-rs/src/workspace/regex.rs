@@ -296,12 +296,16 @@ enum Inst {
     Match,
 }
 
+/// Caps total AST compilation steps so empty-group repetitions like `((((){1000}){1000}){1000}){1000}` cannot spin.
+const MAX_COMPILE_STEPS: usize = MAX_INSTRUCTIONS * 4;
+
 struct Compiler {
     insts: Vec<Inst>,
+    steps: usize,
 }
 
 impl Compiler {
-    fn new() -> Compiler { Compiler { insts: Vec::new() } }
+    fn new() -> Compiler { Compiler { insts: Vec::new(), steps: 0 } }
 
     /// Every instruction emitted goes through here, so the hard cap also holds inside
     /// repetition loops (not only on entry to `compile`).
@@ -313,7 +317,10 @@ impl Compiler {
     }
 
     fn compile(&mut self, node: &Node, next: usize) -> Result<usize, String> {
-        if self.insts.len() > MAX_INSTRUCTIONS { return Err("pattern is too complex".into()); }
+        self.steps = self.steps.saturating_add(1);
+        if self.steps > MAX_COMPILE_STEPS || self.insts.len() > MAX_INSTRUCTIONS {
+            return Err("pattern is too complex".into());
+        }
         match node {
             Node::Empty => Ok(next),
             Node::Char(c) => self.emit(Inst::Char(CharMatcher::Char(*c), next)),
@@ -340,6 +347,14 @@ impl Compiler {
     }
 
     fn compile_repeat(&mut self, inner: &Node, min: usize, max: Option<usize>, next: usize) -> Result<usize, String> {
+        // Short-circuit repetitions of empty-emitting expressions (e.g. `(?:){1000}`): repeating a no-op is a no-op.
+        let before = self.insts.len();
+        let probe = self.compile(inner, next)?;
+        if probe == next && self.insts.len() == before {
+            return Ok(next);
+        }
+        self.insts.truncate(before);
+
         let mut cur = match max {
             Some(m) if m == min => next,
             Some(m) => {
@@ -407,20 +422,37 @@ impl Regex {
     }
 
     /// Whether the pattern matches anywhere in `text`.
+    #[cfg(test)]
     pub fn is_match(&self, text: &str) -> bool {
+        self.is_match_checked(text, || Ok(())).unwrap_or(false)
+    }
+
+    /// Like [`is_match`], invoking `check` periodically during scanning (every 256 characters and every 4,096 NFA
+    /// transitions) so a long line with a wide pattern honors cancellation and deadlines promptly (PR6 R4).
+    pub fn is_match_checked<F: FnMut() -> Result<(), String>>(&self, text: &str, mut check: F) -> Result<bool, String> {
+        check()?;
         let chars: Vec<char> = text.chars().collect();
         let mut current = Vec::new();
         let mut next = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut seen = vec![0u32; self.insts.len()];
         let mut generation = 1u32;
+        let mut steps = 0usize;
         self.add_thread(&mut current, &mut seen, generation, self.start, 0, &chars, &mut stack);
-        if self.has_match(&current) { return true; }
+        if self.has_match(&current) { return Ok(true); }
         for (pos, &ch) in chars.iter().enumerate() {
+            if pos & 255 == 0 {
+                check()?;
+            }
             next.clear();
             generation = generation.wrapping_add(1);
             if generation == 0 { seen.fill(0); generation = 1; }
             for &pc in &current {
+                steps += 1;
+                if steps >= 4096 {
+                    steps = 0;
+                    check()?;
+                }
                 if let Inst::Char(m, to) = &self.insts[pc] {
                     if m.matches(ch, self.case_insensitive) {
                         self.add_thread(&mut next, &mut seen, generation, *to, pos + 1, &chars, &mut stack);
@@ -429,10 +461,10 @@ impl Regex {
             }
             // Unanchored search: every position is also a possible start.
             self.add_thread(&mut next, &mut seen, generation, self.start, pos + 1, &chars, &mut stack);
-            if self.has_match(&next) { return true; }
+            if self.has_match(&next) { return Ok(true); }
             std::mem::swap(&mut current, &mut next);
         }
-        false
+        Ok(false)
     }
 }
 

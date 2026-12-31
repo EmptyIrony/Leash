@@ -13,6 +13,7 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     var activeRowIDs: Set<AnyHashable> = []
     var loaderRowID: AnyHashable?
     var onNearTop: (() -> Void)?
+    weak var threadProbe: MacTranscriptThreadProbe?
 
     /// Cached per-conversation layout & scroll snapshot so switching back to a recently viewed conversation is < 1ms
     /// with zero re-measurement and exact scroll position restoration.
@@ -434,6 +435,9 @@ final class MacTranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableVi
             followChange()
         } else {
             restoreAnchor(anchor)
+        }
+        if !inserted.isEmpty {
+            MainActor.assumeIsolated { threadProbe?.onRowsUpdated?() }
         }
     }
 

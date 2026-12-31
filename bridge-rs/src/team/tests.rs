@@ -303,4 +303,67 @@ mod live {
         again.stop();
         t.done();
     }
+
+    #[test]
+    fn team_handover_preserves_desktop_workspace_binding() {
+        use crate::ext::{ExtensionHost, HostOptions};
+        use crate::protocol::SessionWorkspaceRef;
+        use crate::workspace::{WorkspaceExtension, WorkspacePeers};
+
+        let home = std::env::temp_dir().join(format!("leash-team-ws-{}", crate::crypto::random_hex(4))).to_string_lossy().into_owned();
+        std::fs::create_dir_all(&home).unwrap();
+        let peers = WorkspacePeers::new(Some(&home));
+        let host = ExtensionHost::new(HostOptions {
+            extensions: vec![Arc::new(WorkspaceExtension::with_peers(None, None, peers.clone()))],
+            state_dir: None, version: "test".into(), log: Arc::new(|_| {}),
+            relay_command: vec![node(), format!("{}/tests/fixtures/mcp-relay.mjs", env!("CARGO_MANIFEST_DIR"))],
+        });
+        let mk = |id: &str, label: &str| {
+            let h = Hub::new(HubOptions {
+                id: id.into(), label: label.into(),
+                agent_command: node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+                log: Arc::new(|_| {}), home: home.clone(), locks: Locks::Off, idle_close_ms: 0,
+                extensions: Some(host.clone() as Arc<dyn crate::hub::ExtensionsApi>),
+                workspace_peers: Some(peers.clone()), ..Default::default()
+            });
+            h.start_agent();
+            h
+        };
+        let (claude, agy) = (mk("claude", "Claude Code"), mk("agy", "Antigravity"));
+        let team = Team::new(TeamOptions::new(vec![claude.clone(), agy.clone()]));
+        let ws_ref = SessionWorkspaceRef {
+            peer_id: "win-1".into(), peer_name: Some("WinPC".into()),
+            root: r"D:\Projects\Demo".into(), mcp_servers: None, skills: None,
+        };
+        // Start a workspace-bound session on claude, adopt it into a Team thread, then hand over to agy.
+        let created = claude.handle_call(None, "session/new", obj! {
+            "cwd" => r"D:\Projects\Demo",
+            "workspace" => crate::protocol::to_value(&ws_ref),
+        }).unwrap();
+        let claude_sid = created.get("sessionId").to_js_string();
+        assert_eq!(peers.session_workspace(&claude_sid), Some(ws_ref.clone()));
+
+        let th = team.start(&obj! { "agent" => "claude", "sessionId" => claude_sid.as_str(), "cwd" => r"D:\Projects\Demo" }).unwrap().get("thread").clone();
+        let tid = th.get("id").to_js_string();
+        team.hand_over(&obj! { "threadId" => tid.as_str(), "to" => "agy", "question" => "Continue on Windows" }).unwrap();
+
+        let mut agy_sid = None;
+        for _ in 0..300 {
+            if let Some(th) = thread(&team.board(), &tid) && !th.get("handoff").truthy() {
+                if let Some(s) = th.at(&["sessions", "agy"]).as_str().filter(|s| !s.is_empty()) {
+                    agy_sid = Some(s.to_string());
+                    break;
+                }
+            }
+            rt::sleep_ms(10);
+        }
+        let agy_sid = agy_sid.expect("agy session created by hand-over");
+        assert_eq!(peers.session_workspace(&agy_sid), Some(ws_ref), "team hand-over must keep desktop workspace binding");
+
+        team.stop();
+        claude.stop();
+        agy.stop();
+        host.close();
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

@@ -15,6 +15,7 @@ struct MacProjectTaskRow: View {
     static let icon: CGFloat = 18
     static let gap: CGFloat = 8
     static let inset: CGFloat = 8
+    static let iconCenterOffset = CGPoint(x: inset + icon * 0.5, y: 9 + icon * 0.5)
 
     /// Said nowhere else: the group's header has the plain status.
     private var exceptional: Bool { task.handoff != nil || (task.status == .working && task.sessionId == nil && !task.running) }
@@ -56,6 +57,7 @@ struct MacProjectTaskRow: View {
         HStack(alignment: .top, spacing: Self.gap) {
             AgentIcon(agent: task.agent, size: 16)
                 .frame(width: Self.icon, height: Self.icon)
+                .macThreadRowIcon(task.id)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: task.title)
@@ -64,9 +66,15 @@ struct MacProjectTaskRow: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .macThreadRowWords(task.id, line: 0)
                 news
-                if exceptional { ProjectStatusPill(task: task) }
+                    .macThreadRowWords(task.id, line: 1)
+                if exceptional {
+                    ProjectStatusPill(task: task)
+                        .macThreadRowWords(task.id, line: 1)
+                }
                 facts
+                    .macThreadRowWords(task.id, line: 2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

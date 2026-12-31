@@ -33,7 +33,7 @@ mod tests;
 
 pub use client::RemoteWorkspaceClient;
 pub use ext::WorkspaceExtension;
-pub use peer::{LocalMcpExtension, WorkspacePeers, LOCAL_MCP_SERVER};
+pub use peer::{LocalMcpExtension, PeerCallError, WorkspacePeers, LOCAL_MCP_SERVER};
 pub use server::WorkspaceServer;
 pub use settings::{agent_enabled, workspace_setting, TunnelConfig, WorkspaceConfig, WorkspaceSetting};
 
@@ -43,7 +43,8 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The MCP server name agents and the bridge's configuration use for the remote workspace.
-pub const WORKSPACE_SERVER: &str = "workspace";
+/// Must not be `"workspace"` — Claude Code >= 2.1.128 reserves `"workspace"` and silently skips it (T1).
+pub const WORKSPACE_SERVER: &str = "leash_workspace";
 
 mod server {
     use super::*;
@@ -143,7 +144,7 @@ mod server {
         obj! { "content" => arr![obj! { "type" => "text", "text" => text }], "isError" => is_error }
     }
 
-    fn handle_message(ws: &Workspace, msg: &Value) -> Result<Option<Value>, (i16, Value)> {
+    fn handle_message(ws: &Workspace, msg: &Value, extra_cancel: Option<&rt::Cancel>) -> Result<Option<Value>, (i16, Value)> {
         if !msg.is_object() { return Err((400, jsonrpc_error(Value::Null, -32600, "Invalid Request"))); }
         let Some(method) = msg.get("method").as_str() else {
             // A response or other non-request JSON-RPC object: nothing to answer.
@@ -179,6 +180,10 @@ mod server {
                 }
                 let args = if params.get("arguments").is_object() { params.get("arguments").clone() } else { Value::object() };
                 let (cancel, _guard) = ws.track_request(id.to_json());
+                if let Some(ext) = extra_cancel {
+                    let c = cancel.clone();
+                    ext.on_cancel(move || c.cancel());
+                }
                 match ws.invoke_with_cancel(name, &args, &cancel) {
                     Some(Ok(text)) => mcp_text(&text, false),
                     Some(Err(text)) => mcp_text(&text, true),
@@ -191,14 +196,14 @@ mod server {
     }
 
     /// Handles one raw MCP JSON-RPC body exactly like `POST /mcp` does after its auth check, for the
-    /// reverse tunnel (where the transport auth happened at the WebSocket upgrade). Returns
-    /// `(status, body, content_type)`; the tunnel peer sends them back as a `workspace_response`.
-    pub(super) fn handle_body(ws: &Workspace, body: &str) -> (u16, String, &'static str) {
+    /// reverse tunnel (where the transport auth happened at the WebSocket upgrade). When `cancel` fires
+    /// (e.g. tunnel session disconnect), any in-flight tool call is aborted promptly.
+    pub(super) fn handle_body_cancellable(ws: &Workspace, body: &str, cancel: Option<&rt::Cancel>) -> (u16, String, &'static str) {
         if body.len() > MAX_BODY { return (413, String::new(), ""); }
         if body.is_empty() { return (400, jsonrpc_error(Value::Null, -32700, "Parse error").to_json(), "application/json"); }
         let parsed = crate::json::parse(body);
         let Ok(msg) = parsed else { return (400, jsonrpc_error(Value::Null, -32700, "Parse error").to_json(), "application/json"); };
-        match handle_message(ws, &msg) {
+        match handle_message(ws, &msg, cancel) {
             Ok(Some(answer)) => (200, answer.to_json(), "application/json"),
             Ok(None) => (202, String::new(), ""),
             Err((status, answer)) => (status as u16, answer.to_json(), "application/json"),
@@ -235,7 +240,7 @@ mod server {
         let Ok(msg) = parsed else {
             return reply(&mut w, 400, Some(&jsonrpc_error(Value::Null, -32700, "Parse error")), "");
         };
-        match handle_message(ws, &msg) {
+        match handle_message(ws, &msg, None) {
             Ok(Some(answer)) => reply(&mut w, 200, Some(&answer), ""),
             Ok(None) => reply(&mut w, 202, None, ""),
             Err((status, answer)) => reply(&mut w, status as u16, Some(&answer), ""),
@@ -262,6 +267,8 @@ const MAX_RESULT_LIMIT: usize = 2000;
 const DEFAULT_BASH_TIMEOUT_MS: u64 = 30_000;
 const MIN_BASH_TIMEOUT_MS: u64 = 100;
 const MAX_BASH_TIMEOUT_MS: u64 = 300_000;
+/// Maximum wall-clock time a Glob or Grep walk/scan may run before returning a timeout error.
+const SEARCH_DEADLINE_MS: u64 = 30_000;
 
 /// Key used by `PathLocks`: case-folded on Windows and macOS so concurrent writes to `src/Foo.rs` and
 /// `src/foo.rs` before the file exists serialize on the same mutex rather than racing on the same inode.
@@ -363,8 +370,8 @@ impl Workspace {
             "Read" => self.read(args),
             "Write" => self.write(args),
             "Edit" => self.edit(args),
-            "Glob" => self.glob(args),
-            "Grep" => self.grep(args),
+            "Glob" => self.glob(args, cancel, Duration::from_millis(SEARCH_DEADLINE_MS)),
+            "Grep" => self.grep(args, cancel, Duration::from_millis(SEARCH_DEADLINE_MS)),
             "Bash" => self.bash(args, cancel),
             _ => return None,
         })
@@ -442,17 +449,26 @@ impl Workspace {
         name.to_str().is_some_and(|s| s.eq_ignore_ascii_case(".git") || s.eq_ignore_ascii_case("target") || s.eq_ignore_ascii_case("node_modules"))
     }
 
-    fn walk_files(&self, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    fn check_search_budget(cancel: &rt::Cancel, deadline: Instant) -> Result<(), String> {
+        if cancel.is_cancelled() { return Err("cancelled: true".into()); }
+        if Instant::now() >= deadline { return Err("search timed out".into()); }
+        Ok(())
+    }
+
+    fn walk_files(&self, base: &Path, out: &mut Vec<PathBuf>, cancel: &rt::Cancel, deadline: Instant) -> Result<(), String> {
+        Self::check_search_budget(cancel, deadline)?;
         let metadata = fs::metadata(base).map_err(|e| format!("cannot stat {}: {}", base.display(), e))?;
         if metadata.is_file() { out.push(base.to_path_buf()); return Ok(()); }
         if !metadata.is_dir() { return Err(format!("not a regular file or directory: {}", base.display())); }
         let mut stack = vec![base.to_path_buf()];
         while let Some(dir) = stack.pop() {
+            Self::check_search_budget(cancel, deadline)?;
             let rd = match fs::read_dir(&dir) {
                 Ok(rd) => rd,
                 Err(e) => if dir == base { return Err(format!("cannot read directory {}: {}", dir.display(), e)); } else { continue },
             };
             for entry in rd.flatten() {
+                Self::check_search_budget(cancel, deadline)?;
                 let Ok(file_type) = entry.file_type() else { continue };
                 if file_type.is_symlink() { continue; } // never follow symlinks while walking
                 let path = entry.path();
@@ -561,18 +577,27 @@ impl Workspace {
         }
     }
 
-    /// Writes through an exclusively created temporary file (synced before it replaces the target). The
-    /// `Ok` note carries a warning when a leftover backup could not be removed after a successful write.
+    /// Writes through an exclusively created temporary file (synced before it replaces the target),
+    /// preserving any existing file's permissions (e.g. executable or 0600 mode on Unix). The `Ok` note
+    /// carries a warning when a leftover backup could not be removed after a successful write.
     fn atomic_write(target: &Path, bytes: &[u8]) -> Result<Option<String>, String> {
-        if let Ok(meta) = fs::symlink_metadata(target) {
-            if meta.is_dir() { return Err(format!("cannot write {}: it is a directory", target.display())); }
-        }
+        let existing_perms = match fs::symlink_metadata(target) {
+            Ok(meta) => {
+                if meta.is_dir() { return Err(format!("cannot write {}: it is a directory", target.display())); }
+                Some(meta.permissions())
+            }
+            Err(_) => None,
+        };
         let dir = target.parent().ok_or_else(|| format!("cannot write {}: no parent directory", target.display()))?;
         let name = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
         let tmp = dir.join(format!(".{}.{}.tmp", name, crypto::random_hex(6)));
         let written = (|| -> Result<(), String> {
             let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)
                 .map_err(|e| format!("cannot create temporary file {}: {}", tmp.display(), e))?;
+            if let Some(perms) = existing_perms {
+                fs::set_permissions(&tmp, perms)
+                    .map_err(|e| format!("cannot preserve permissions on {}: {}", tmp.display(), e))?;
+            }
             f.write_all(bytes).map_err(|e| format!("cannot write {}: {}", tmp.display(), e))?;
             f.sync_all().map_err(|e| format!("cannot sync {}: {}", tmp.display(), e))
         })();
@@ -812,20 +837,24 @@ impl Workspace {
         })
     }
 
-    fn glob(&self, args: &Value) -> Result<String, String> {
+    fn glob(&self, args: &Value, cancel: &rt::Cancel, budget: Duration) -> Result<String, String> {
+        let deadline = Instant::now() + budget;
+        Self::check_search_budget(cancel, deadline)?;
         let pattern = Self::non_empty_arg(args, "pattern")?;
+        let compiled = glob::CompiledGlob::new(pattern).map_err(|e| format!("invalid glob '{}': {}", pattern, e))?;
         let base_arg = Self::optional_path(args, "path")?;
         let base = self.resolve(base_arg)?;
         let metadata = fs::metadata(&base).map_err(|e| format!("cannot stat {}: {}", base_arg, e))?;
         if !metadata.is_dir() { return Err(format!("Glob base path is not a directory: {}", base_arg)); }
         let limit = Self::int_arg(args, "limit", DEFAULT_GLOB_LIMIT as u64, 1, MAX_RESULT_LIMIT as u64)? as usize;
         let mut files = Vec::new();
-        self.walk_files(&base, &mut files)?;
+        self.walk_files(&base, &mut files, cancel, deadline)?;
         let mut matches = Vec::new();
         for file in files {
+            Self::check_search_budget(cancel, deadline)?;
             let rel_base = Self::rel_to(&base, &file);
             if rel_base.is_empty() { continue; }
-            if glob::matches(pattern, &rel_base) {
+            if compiled.matches(&rel_base) {
                 matches.push(self.rel_string(&file));
             }
         }
@@ -843,7 +872,9 @@ impl Workspace {
         Ok(out.join("\n"))
     }
 
-    fn grep(&self, args: &Value) -> Result<String, String> {
+    fn grep(&self, args: &Value, cancel: &rt::Cancel, budget: Duration) -> Result<String, String> {
+        let deadline = Instant::now() + budget;
+        Self::check_search_budget(cancel, deadline)?;
         let pattern = Self::non_empty_arg(args, "pattern")?;
         let case_insensitive = args.get("case_insensitive").as_bool().unwrap_or(false);
         let re = regex::Regex::new(pattern, case_insensitive).map_err(|e| format!("invalid regex '{}': {}", pattern, e))?;
@@ -854,23 +885,24 @@ impl Workspace {
         if !base_is_dir && !metadata.is_file() { return Err(format!("not a regular file or directory: {}", base_arg)); }
         let filter = match args.get("glob") {
             Value::Null => None,
-            Value::String(s) if !s.is_empty() => Some(s.as_str()),
+            Value::String(s) if !s.is_empty() => Some((s.as_str(), glob::CompiledGlob::new(s).map_err(|e| format!("invalid glob '{}': {}", s, e))?)),
             Value::String(_) => return Err("argument 'glob' must not be empty".into()),
             _ => return Err("argument 'glob' must be a string".into()),
         };
         let limit = Self::int_arg(args, "limit", DEFAULT_GREP_LIMIT as u64, 1, MAX_RESULT_LIMIT as u64)? as usize;
         let mut files = Vec::new();
-        self.walk_files(&base, &mut files)?;
+        self.walk_files(&base, &mut files, cancel, deadline)?;
         files.sort();
         let mut hits: Vec<String> = Vec::new();
         let mut total_bytes = 0usize;
         let mut truncated = false;
         let mut skipped_large = 0usize;
         'files: for file in files {
-            if let Some(g) = filter {
+            Self::check_search_budget(cancel, deadline)?;
+            if let Some((raw, ref compiled)) = filter {
                 let rel_base = Self::rel_to(&base, &file);
-                let target = if g.contains('/') { rel_base } else { file.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string() };
-                if !glob::matches(g, &target) { continue; }
+                let target = if raw.contains('/') { rel_base } else { file.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string() };
+                if !compiled.matches(&target) { continue; }
             }
             let Ok(meta) = fs::metadata(&file) else { continue };
             if meta.len() > MAX_FILE_BYTES as u64 { skipped_large += 1; continue; }
@@ -891,6 +923,7 @@ impl Workspace {
             let rel_root = self.rel_string(&file);
             let mut index = 0usize;
             loop {
+                Self::check_search_budget(cancel, deadline)?;
                 let got = match Self::read_line_bounded(&mut reader, &mut line, MAX_GREP_LINE_BYTES, &mut total_read, MAX_FILE_BYTES as u64) {
                     Ok(g) => g,
                     Err(_) => break, // file grew past the limit or a read error: stop this file, keep going
@@ -898,7 +931,7 @@ impl Workspace {
                 let Some(line_truncated) = got else { break };
                 index += 1;
                 let text = String::from_utf8_lossy(&line);
-                if !re.is_match(&text) { continue; }
+                if !re.is_match_checked(&text, || Self::check_search_budget(cancel, deadline))? { continue; }
                 let entry = if line_truncated { format!("{}:{}:{} …[line truncated]", rel_root, index, text) } else { format!("{}:{}:{}", rel_root, index, text) };
                 if hits.len() >= limit || total_bytes + entry.len() + 1 > MAX_GREP_BYTES {
                     truncated = true;
@@ -1061,7 +1094,32 @@ fn run_kill_tool(cmd: &mut Command, what: &str, notes: &mut Vec<String>) {
     }
 }
 
+fn is_workspace_env_key_mode(key: &std::ffi::OsStr, case_insensitive: bool) -> bool {
+    let lossy = key.to_string_lossy();
+    let bytes = lossy.as_bytes();
+    const PREFIX: &[u8] = b"LEASH_WORKSPACE";
+    if case_insensitive {
+        bytes.get(..PREFIX.len()).is_some_and(|p| p.eq_ignore_ascii_case(PREFIX))
+    } else {
+        bytes.starts_with(PREFIX)
+    }
+}
+
+fn is_workspace_env_key(key: &std::ffi::OsStr) -> bool {
+    is_workspace_env_key_mode(key, cfg!(windows))
+}
+
 fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) -> Result<ShellRun, String> {
+    run_shell_with_extra_env(command, cwd, timeout_ms, cancel, &[])
+}
+
+fn run_shell_with_extra_env(
+    command: &str,
+    cwd: &Path,
+    timeout_ms: u64,
+    cancel: &rt::Cancel,
+    extra_env: &[(&std::ffi::OsStr, &std::ffi::OsStr)],
+) -> Result<ShellRun, String> {
     #[cfg(windows)]
     let mut cmd = {
         use std::os::windows::process::CommandExt;
@@ -1079,6 +1137,20 @@ fn run_shell(command: &str, cwd: &Path, timeout_ms: u64, cancel: &rt::Cancel) ->
         c.process_group(0);
         c
     };
+    // Strip LEASH_WORKSPACE* (e.g. LEASH_WORKSPACE_TOKEN) using vars_os + env_remove so non-UTF-8 vars are never
+    // touched (no panic) and a shell command does not inherit the server's workspace env vars (case-insensitive on Windows).
+    for (k, _) in std::env::vars_os() {
+        if is_workspace_env_key(&k) {
+            cmd.env_remove(&k);
+        }
+    }
+    for (k, v) in extra_env {
+        if is_workspace_env_key(k) {
+            cmd.env_remove(k);
+        } else {
+            cmd.env(k, v);
+        }
+    }
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("failed to start shell: {}", e))?;
     let stdout = child.stdout.take().ok_or_else(|| "failed to capture stdout".to_string())?;
