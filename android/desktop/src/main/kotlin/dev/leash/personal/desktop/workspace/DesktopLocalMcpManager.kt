@@ -31,7 +31,8 @@ import kotlinx.serialization.json.put
  * The servers are asked side by side and each has its own time limit: one that hangs delays none of the others.
  */
 class DesktopLocalMcpManager(
-    private val probeTimeoutMs: Long = 15_000L,
+    /** Long enough for a first `npx -y` or `uvx`, which downloads the server before it answers. */
+    private val probeTimeoutMs: Long = 60_000L,
     private val callTimeoutMs: Long = 115_000L,
 ) {
     private data class LiveServer(
@@ -63,15 +64,23 @@ class DesktopLocalMcpManager(
 
         /**
          * Waits for the answers and returns every server; null when a later round took over. `onPartial` gets the servers
-         * known so far when some have still not answered after `partialAfterMs`.
+         * known so far when some have still not answered after `partialAfterMs`, and again whenever another one has.
          */
         fun await(partialAfterMs: Long = 2_000L, onPartial: ((List<WorkspaceMcpServerInfo>) -> Unit)? = null): List<WorkspaceMcpServerInfo>? {
-            if (onPartial != null) {
-                join(partialAfterMs)
-                if (probes.any { it.isAlive } && isCurrent()) onPartial(summaries())
-            }
             // Each probe keeps to its limit; the margin is for starting a process and ending it again.
-            join(probeTimeoutMs + 10_000L)
+            val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(probeTimeoutMs + 10_000L)
+            if (onPartial != null) {
+                join(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(partialAfterMs))
+                var reported = -1
+                while (isCurrent() && System.nanoTime() < until) {
+                    val asking = probes.filter { it.isAlive }
+                    if (asking.isEmpty()) break
+                    if (asking.size != reported) onPartial(summaries())
+                    reported = asking.size
+                    asking.first().join(PARTIAL_EVERY_MS)
+                }
+            }
+            join(until)
             return synchronized(reloadLock) {
                 if (current !== this) {
                     null
@@ -84,8 +93,7 @@ class DesktopLocalMcpManager(
             }
         }
 
-        private fun join(ms: Long) {
-            val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms)
+        private fun join(until: Long) {
             for (probe in probes) {
                 val left = TimeUnit.NANOSECONDS.toMillis(until - System.nanoTime())
                 if (left <= 0) return
@@ -324,5 +332,6 @@ class DesktopLocalMcpManager(
 
     private companion object {
         const val REQUEST_ID = 2
+        const val PARTIAL_EVERY_MS = 250L
     }
 }
