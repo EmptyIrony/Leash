@@ -14,6 +14,7 @@ use crate::protocol::{self, AgentFeature, CallFailure, CallProblem, RewindRefusa
 use crate::rt;
 use crate::text::js_trim;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 const MAX_CHECKPOINT_SESSIONS: usize = 200;
 const MAX_CHECKPOINTS_PER_SESSION: usize = 40;
@@ -565,6 +566,7 @@ impl Hub {
             return Err(RpcError::of(-32025, CallProblem { rewind: Some(why), ..CallFailure::RewindRefused.into() }, msg));
         }
 
+        let mut gone: Vec<Arc<Value>> = Vec::new();
         let (epoch, last_seq, cp_snapshot) = {
             let mut st = self.lock();
             if !Self::same_agent(&st, agent) {
@@ -573,6 +575,8 @@ impl Hub {
             let Some(s) = st.sessions.get_mut(sid) else {
                 return Err(RpcError::of(-32004, CallFailure::UnknownSession, "unknown session"));
             };
+            gone.extend(s.archive.iter().filter(|a| a.first_seq >= target.first_seq).map(|a| Arc::new(a.ev.update.clone())));
+            gone.extend(s.events.iter().filter(|e| e.seq >= target.first_seq).map(|e| e.update.clone()));
             truncate_session_before(s, target.first_seq);
             let epoch = s.epoch.clone();
             let last_seq = s.seq;
@@ -585,6 +589,7 @@ impl Hub {
             self.broadcast(protocol::push("session_rewound", &SessionRewoundPush { agent_id: self.id.clone(), session_id: sid.to_string(), epoch: epoch.clone(), last_seq }));
             (epoch, last_seq, snap)
         };
+        self.abandoned(sid, Some(&|text: &str| gone.iter().any(|u| u.to_json().contains(text))));
 
         let h = self.clone();
         rt::spawn("save-checkpoints", move || h.persist_checkpoints_snapshot(cp_snapshot));
@@ -701,6 +706,7 @@ impl Hub {
             air_message_id,
             true,
         )?;
+        self.abandoned(sid, None);
         Ok(protocol::to_value(&UndoResult {
             mode: UndoKind::Fork,
             session_id: sid.to_string(),
@@ -942,6 +948,7 @@ impl Hub {
             }
         }
         self.sync_session_options(agent, &new_sid, &parent_cfg, &parent_modes);
+        self.abandoned(sid, None);
 
         Ok(protocol::to_value(&UndoResult {
             mode: UndoKind::NewSession,
@@ -953,6 +960,12 @@ impl Hub {
             files_reverted,
             reverted_file_count,
         }))
+    }
+
+    /// The extensions hear that nobody goes on with a conversation, or with the part of it that was undone. A plain fork is
+    /// none of that: the conversation it came from goes on.
+    pub(crate) fn abandoned(&self, sid: &str, gone: Option<&dyn Fn(&str) -> bool>) {
+        if let Some(e) = &self.extensions { e.abandoned(&self.id, sid, gone); }
     }
 
     /// A conversation branched off a project's one is read the same way; projects/ hears of it.

@@ -592,6 +592,23 @@ fn only_so_many_tasks_work_at_once_and_an_unknown_agent_or_task_is_said() {
 }
 
 #[test]
+fn archiving_leaves_all_conversations_of_the_project() {
+    let (left, host) = crate::ext::tests::Left::host(["", ""]);
+    let t = setup_with(|_, o| o.extensions = Some(host.clone()), false);
+    let (pid, other) = (t.create(Value::object()), t.create(Value::object()));
+    let tid = t.spawn(&pid, "Parser", "mock: say done", Value::object());
+    let task = t.until(&pid, &tid, ProjectTaskStatus::ReadyForReview).session_id.unwrap();
+    let coordinator = t.project(&pid).coordinator.session_id.unwrap();
+    t.call("archive", obj! { "projectId" => pid.as_str() }).unwrap();
+    let mut heard = left.heard();
+    heard.sort();
+    let mut all = vec![(task, None), (coordinator, None)];
+    all.sort();
+    assert_eq!(heard, all, "and not those of {}", other);
+    t.done();
+}
+
+#[test]
 fn a_report_has_the_coordinators_words_and_the_bridges_numbers() {
     let t = setup();
     let pid = t.create(Value::object());

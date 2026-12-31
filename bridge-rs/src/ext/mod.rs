@@ -21,7 +21,7 @@ mod sidecar;
 mod project;
 mod team;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use host::{ExtensionHost, HostOptions};
 pub use sidecar::Sidecar;
@@ -119,6 +119,9 @@ pub trait Extension: Send + Sync {
     /// narrow after a session was bound (the workspace allowlist) overrides it so resuming never re-attaches
     /// something the current configuration no longer allows.
     fn allows(&self, _hub_id: &str, _agent_id: &str, _binding: &Value) -> bool { true }
+    /// Nobody goes on with this conversation any more: its project was archived, or an undo went on in a new one. With
+    /// `gone` only its end was undone, and `gone` tells whether a text was in there.
+    fn abandoned(&self, _hub_id: &str, _session_id: &str, _gone: Option<&dyn Fn(&str) -> bool>) {}
     fn close(&self) {}
 }
 
