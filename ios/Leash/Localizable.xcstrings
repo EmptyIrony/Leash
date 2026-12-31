@@ -19013,22 +19013,62 @@
         }
       }
     },
-    "Any folder you pick when starting a conversation is allowed.": {
+    "Agents on your bridge can then run shell commands on this Mac with your user's rights, work in the folders you allow, and use the MCP servers and Skills below. The folder list does not confine Bash: a command can reach everything you can.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "留空时允许访问新建对话中选择的任意本机目录。"
+            "value": "打开后，Bridge 上的 Agent 可以用你的用户权限在这台 Mac 上执行 shell 命令，在你允许的目录里工作，并使用下面的 MCP server 和 Skills。目录列表限制不了 Bash：你能访问的，命令都能访问。"
           }
         }
       }
     },
-    "Arguments (space-separated)": {
+    "The file tools work in the folders you started a conversation or project in on this Mac. Add folders to allow only those.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "参数（空格分隔）"
+            "value": "文件工具可以访问你在这台 Mac 上新建对话或项目时选过的目录。在这里添加目录后，就只允许访问添加的目录。"
+          }
+        }
+      }
+    },
+    "The file tools work only in these folders and what is inside them.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件工具只能访问这些目录及其中的内容。"
+          }
+        }
+      }
+    },
+    "These settings could not be read and start afresh. The old file is %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些设置无法读取，已重新开始。原文件保存在 %@。"
+          }
+        }
+      }
+    },
+    "These settings could not be read. Changes are not saved until the file ~/.leash/desktop-workspace.json is repaired or removed.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些设置无法读取。修复或删除 ~/.leash/desktop-workspace.json 之前，改动不会保存。"
+          }
+        }
+      }
+    },
+    "Arguments (one per line)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数（每行一个）"
           }
         }
       }
@@ -19129,16 +19169,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "环境变量（每行 KEY=VALUE）"
-          }
-        }
-      }
-    },
-    "Expose local project folders, MCP servers, and Skills to agents running on your bridge over the existing connection.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通过现有连接将本机项目目录、本地 MCP 服务器与 Skills 暴露给运行在 Bridge 上的 Agent。"
           }
         }
       }
@@ -19289,16 +19319,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新扫描"
-          }
-        }
-      }
-    },
-    "Restricts local workspace sessions to folders inside this list.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅允许本机工作区会话访问以下目录中的项目。"
           }
         }
       }
