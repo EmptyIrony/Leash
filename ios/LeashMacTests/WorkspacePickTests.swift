@@ -169,6 +169,24 @@ final class WorkspacePickTests: XCTestCase {
         XCTAssertNil(MacSecondOpinion.resolveWorkspace(from: cloud, for: "codex", in: model).workspace)
     }
 
+    func testUnifiedRecentWorkspacesSkipsOtherComputersFolders() {
+        let model = AppModel(persisting: false)
+        model.bridgeHome = "/Users/me"
+        let desktopOnly = #"C:\Work\DesktopApp"#
+        model.applySessions([
+            session("desktop", desktopOnly, workspace: folder(desktopOnly)),
+            session("bridge", "/Users/me/workspace/BridgeApp")
+        ], failed: [])
+        XCTAssertEqual(MacWorkspaceMapper.unifiedRecentWorkspaces(in: model).map(\.canonicalPath), ["~/workspace/BridgeApp"])
+
+        let shared = "/Users/me/workspace/Shared"
+        model.applySessions([
+            session("desktop-same", shared, workspace: folder(shared)),
+            session("bridge-same", shared)
+        ], failed: [])
+        XCTAssertEqual(MacWorkspaceMapper.unifiedRecentWorkspaces(in: model).map(\.canonicalPath), ["~/workspace/Shared"])
+    }
+
     func testFolderNamesOfBothKindsOfPath() {
         XCTAssertEqual(WorkspacePath.name(#"C:\Work\App\"#), "App")
         XCTAssertEqual(WorkspacePath.name("C:/Work/App"), "App")
