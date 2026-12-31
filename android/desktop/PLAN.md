@@ -126,6 +126,20 @@ so jdeps never names them. CI fails when jdeps names one the installed runtime l
 
 **Icon.** `node tools/make-ico.mjs` packs `src/main/resources/icons` into `installer/leash.ico`.
 
+## Notifications
+
+`notify/`: Windows' own toasts (`Windows.UI.Notifications`) through JNA, no library and no package identity. The app is known
+to Windows by `ToastIdentity`: `HKCU\Software\Classes\AppUserModelId\dev.leash.personal.desktop` with DisplayName, IconUri
+(`%APPDATA%\Leash\notification-icon.png`) and CustomActivator, written at every start. The uninstaller leaves that key; it does
+nothing without the app. A click comes back through COM (`ToastActivator`, INotificationActivationCallback, registered while
+Leash runs) with the toast's leash:// link, for banners, Action Center and toasts of an earlier run. No LocalServer32 is
+registered, so with Leash not running a click starts nothing. Starting it from there needs a single-instance check first.
+
+- One toast per request (group `req`) and per conversation (group `end`); answered, seen or another bridge: it is removed.
+- The user's own switch in Windows makes `alertRequest` / `alertTurnEnd` return false. A policy or a failing call falls back
+  to the tray's balloon, logged once. `--demo` always uses the tray, so it writes nothing.
+- `get_Setting` fails with "element not found" until the app has shown its first toast: that means enabled.
+
 ## Phases
 
 ### Phase 1 (two agents in parallel)
