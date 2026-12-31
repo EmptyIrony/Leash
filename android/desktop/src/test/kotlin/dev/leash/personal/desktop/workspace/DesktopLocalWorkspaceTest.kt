@@ -1,7 +1,9 @@
 package dev.leash.personal.desktop.workspace
 
+import dev.leash.personal.core.protocol.WorkspaceContext
 import dev.leash.personal.core.protocol.WorkspaceRequestKind
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
+import dev.leash.personal.core.protocol.decodeResult
 import java.io.File
 import java.nio.file.Files
 import kotlinx.serialization.json.Json
@@ -100,6 +102,32 @@ class DesktopLocalWorkspaceTest {
             assertTrue("browse ok: ${browseResp.error}", browseResp.ok)
             val dirs = json.parseToJsonElement(browseResp.payload!!).jsonObject["dirs"]!!.jsonArray.map { it.jsonPrimitive.content }
             assertEquals(listOf("src"), dirs)
+        } finally {
+            home.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theProjectsContextIsToldOnlyOfAPermittedFolder() {
+        val home = Files.createTempDirectory("leash-desk-context-").toRealPath().toFile()
+        val root = File(home, "project").apply { mkdirs() }
+        File(root, "CLAUDE.md").writeText("Use tabs.")
+        File(home, "other").mkdirs()
+        fun ask(folder: String) = DesktopLocalWorkspaceExecutor().execute(
+            WorkspaceRequestPush(
+                id = "c1", kind = WorkspaceRequestKind.ProjectContext, root = File(home, folder).path,
+                payload = """{"instructions":"claude","maxFileChars":40000,"maxChars":100000}""", timeoutMs = 15_000L,
+            ),
+            DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(root.path)),
+            DesktopLocalMcpManager(),
+        )
+        try {
+            val answer = ask("project")
+            assertTrue("answered: ${answer.error}", answer.ok)
+            val context = decodeResult<WorkspaceContext>(json.parseToJsonElement(answer.payload!!), "project context")
+            assertEquals(root.path, context.root)
+            assertTrue(context.files.any { it.path == File(root, "CLAUDE.md").path && it.text == "Use tabs." })
+            assertFalse("a folder nobody permitted", ask("other").ok)
         } finally {
             home.deleteRecursively()
         }

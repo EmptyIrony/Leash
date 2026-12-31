@@ -745,6 +745,7 @@ impl Extension for LocalMcpExtension {
 mod tests {
     use super::*;
     use crate::client::Client;
+    use crate::ext::InstructionsCtx;
     use crate::json::Map;
     use crate::protocol::{WorkspaceMcpToolSummary, WorkspacePeerPlatform};
     use crate::workspace::WorkspaceExtension;
@@ -784,7 +785,7 @@ mod tests {
                 path: "C:\\Users\\me\\.claude\\skills\\win-build\\SKILL.md".into(),
                 source: "claude".into(),
             }],
-            abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands]),
+            abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands, WorkspaceAbility::ProjectContext]),
         }
     }
 
@@ -893,6 +894,46 @@ mod tests {
         let r = call_tool(&peers, "Bash", obj! { "command" => "x", "run_in_background" => true }, &asks).unwrap();
         assert!(r.get("isError").as_bool() == Some(true) && r.to_json().contains("without run_in_background"), "{}", r.to_json());
         assert_eq!((asks.lock().unwrap().len(), seen.lock().unwrap().len()), (1, 3));
+    }
+
+    #[test]
+    fn a_conversation_gets_the_projects_context_and_keeps_it_while_its_cache_is_alive() {
+        let context = r#"{"root":"D:\\Projects\\Leash","system":"Windows 11 10.0","shell":"posix","shellProgram":"bash.exe","files":[{"path":"D:\\Projects\\Leash\\CLAUDE.md","scope":"project","text":"Use tabs.","cut":false}],"omitted":[]}"#;
+        let peers = WorkspacePeers::new(None);
+        let (c, seen) = answering_app(&peers, Ok(context));
+        peers.announce(&c, announce_frame("win-1", "PC", true));
+        let dir = std::env::temp_dir().join(format!("leash-kept-{}", crate::crypto::random_hex(6)));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone()).keeping_texts_in(dir.clone());
+        let binding = obj! { "mode" => "peer", "agent" => "claude", "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+        let open = |session_id: Option<&str>, forked_from: Option<&str>, cached: bool| {
+            ext.instructions_for(&binding, &InstructionsCtx { hub_id: "claude", session_id, forked_from, cached }).unwrap().unwrap()
+        };
+        let asked = || seen.lock().unwrap().len();
+
+        let first = open(None, None, false);
+        assert!(first.contains("Use tabs.") && first.contains("Windows 11") && first.contains("Git Bash"), "{}", first);
+        assert_eq!(seen.lock().unwrap()[0].get("kind").as_str(), Some("projectContext"));
+        assert!(seen.lock().unwrap()[0].get("payload").str_or_empty().contains(r#""instructions":"claude""#));
+        ext.bound(&binding, "claude", "s-1", Some(&first));
+        assert_eq!((open(Some("s-1"), None, true), asked()), (first.clone(), 1), "the cache is alive: the same text, unread");
+        assert_eq!((open(None, Some("s-1"), true), asked()), (first.clone(), 1), "a fork goes on with it too");
+        open(Some("s-1"), None, false);
+        assert_eq!(asked(), 2, "the cache is gone: read again");
+
+        peers.on_disconnect(5);
+        assert_eq!(open(Some("s-1"), None, false), first, "the computer is asleep: what it said last");
+        let without = open(None, None, false);
+        assert!(without.contains("it is offline") && without.contains("CLAUDE.md"), "{}", without);
+        ext.bound(&binding, "claude", "s-2", Some(&without));
+        peers.announce(&c, announce_frame("win-1", "PC", true));
+        assert!(open(Some("s-2"), None, true).contains("Use tabs."), "one that got nothing asks again");
+
+        // an app that cannot do it is not asked, and nobody waits
+        let before = asked();
+        peers.announce(&c, WorkspaceAnnounceFrame { abilities: Some(vec![WorkspaceAbility::Tools]), ..announce_frame("win-1", "PC", true) });
+        assert!(open(None, None, false).contains("an update may help"));
+        assert_eq!(asked(), before);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

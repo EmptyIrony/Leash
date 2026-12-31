@@ -343,7 +343,7 @@ impl Hub {
         let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
         let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp };
         match session_id {
-            Some(sid) => { args.set("sessionId", sid); ext.declarations(args) }
+            Some(sid) => { args.set("sessionId", sid); args.set("cached", self.is_cached(sid)); ext.declarations(args) }
             None => {
                 args.set("thread", thread);
                 if let Some(p) = project { args.set("project", p); }
@@ -358,7 +358,7 @@ impl Hub {
     pub(crate) fn extensions_for_fork(&self, cwd: &str, from_sid: &str, project: Option<&str>, client_id: Option<&str>) -> RpcResult {
         let Some(ext) = &self.extensions else { return Ok(Value::Null) };
         let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
-        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "thread" => false, "forkedFrom" => from_sid };
+        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "thread" => false, "forkedFrom" => from_sid, "cached" => self.is_cached(from_sid) };
         if let Some(p) = project { args.set("project", p); }
         if let Some(cid) = client_id { args.set("clientId", cid); }
         if let Some(ws) = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(from_sid)) {

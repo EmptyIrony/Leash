@@ -2926,6 +2926,9 @@ enum class WorkspaceAbility(val string: String) {
     /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
     @SerialName("backgroundCommands")
     BackgroundCommands("backgroundCommands"),
+    /// Answers `WorkspaceRequestKind::ProjectContext`.
+    @SerialName("projectContext")
+    ProjectContext("projectContext"),
 }
 
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
@@ -3017,6 +3020,96 @@ data class WorkspaceCommandState (
     val tail: String,
     /// Bytes of a very long output that the file does not have.
     val leftOut: Long
+)
+
+/// How the shell of `bash` reads a command.
+@Serializable
+enum class WorkspaceShellKind(val string: String) {
+    /// sh, bash or zsh; on Windows Git Bash.
+    @SerialName("posix")
+    Posix("posix"),
+    @SerialName("powerShell")
+    PowerShell("powerShell"),
+    @SerialName("cmd")
+    Cmd("cmd"),
+}
+
+@Serializable
+data class WorkspaceGitState (
+    /// Absent: no branch is checked out.
+    val branch: String? = null,
+    /// `git status --short`, the first lines. Absent: git took too long to tell.
+    val status: List<String>? = null,
+    /// How many more lines there are.
+    val moreStatus: Long,
+    /// The last commits, newest first: hash and subject.
+    val commits: List<String>
+)
+
+/// Whose instructions a file holds.
+@Serializable
+enum class WorkspaceInstructionScope(val string: String) {
+    /// The user's own, for every project.
+    @SerialName("user")
+    User("user"),
+    /// The project's, or of a folder around it.
+    @SerialName("project")
+    Project("project"),
+    /// The user's own for this project (`CLAUDE.local.md`).
+    @SerialName("local")
+    Local("local"),
+}
+
+@Serializable
+data class WorkspaceInstructionFile (
+    /// Absolute.
+    val path: String,
+    val scope: WorkspaceInstructionScope,
+    val text: String,
+    /// The file goes on after `text`.
+    val cut: Boolean,
+    /// The `paths` of a rule that is only for some files, as it is written there.
+    val onlyFor: String? = null
+)
+
+@Serializable
+data class WorkspaceContext (
+    /// The workspace folder as this computer writes it.
+    val root: String,
+    /// The name and the version of the system.
+    val system: String,
+    val shell: WorkspaceShellKind,
+    val shellProgram: String,
+    /// Absent: the root is not in a git repository, or git did not answer.
+    val git: WorkspaceGitState? = null,
+    val files: List<WorkspaceInstructionFile>,
+    /// Instruction files that were found and left out: too much text, not readable, or outside of where they may lead.
+    val omitted: List<String>
+)
+
+/// Which instruction files an agent reads.
+@Serializable
+enum class WorkspaceInstructionSet(val string: String) {
+    /// As Claude Code finds them, in this order: `~/.claude/CLAUDE.md` and `~/.claude/rules`, then for every folder from
+    /// the top of the disk down to the root `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and `CLAUDE.local.md`, each
+    /// followed by the files it imports with `@path`. A folder without a `CLAUDE.md` gives its `AGENTS.md`.
+    @SerialName("claude")
+    Claude("claude"),
+    /// `AGENTS.md` of every folder from the top of the repository down to the root.
+    @SerialName("agents")
+    Agents("agents"),
+    /// The same with `~/.codex/AGENTS.md` first, and `AGENTS.override.md` in place of an `AGENTS.md` beside it.
+    @SerialName("codex")
+    Codex("codex"),
+}
+
+/// The payload of a `projectContext` request, answered with [`WorkspaceContext`].
+@Serializable
+data class WorkspaceContextArgs (
+    val instructions: WorkspaceInstructionSet,
+    /// Characters of one file and of all files at most.
+    val maxFileChars: Long,
+    val maxChars: Long
 )
 
 @Serializable
@@ -3178,6 +3271,10 @@ enum class WorkspaceRequestKind(val string: String) {
     /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
     @SerialName("worktree")
     Worktree("worktree"),
+    /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
+    /// only of a peer that announced `projectContext`.
+    @SerialName("projectContext")
+    ProjectContext("projectContext"),
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

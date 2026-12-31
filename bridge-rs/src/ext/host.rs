@@ -1,6 +1,6 @@
 //! One per bridge: the extensions, which conversation has which, and the answers to their MCP requests.
 
-use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, PermissionFn, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
+use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionFn, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
 use crate::acp::{RpcError, RpcResult};
 use crate::hub::{ExtensionsApi, LogFn};
 use crate::json::{self, Value};
@@ -55,7 +55,7 @@ pub struct ExtensionHost {
     me: Weak<ExtensionHost>,
 }
 
-struct Open<'a> { hub_id: &'a str, agent_id: &'a str, cwd: &'a str, transport: &'a str, in_mcp: bool, session_id: Option<&'a str> }
+struct Open<'a> { hub_id: &'a str, agent_id: &'a str, cwd: &'a str, transport: &'a str, in_mcp: bool, session_id: Option<&'a str>, forked_from: Option<&'a str>, cached: bool }
 
 impl ExtensionHost {
     pub fn new(o: HostOptions) -> Arc<Self> {
@@ -93,9 +93,10 @@ impl ExtensionHost {
 
     fn open(&self, o: Open, picked: Vec<(Arc<dyn Extension>, Value)>) -> RpcResult {
         let (mut servers, mut prompts, mut ids, mut names) = (vec![], vec![], vec![], vec![]);
+        let cx = InstructionsCtx { hub_id: o.hub_id, session_id: o.session_id, forked_from: o.forked_from, cached: o.cached };
         for (ext, binding) in picked {
             let server_id = format!("leash-ext-{}-{}", ext.name(), crate::crypto::uuid());
-            let instructions = match ext.instructions_for(&binding, o.session_id) {
+            let instructions = match ext.instructions_for(&binding, &cx) {
                 Ok(t) => t.filter(|t| !t.is_empty()),
                 Err(e) => { self.log(format!("extension {}: instructions failed: {}", ext.name(), e)); None }
             };
@@ -238,7 +239,7 @@ impl ExtensionsApi for ExtensionHost {
             }
             picked.push((ext.clone(), if binding.as_bool() == Some(true) { Value::object() } else { binding }));
         }
-        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: None }, picked)
+        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: None, forked_from, cached: a.get("cached").truthy() }, picked)
     }
 
     fn declarations(&self, a: Value) -> RpcResult<Value> {
@@ -250,7 +251,7 @@ impl ExtensionsApi for ExtensionHost {
         let Some(kept_map) = kept.as_object() else { return Ok(empty()); };
         // a binding saved by an earlier session is only re-served when the extension still allows it for this agent
         let picked = kept_map.iter().filter_map(|(n, b)| self.ext(n).filter(|e| e.allows(hub_id, agent_id, b)).map(|e| (e.clone(), b.clone()))).collect();
-        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: Some(sid) }, picked)
+        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: Some(sid), forked_from: None, cached: a.get("cached").truthy() }, picked)
     }
 
     fn bind(&self, ids: &Value, session_id: &str) {
@@ -258,9 +259,11 @@ impl ExtensionsApi for ExtensionHost {
         let mut st = self.st.lock().unwrap();
         let mut kept = Value::object();
         let mut hub = None;
+        let mut opened = vec![];
         for id in ids.items() {
             if let Some(e) = st.servers.get_mut(id.str_or_empty()) {
                 e.session_id = Some(session_id.into());
+                opened.push(e.clone());
                 kept.set(e.ext.name(), e.binding.clone());
                 hub.get_or_insert(e.hub_id.clone());
             }
@@ -271,6 +274,8 @@ impl ExtensionsApi for ExtensionHost {
         sessions.remove(session_id);
         sessions.set(session_id, kept);
         self.save(&mut st);
+        drop(st);
+        for e in opened { e.ext.bound(&e.binding, &e.hub_id, session_id, e.instructions.as_deref()); }
     }
 
     fn drop_ids(&self, ids: &Value) {

@@ -481,6 +481,7 @@ fn bridge_mcp_server_names_avoid_claude_code_reserved_names() {
 fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_it_to_the_agent() {
     let srv = super::WORKSPACE_SERVER;
     let dir = TempDir::new("remote-ext");
+    fs::write(dir.path.join("CLAUDE.md"), "Use tabs here.").unwrap();
     let server = WorkspaceServer::start(&dir.path, "127.0.0.1:0", Some("workspace-secret-token".into())).unwrap();
     let seen = Arc::new(Mutex::new(Vec::<HttpRequest>::new()));
     let client = Arc::new(RemoteWorkspaceClient::new(server.url().to_string(), "workspace-secret-token".to_string(), recording_fetch(seen.clone())));
@@ -500,16 +501,17 @@ fn the_workspace_extension_forwards_tools_with_the_bearer_token_and_never_shows_
     let prompts = declared.get("prompts").items().iter().map(|p| p.to_js_string()).collect::<Vec<_>>().join("\n");
     assert!(prompts.contains(&format!("served by the `{}` MCP server", srv)), "{}", prompts);
     let server_id = servers.idx(0).get("serverId").to_js_string();
-    assert!(seen.lock().unwrap().is_empty(), "declaring a conversation makes no remote call");
+    assert!(prompts.contains("Use tabs here."), "the project's own instructions are in the prompt: {}", prompts);
+    assert_eq!(seen.lock().unwrap().len(), 3, "initialize, initialized and leash/context");
     host.bind(&declared.get("ids"), "s1");
     assert_eq!(host.binding("claude", "s1", srv), Some(obj! { "agent" => "claude" }), "the kept binding holds only the agent id");
 
-    // tools/list: initialize + notifications/initialized + tools/list, each with the Bearer token
+    // tools/list: one more request, with the Bearer token too
     let listed = host.handle("claude", obj! { "serverId" => server_id.as_str(), "method" => "tools/list", "params" => Value::object() }, Cancel::new()).unwrap();
     let tools: Vec<String> = listed.at(&["result", "tools"]).items().iter().map(|t| t.get("name").to_js_string()).collect();
     assert_eq!(tools, ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "BashOutput", "KillShell"]);
     assert!(!listed.to_json().contains("workspace-secret-token"));
-    assert_eq!(seen.lock().unwrap().len(), 3);
+    assert_eq!(seen.lock().unwrap().len(), 4);
 
     // tools/call: forwarded; the file is written on the remote workspace, not locally
     let write = obj! { "serverId" => server_id.as_str(), "method" => "tools/call", "params" => obj! { "name" => "Write", "arguments" => obj! { "file_path" => "hello.txt", "content" => "hi from remote\n" } } };
@@ -1160,8 +1162,14 @@ fn per_agent_launch_wiring_changes_only_when_workspace_is_enabled() {
     );
     assert_eq!(s.at(&["permissions", "deny"]).to_json(), r#"["Bash(rm *)"]"#);
     assert_eq!(s.get("model").as_str(), Some("sonnet"));
+    // nothing of the bridge's home folder is taken for the project's; what the user set for a session stays
+    assert_eq!(merged.at(&["claudeCode", "options", "env"]).to_json(), r#"{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1","CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1","CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS":"1"}"#);
+    let own_env = obj! { "claudeCode" => obj! { "options" => obj! { "env" => obj! { "CLAUDE_CODE_DISABLE_AUTO_MEMORY" => "0", "KEEP" => "x" } } } };
+    let env = agentcfg::claude_session_meta_with_workspace(Some(&own_env));
+    assert_eq!(env.at(&["claudeCode", "options", "env", "KEEP"]).as_str(), Some("x"));
+    assert_eq!(env.at(&["claudeCode", "options", "env", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).as_str(), Some("0"));
     let twice = agentcfg::claude_session_meta_with_workspace(Some(&merged));
-    assert_eq!(twice.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().len(), 5, "the workspace allow rules are never duplicated");
+    assert_eq!(twice.at(&["claudeCode", "options", "settings", "permissions", "allow"]).items().len(), 7, "the workspace allow rules are never duplicated");
 
     // Antigravity ON without opt-in: unchanged args, no file, a note explains the opt-in gate
     let plan = agentcfg::launch_plan(AgentFamily::Antigravity, &agy_args, None, Some("/home/u/.gemini/antigravity"), true, false);

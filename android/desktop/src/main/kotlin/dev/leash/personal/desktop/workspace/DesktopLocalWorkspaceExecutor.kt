@@ -126,6 +126,12 @@ class DesktopLocalWorkspaceExecutor(
                     val cmd = (payloadObj["command"] as? JsonPrimitive)?.content.orEmpty()
                     runShellJson(job, cmd, root, 120_000L, config.shellPreference).toString()
                 }
+                WorkspaceRequestKind.ProjectContext -> {
+                    val root = roots.validated(req.root)
+                    val home = File(DesktopLocalWorkspaceConfig.homeDir()).toPath()
+                    DesktopLocalContext.gather(root, home, DesktopLocalShell.shell(config.shellPreference), decodeResult(payloadObj, "project context"))
+                        .toProtocolJson().toString()
+                }
                 WorkspaceRequestKind.Worktree -> {
                     // Once started, git runs to its end (its own limits apply): killed halfway it leaves locks and half a merge.
                     worktrees.execute(payloadObj, roots)

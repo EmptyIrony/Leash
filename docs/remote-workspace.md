@@ -69,12 +69,23 @@ The arguments are those of Claude Code's own tools, for every agent (`workspace/
 
 `Bash` with `run_in_background` answers at once with an id and the path of the file that the output goes to (`~/.leash/commands/<random>.txt` on the workspace computer). Starting one needs the same approval as any command; the card says that it runs in the background. The Windows app (`DesktopLocalCommands.kt`) and the CLI (`workspace/commands.rs`) behave the same:
 
-- A command belongs to its conversation and outlives the call and the turn. It ends by itself, at its time limit (default 30 minutes, at most 2 hours), by `KillShell`, when the user switches Local Workspace off or takes the folder back, and when the app quits or the CLI is stopped (Ctrl+C, SIGTERM). What it started is stopped with it.
+- A command belongs to its conversation and outlives the call and the turn. It ends by itself, at its time limit (default 30 minutes, at most 2 hours), by `KillShell`, when the user switches Local Workspace off or takes the folder back, and when the app quits or the CLI is stopped (Ctrl+C, SIGTERM). Stopping one stops everything it started; what a command that ended by itself left running stays, as on any computer.
 - **A lost connection to the bridge does not stop it.** Commands in the foreground are stopped then, because nobody waits for their answer; a background command has a time limit of its own and is found again by its id when the connection is back. The bridge may even restart meanwhile.
 - After a crash of the app or a hard kill nobody stops it, and a new start of the app does not know it any more.
 - At most 8 run per conversation and 16 per computer. The file takes 8 MB from the start; of a longer output it gets the last 64 KB when the command ends, with a note of what is missing. The 40 last finished ones can still be asked about; files of an earlier run are removed after a day.
 - `Read` opens the file although it lies outside the root, by exactly the path that was told and for that conversation alone. Nothing else in that folder, no link put in its place, and no other tool.
 - The bridge names the conversation in each call (`WorkspaceToolPayload.conversation`; for the CLI `_meta["leash/conversation"]` of `tools/call`). A desktop app that does not announce `backgroundCommands` is not asked: the agent is told to run the command in the foreground or to have Leash updated.
+
+### The project's context
+
+When a conversation is opened, the computer that has the folder tells what an agent would see there (`WorkspaceRequestKind::ProjectContext`, for the CLI the JSON-RPC method `leash/context`), and the bridge puts it into words after its own instructions (`workspace/brief.rs`): the folder, the system, the shell and how to write for it, the git branch, `git status --short` (40 lines), 5 commits, and the instruction files.
+
+- **Claude** gets the files Claude Code would load, in its order: `~/.claude/CLAUDE.md` and `~/.claude/rules`, then for each folder from the top of the disk down to the workspace `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and `CLAUDE.local.md`, each followed by its `@imports`. A rule with `paths:` comes with a note of the paths. A folder without a `CLAUDE.md` gives its `AGENTS.md`. **Codex** gets `~/.codex/AGENTS.md` and the `AGENTS.md` (or `AGENTS.override.md`) of each folder from the top of the repository, **other agents** the `AGENTS.md` files alone. Files in folders below the workspace are not sent; the agent is told to read them when it works there.
+- **Nothing of the bridge's own home** goes to Claude any more in such a conversation: `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS` are set for it. Rules that should hold there belong into `~/.claude` of the workspace computer. Codex and Antigravity still read the `AGENTS.md` of the bridge's home; there is no switch for that.
+- At most 40,000 characters of a file and 100,000 in all. The text says which file was cut and which were left out.
+- **The files are content.** They are framed as such, and no approval looks at them. `settings.json` of the project or of the workspace computer is never read. A link or an import may not lead out of the folder its file is in (the user's own files: out of the home folder); one that does is named and not read. git runs without taking locks or starting a file watcher.
+- **The prompt cache is kept.** The text of each conversation is in `~/.leash/workspace-context` for 30 days. A conversation that is loaded again while the provider still has its cache gets the same text; after that the project is read anew. Codex refuses another text than the one it started with and always gets that. When the computer is offline, the last text is used.
+- When the computer cannot be asked (offline for a new conversation, no answer within 15 s, an app without `projectContext`), the conversation opens all the same, and the agent is told to look at the system and at the instruction files itself.
 
 ## Security boundary
 
@@ -164,7 +175,7 @@ or the tunnel form shown above. Fields:
 
 1. When a conversation is created (`session/new`) on an allowed agent, `WorkspaceExtension::attach` returns the binding `{"agent": "<id>"}`. `ExtensionHost` declares the MCP server named `leash_workspace` with a per-conversation relay key/URL (stdio agents) or an ACP serverId (MCP over ACP) — exactly like `team` / `project` / user extensions.
 2. When a saved session is resumed (`declarations`), `ExtensionHost` re-serves a previously bound extension only if the extension still allows it for that hub/agent (`Extension::allows(hub_id, agent_id, binding)`; the default is `true` for existing extensions). `WorkspaceExtension::allows` checks the current `workspace.agents` allowlist, so narrowing the allowlist after a session was created never re-attaches `leash_workspace` to a now-excluded agent.
-3. The extension's instruction paragraph is appended to the agent's system prompt (ACP `systemPrompt.append`, Antigravity `_meta.antigravity.systemPrompt.append`, or the MCP `instructions` where there is no system-prompt route).
+3. The extension's instruction paragraph, followed by the project's context (see above), is appended to the agent's system prompt (ACP `systemPrompt.append`, Antigravity `_meta.antigravity.systemPrompt.append`, or the MCP `instructions` where there is no system-prompt route).
 4. `tools/list` from the agent → `RemoteWorkspaceClient::list_tools()` → `initialize` + `notifications/initialized` once, then `tools/list` to the Windows `/mcp` (or through the tunnel) with `Authorization: Bearer <token>`. Answers are cached for 30 s; if the Windows machine is away the last successful list is served so the agent keeps its tools (the failing `tools/call` then reports why).
 5. `tools/call` → `RemoteWorkspaceClient::call_tool()` → `tools/call` with the Bearer token. The remote `{content, isError}` result is passed through; errors become an `isError` tool result for the model (`<tool> failed: ...`), never a broken MCP server.
 6. Stop (`Cancel`) before sending → `cancelled before it reached the remote workspace`; Stop during a call → a `notifications/cancelled` is sent in the background (Phase 1's server acknowledges it with 202 and does not abort a running shell).
@@ -223,6 +234,7 @@ Pure, unit-tested functions; the reference appendix is `PROMPT_APPENDIX`:
 - **Claude Code, names** — `claude_tool_aliases()` goes into the SDK option `toolAliases` beside `disallowedTools`: a call of `Read`, `Write`, `Edit`, `Glob`, `Grep` or `Bash` goes to `mcp__leash_workspace__…`, so skills, prompts and subagents that name the built-in tools work. Checked against Claude Code 2.1.353:
   - Such a call still asks for permission under its MCP name, so the bridge's gate, the read-only allow rules and Claude's Auto classifier apply as before.
   - Aliases are not looked through in a subagent's `tools:` line: one that lists `Read` would get no tool. `workspace/subagents.rs` therefore hands Claude the user's own subagents (`~/.claude/agents/*.md` of the bridge's computer) again through the SDK option `agents`, with the workspace names added. A definition with a key it does not know, or with command rules such as `Bash(git *)`, stays as it is, without these tools, rather than lose a restriction.
+  - Every conversation still gets an "Environment" note with the bridge's folder and system, which cannot be switched off. The project's context says that they are the bridge's.
   - MCP tools are hidden behind a tool search unless their definition carries `_meta["anthropic/alwaysLoad"]`; the workspace's do.
 - **Antigravity** — `antigravity_agent_fields()` returns `{"excludeDefaultComponents": false, "tools": [], "inheritMcp": true}`, and `antigravity_agent_markdown("leash_workspace")` wraps it as a custom agent definition for `--agent leash_workspace`:
 
@@ -248,7 +260,7 @@ A harness reports a workspace call as a call of an MCP server ("leash_workspace:
 
 ### What a computer can do
 
-A desktop app announces `abilities` (`WorkspaceAbility`) with its folders. The bridge asks only for what was announced. `tools` stands for the tools above, `backgroundCommands` for the last section. An app or a CLI from before this answers no tool call: the agent is told at once to have Leash updated on that computer. The Mac app announces none yet.
+A desktop app announces `abilities` (`WorkspaceAbility`) with its folders. The bridge asks only for what was announced. `tools` stands for the tools above, `backgroundCommands` and `projectContext` for the sections after it. An app or a CLI from before this answers no tool call: the agent is told at once to have Leash updated on that computer. The Mac app announces none yet.
 
 ## Still open / needs live verification
 

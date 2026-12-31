@@ -25,6 +25,11 @@ pub fn claude_disallowed_tools() -> Vec<String> { CLAUDE_CONFLICTING_TOOLS.iter(
 /// MCP call in every other way: it asks for permission under its MCP name.
 pub const CLAUDE_ALIASED_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"];
 
+/// Environment of a Claude session on another computer's folder: the CLAUDE.md files, the memory and the git status of the
+/// folder it runs in on the bridge are not the project's. It gets the project's own from that computer (brief.rs).
+pub const CLAUDE_BRIDGE_HOME_SWITCHES: [&str; 3] =
+    ["CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS"];
+
 /// `{"Read": "mcp__leash_workspace__Read", …}`
 pub fn claude_tool_aliases() -> Value {
     let mut out = Value::object();
@@ -145,6 +150,9 @@ pub fn claude_session_meta_with_workspace(base: Option<&Value>) -> Value {
     let mut aliases = match opts.get("toolAliases") { Value::Object(_) => opts.get("toolAliases").clone(), _ => Value::object() };
     if let Some(ours) = claude_tool_aliases().as_object() { aliases.obj_mut().extend(ours); }
     opts.set("toolAliases", aliases);
+    let mut env = match opts.get("env") { Value::Object(_) => opts.get("env").clone(), _ => Value::object() };
+    for k in CLAUDE_BRIDGE_HOME_SWITCHES { if !env.has(k) { env.set(k, "1"); } }
+    opts.set("env", env);
     let mut settings = match opts.get("settings") { Value::Object(_) => opts.get("settings").clone(), _ => Value::object() };
     let mut perms = match settings.get("permissions") { Value::Object(_) => settings.get("permissions").clone(), _ => Value::object() };
     let mut allow: Vec<Value> = perms.get("allow").items().to_vec();

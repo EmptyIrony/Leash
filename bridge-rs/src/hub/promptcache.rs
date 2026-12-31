@@ -174,6 +174,12 @@ impl Hub {
         if s.cache.take().is_some() { self.broadcast_cache(s); }
     }
 
+    /// Whether the last request of a conversation is still in the provider's cache, as far as anyone told.
+    pub(crate) fn is_cached(&self, sid: &str) -> bool {
+        let noted = self.lock().sessions.get(sid).and_then(|s| s.cache_note.clone());
+        noted.or_else(|| self.usage.as_ref()?.cache_note(&self.id, sid)).is_some_and(|n| n.at + n.ttl_ms > rt::now_ms())
+    }
+
     /// A conversation is being loaded: what an earlier run of the bridge noted about it still holds, unless it was
     /// changed after that by another client.
     pub(crate) fn restore_cache(&self, st: &mut Locked<'_>, sid: &str) {

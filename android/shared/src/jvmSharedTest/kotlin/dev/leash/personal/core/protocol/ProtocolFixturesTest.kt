@@ -162,6 +162,8 @@ class ProtocolFixturesTest {
         "WorkspaceGrepResult" to serializer<WorkspaceGrepResult>(),
         "WorkspaceBashResult" to serializer<WorkspaceBashResult>(),
         "WorkspaceCommandState" to serializer<WorkspaceCommandState>(),
+        "WorkspaceContextArgs" to serializer<WorkspaceContextArgs>(),
+        "WorkspaceContext" to serializer<WorkspaceContext>(),
         "SessionWorkspaceRef" to serializer<SessionWorkspaceRef>(),
         "LeashMeta" to serializer<LeashMeta>(),
         "CallProblem" to serializer<CallProblem>(),

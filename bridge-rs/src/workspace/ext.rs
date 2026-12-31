@@ -14,15 +14,17 @@
 
 use super::agentcfg::prompt_appendix_for;
 use super::args::{self, ToolCall};
+use super::brief;
 use super::cards;
 use super::client::RemoteWorkspaceClient;
+use super::kept::KeptTexts;
 use super::peer::{filter_skills, peer_workspace_instructions, read_skill_tool_schema, PeerCallError, WorkspacePeers};
 use super::render;
 use super::schema::tool_definitions;
-use super::WORKSPACE_SERVER;
-use crate::ext::{text_result, AttachCtx, CallCtx, Extension, PermissionAsk, PermissionDecision};
+use super::{CONTEXT_METHOD, WORKSPACE_SERVER};
+use crate::ext::{text_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionAsk, PermissionDecision};
 use crate::json::Value;
-use crate::protocol::{self, WorkspaceAbility, WorkspaceRequestKind};
+use crate::protocol::{self, WorkspaceAbility, WorkspaceContext, WorkspaceContextArgs, WorkspaceInstructionSet, WorkspaceRequestKind};
 use crate::rt::Cancel;
 use std::sync::Arc;
 
@@ -38,6 +40,8 @@ const MAX_TITLE_CHARS: usize = 120;
 const PEER_TOOL_TIMEOUT_MS: u64 = 120_000;
 /// On top of a command's own time: the way to the computer and back, and stopping what it started.
 const PEER_BASH_SLACK_MS: u64 = 10_000;
+/// A conversation waits this long at most for the project's context. A slow git gives up earlier on that computer.
+const CONTEXT_TIMEOUT_MS: u64 = 15_000;
 
 pub struct WorkspaceExtension {
     client: Option<Arc<RemoteWorkspaceClient>>,
@@ -45,6 +49,7 @@ pub struct WorkspaceExtension {
     agents: Option<Vec<String>>,
     /// Dynamic WebSocket desktop peers (always available on a running bridge).
     peers: Option<Arc<WorkspacePeers>>,
+    kept: KeptTexts,
 }
 
 /// Tools that run without an approval card: those that only read, and the one that stops a command which the same
@@ -78,7 +83,7 @@ fn command_preview(command: &str) -> String {
 impl WorkspaceExtension {
     /// Static remote workspace (PR #6 CLI/config mode).
     pub fn new(client: Arc<RemoteWorkspaceClient>, agents: Option<Vec<String>>) -> WorkspaceExtension {
-        WorkspaceExtension { client: Some(client), agents, peers: None }
+        WorkspaceExtension { client: Some(client), agents, peers: None, kept: KeptTexts::default() }
     }
 
     /// Full workspace extension: supports per-session desktop peers over WebSocket, plus an optional static fallback.
@@ -87,7 +92,32 @@ impl WorkspaceExtension {
         agents: Option<Vec<String>>,
         peers: Arc<WorkspacePeers>,
     ) -> WorkspaceExtension {
-        WorkspaceExtension { client, agents, peers: Some(peers) }
+        WorkspaceExtension { client, agents, peers: Some(peers), kept: KeptTexts::default() }
+    }
+
+    /// Remember in `dir` what each conversation was told when it was opened (kept.rs).
+    pub fn keeping_texts_in(mut self, dir: std::path::PathBuf) -> WorkspaceExtension {
+        self.kept = KeptTexts(Some(dir));
+        self
+    }
+
+    /// The project's context as its computer reads it now, or why there is none.
+    fn read_context(&self, binding: &Value, asked: &WorkspaceContextArgs) -> Result<WorkspaceContext, String> {
+        let asked = protocol::to_value(asked);
+        let v = if Self::is_peer_binding(binding) {
+            let id = binding.get("peerId").str_or_empty();
+            let peers = self.peers.as_ref().ok_or("it is not connected")?;
+            if peers.lacks(id, WorkspaceAbility::ProjectContext) { return Err("the Leash app there cannot do that; an update may help".into()); }
+            peers.call_peer_typed(id, WorkspaceRequestKind::ProjectContext, binding.get("root").as_str(), asked, CONTEXT_TIMEOUT_MS, None).map_err(|e| match e {
+                PeerCallError::Offline { .. } => "it is offline".to_string(),
+                PeerCallError::TimedOut { .. } => "it did not answer in time".to_string(),
+                e => e.to_string(),
+            })?
+        } else {
+            let client = self.client.as_ref().ok_or("it is not configured")?;
+            client.request(CONTEXT_METHOD, asked, CONTEXT_TIMEOUT_MS, None).map_err(|e| e.0)?
+        };
+        protocol::from_value(&v)
     }
 
     pub fn client(&self) -> Option<&Arc<RemoteWorkspaceClient>> { self.client.as_ref() }
@@ -313,6 +343,28 @@ impl Extension for WorkspaceExtension {
             return Ok(Some(peer_workspace_instructions(peer_name, platform, root, &skills)));
         }
         Ok(Some(prompt_appendix_for(binding.get("agent").str_or_empty())))
+    }
+
+    /// `instructions` and what that computer says about the project. A conversation that is loaded again keeps the text it
+    /// has while its prompt cache is alive, and when the computer cannot be asked.
+    fn instructions_for(&self, binding: &Value, cx: &InstructionsCtx) -> Result<Option<String>, String> {
+        let asked = brief::asked_for(binding.get("agent").str_or_empty());
+        let had = cx.session_id.or(cx.forked_from).and_then(|s| self.kept.get(cx.hub_id, s));
+        // Codex refuses to go on with another text than the one the conversation started with
+        if had.is_some() && (cx.cached || asked.instructions == WorkspaceInstructionSet::Codex) { return Ok(had); }
+        let about = match self.read_context(binding, &asked) {
+            Ok(c) => brief::text(&c, asked.instructions),
+            Err(_) if had.is_some() => return Ok(had),
+            Err(why) => brief::unread(&why, asked.instructions),
+        };
+        let text = self.instructions(binding)?.map(|t| format!("{}\n\n{}", t, about));
+        if let Some(s) = cx.session_id { self.bound(binding, cx.hub_id, s, text.as_deref()); }
+        Ok(text)
+    }
+
+    fn bound(&self, _binding: &Value, hub_id: &str, session_id: &str, instructions: Option<&str>) {
+        // one that says nothing about the project is not worth keeping: the next load asks again
+        if let Some(t) = instructions.filter(|t| !t.contains(brief::UNREAD)) { self.kept.put(hub_id, session_id, t); }
     }
 
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String> {

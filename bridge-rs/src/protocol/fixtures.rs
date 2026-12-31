@@ -637,7 +637,7 @@ pub fn samples() -> Vec<(&'static str, Value)> {
             WorkspaceAnnounceFrame {
                 enabled: true, peer_id: p.peer_id, name: p.name, platform: p.platform,
                 home: p.home, roots: p.roots, mcp_servers: p.mcp_servers, skills: p.skills,
-                abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands]),
+                abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::BackgroundCommands, WorkspaceAbility::ProjectContext]),
             }
         }),
         sample("WorkspacesPush", WorkspacesPush { peers: vec![workspace_peer_summary()] }),
@@ -707,6 +707,16 @@ fn workspace_tool_samples() -> Vec<(&'static str, Value)> {
         sample("WorkspaceCommandState", WorkspaceCommandState {
             id: "9f2c4e6a8b0d1f35".into(), output_file: "C:\\Users\\me\\.leash\\commands\\9f2c4e6a8b0d1f35.txt".into(), running: false, exit_code: Some(1),
             timed_out: false, stopped: false, run_ms: 95_000, lines: 412, tail: "BUILD FAILED\n".into(), left_out: 0,
+        }),
+        sample("WorkspaceContextArgs", WorkspaceContextArgs { instructions: WorkspaceInstructionSet::Claude, max_file_chars: 40_000, max_chars: 100_000 }),
+        sample("WorkspaceContext", WorkspaceContext {
+            root: "D:\\Projects\\Leash".into(), system: "Windows 11 10.0".into(), shell: WorkspaceShellKind::PowerShell, shell_program: "powershell.exe".into(),
+            git: Some(WorkspaceGitState { branch: Some("main".into()), status: Some(vec![" M README.md".into()]), more_status: 3, commits: vec!["12313f39 feat: more".into()] }),
+            files: vec![WorkspaceInstructionFile {
+                path: "D:\\Projects\\Leash\\.claude\\rules\\kotlin.md".into(), scope: WorkspaceInstructionScope::Project, text: "Use tabs.".into(), cut: true,
+                only_for: Some("android/**".into()),
+            }],
+            omitted: vec!["D:\\Projects\\Leash\\CLAUDE.local.md".into()],
         }),
     ]
 }

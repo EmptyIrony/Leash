@@ -28,10 +28,13 @@ use std::time::{Duration, Instant};
 
 pub mod agentcfg;
 mod args;
+mod brief;
 pub(crate) mod cards;
 pub mod client;
 mod commands;
+mod context;
 mod glob;
+mod kept;
 pub mod peer;
 mod regex;
 mod render;
@@ -61,6 +64,10 @@ pub const WORKSPACE_SERVER: &str = "leash_workspace";
 /// The key in a tools/call's `_meta` that tells `leash-bridge workspace` which conversation the call is from: its
 /// background commands belong to it.
 pub(super) const CONVERSATION_META: &str = "leash/conversation";
+
+/// The method that asks `leash-bridge workspace` for the project's context (a `WorkspaceContextArgs`, answered with
+/// `WorkspaceContext`). Not part of MCP, and not a tool: only the bridge asks.
+pub(super) const CONTEXT_METHOD: &str = "leash/context";
 
 mod server {
     use super::*;
@@ -189,6 +196,10 @@ mod server {
             }
             "ping" => Value::object(),
             "tools/list" => obj! { "tools" => schema::tool_definitions() },
+            CONTEXT_METHOD => match crate::protocol::from_value(&params) {
+                Ok(a) => to_value(&context::gather(ws.root(), Path::new(&crate::platform::home_dir()), &a)),
+                Err(e) => return Ok(Some(jsonrpc_error(id, -32602, &format!("Invalid params: {}", e)))),
+            },
             "tools/call" => {
                 let name = params.get("name").as_str().unwrap_or("");
                 if !Workspace::has_tool(name) {

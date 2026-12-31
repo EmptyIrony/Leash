@@ -3901,6 +3901,8 @@ enum WorkspaceAbility: String, Codable, Hashable, Sendable {
     case tools
     /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
     case backgroundCommands
+    /// Answers `WorkspaceRequestKind::ProjectContext`.
+    case projectContext
 }
 
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
@@ -4040,6 +4042,111 @@ struct WorkspaceCommandState: Codable, Hashable, Sendable {
         self.lines = lines
         self.tail = tail
         self.leftOut = leftOut
+    }
+}
+
+/// How the shell of `bash` reads a command.
+enum WorkspaceShellKind: String, Codable, Hashable, Sendable {
+    /// sh, bash or zsh; on Windows Git Bash.
+    case posix
+    case powerShell
+    case cmd
+}
+
+struct WorkspaceGitState: Codable, Hashable, Sendable {
+    /// Absent: no branch is checked out.
+    let branch: String?
+    /// `git status --short`, the first lines. Absent: git took too long to tell.
+    let status: [String]?
+    /// How many more lines there are.
+    let moreStatus: Int
+    /// The last commits, newest first: hash and subject.
+    let commits: [String]
+
+    init(branch: String?, status: [String]?, moreStatus: Int, commits: [String]) {
+        self.branch = branch
+        self.status = status
+        self.moreStatus = moreStatus
+        self.commits = commits
+    }
+}
+
+/// Whose instructions a file holds.
+enum WorkspaceInstructionScope: String, Codable, Hashable, Sendable {
+    /// The user's own, for every project.
+    case user
+    /// The project's, or of a folder around it.
+    case project
+    /// The user's own for this project (`CLAUDE.local.md`).
+    case local
+}
+
+struct WorkspaceInstructionFile: Codable, Hashable, Sendable {
+    /// Absolute.
+    let path: String
+    let scope: WorkspaceInstructionScope
+    let text: String
+    /// The file goes on after `text`.
+    let cut: Bool
+    /// The `paths` of a rule that is only for some files, as it is written there.
+    let onlyFor: String?
+
+    init(path: String, scope: WorkspaceInstructionScope, text: String, cut: Bool, onlyFor: String?) {
+        self.path = path
+        self.scope = scope
+        self.text = text
+        self.cut = cut
+        self.onlyFor = onlyFor
+    }
+}
+
+struct WorkspaceContext: Codable, Hashable, Sendable {
+    /// The workspace folder as this computer writes it.
+    let root: String
+    /// The name and the version of the system.
+    let system: String
+    let shell: WorkspaceShellKind
+    let shellProgram: String
+    /// Absent: the root is not in a git repository, or git did not answer.
+    let git: WorkspaceGitState?
+    let files: [WorkspaceInstructionFile]
+    /// Instruction files that were found and left out: too much text, not readable, or outside of where they may lead.
+    let omitted: [String]
+
+    init(root: String, system: String, shell: WorkspaceShellKind, shellProgram: String, git: WorkspaceGitState?, files: [WorkspaceInstructionFile], omitted: [String]) {
+        self.root = root
+        self.system = system
+        self.shell = shell
+        self.shellProgram = shellProgram
+        self.git = git
+        self.files = files
+        self.omitted = omitted
+    }
+}
+
+/// Which instruction files an agent reads.
+enum WorkspaceInstructionSet: String, Codable, Hashable, Sendable {
+    /// As Claude Code finds them, in this order: `~/.claude/CLAUDE.md` and `~/.claude/rules`, then for every folder from
+    /// the top of the disk down to the root `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and `CLAUDE.local.md`, each
+    /// followed by the files it imports with `@path`. A folder without a `CLAUDE.md` gives its `AGENTS.md`.
+    case claude
+    /// `AGENTS.md` of every folder from the top of the repository down to the root.
+    case agents
+    /// The same with `~/.codex/AGENTS.md` first, and `AGENTS.override.md` in place of an `AGENTS.md` beside it.
+    case codex
+}
+
+/// The payload of a `projectContext` request, answered with [`WorkspaceContext`].
+struct WorkspaceContextArgs: Codable, Hashable, Sendable {
+    let instructions: WorkspaceInstructionSet
+    /// Characters of one file and of all files at most.
+    let maxFileChars: Int
+    let maxChars: Int
+
+    init(instructions: WorkspaceInstructionSet, maxFileChars: Int, maxChars: Int) {
+        self.instructions = instructions
+        self.maxFileChars = maxFileChars
+        self.maxChars = maxChars
     }
 }
 
@@ -4252,6 +4359,9 @@ enum WorkspaceRequestKind: String, Codable, Hashable, Sendable {
     case shell
     /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
     case worktree
+    /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
+    /// only of a peer that announced `projectContext`.
+    case projectContext
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

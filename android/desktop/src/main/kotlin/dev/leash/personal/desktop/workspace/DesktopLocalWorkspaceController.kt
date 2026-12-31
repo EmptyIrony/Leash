@@ -169,7 +169,7 @@ class DesktopLocalWorkspaceController(
             roots = cfg.permittedRoots.map(DesktopLocalWorkspaceConfig::expandHome),
             mcpServers = if (cfg.enabled) st.mcpSummaries else emptyList(),
             skills = if (cfg.enabled) st.enabledSkills.map { it.toWire() } else emptyList(),
-            abilities = listOf(WorkspaceAbility.Tools, WorkspaceAbility.BackgroundCommands),
+            abilities = listOf(WorkspaceAbility.Tools, WorkspaceAbility.BackgroundCommands, WorkspaceAbility.ProjectContext),
         )
         model.sendWorkspaceAnnounce(frame)
     }

@@ -17,6 +17,8 @@ pub enum WorkspaceAbility {
     Tools,
     /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
     BackgroundCommands,
+    /// Answers `WorkspaceRequestKind::ProjectContext`.
+    ProjectContext,
 }
 
 /// The tool a [`WorkspaceToolPayload`] asks for.

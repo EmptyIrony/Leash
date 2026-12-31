@@ -140,6 +140,9 @@ pub enum WorkspaceRequestKind {
     Shell,
     /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
     Worktree,
+    /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
+    /// only of a peer that announced `projectContext`.
+    ProjectContext,
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a
