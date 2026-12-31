@@ -11,22 +11,38 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,6 +57,7 @@ import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.tabular
+import java.awt.Cursor
 
 /** A pointer tooltip after a short hover (the Mac's `.help`). */
 @OptIn(ExperimentalFoundationApi::class)
@@ -166,5 +183,70 @@ fun RollingCount(
         label = "rollingCount",
     ) { n ->
         Text(format(n), style = style.tabular(), color = color, maxLines = 1)
+    }
+}
+
+/**
+ * A draggable hairline between two panes (sidebar, chat inspector, project pane): a wider invisible grab area with a
+ * resize cursor, subtle accent highlight on hover/drag, and optional double-click reset.
+ */
+@Composable
+fun DesktopSplitHandle(
+    orientation: Orientation,
+    onDrag: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    thickness: Dp = 8.dp,
+    lineAlignment: Alignment = Alignment.Center,
+    trailingBackground: Color = Color.Transparent,
+    onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onReset: (() -> Unit)? = null,
+) {
+    val vertical = orientation == Orientation.Vertical
+    val cursor = PointerIcon(Cursor(if (vertical) Cursor.N_RESIZE_CURSOR else Cursor.E_RESIZE_CURSOR))
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val dragged by source.collectIsDraggedAsState()
+    val lineColor = if (hovered || dragged) Leash.colors.accent.copy(alpha = 0.45f) else Desk.colors.hairline
+    val sizeMod = if (vertical) Modifier.fillMaxWidth().height(thickness) else Modifier.fillMaxHeight().width(thickness)
+    val dragState = rememberDraggableState { onDrag(it) }
+    val onDragStartState = rememberUpdatedState(onDragStart)
+    val onDragEndState = rememberUpdatedState(onDragEnd)
+    val onResetState = rememberUpdatedState(onReset)
+
+    Box(
+        modifier
+            .then(sizeMod)
+            .hoverable(source)
+            .pointerHoverIcon(cursor)
+            .draggable(
+                state = dragState,
+                orientation = orientation,
+                interactionSource = source,
+                onDragStarted = { onDragStartState.value() },
+                onDragStopped = { onDragEndState.value() },
+            )
+            .then(
+                if (onReset != null) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { onResetState.value?.invoke() })
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = lineAlignment,
+    ) {
+        if (trailingBackground != Color.Transparent && lineAlignment == Alignment.Center) {
+            if (vertical) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(thickness / 2).background(trailingBackground))
+            } else {
+                Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(thickness / 2).background(trailingBackground))
+            }
+        }
+        Box(
+            (if (vertical) Modifier.fillMaxWidth().height(1.dp) else Modifier.fillMaxHeight().width(1.dp))
+                .background(lineColor),
+        )
     }
 }

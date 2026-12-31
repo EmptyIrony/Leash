@@ -7,12 +7,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,8 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -54,6 +46,7 @@ import dev.leash.personal.desktop.projects.DesktopProjectsView
 import dev.leash.personal.desktop.sidebar.DesktopSidebar
 import dev.leash.personal.desktop.team.DesktopTeamView
 import dev.leash.personal.desktop.ui.Desk
+import dev.leash.personal.desktop.ui.DesktopSplitHandle
 import dev.leash.personal.desktop.ui.DesktopToastOverlay
 import dev.leash.personal.desktop.ui.DesktopToolbarRow
 import dev.leash.personal.desktop.ui.LocalTextScale
@@ -224,22 +217,13 @@ private fun DetailToolbar(shell: DesktopShell) {
 @Composable
 private fun RowScope.SidebarResizeHandle(shell: DesktopShell) {
     val density = LocalDensity.current
-    val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
-    val dragged by source.collectIsDraggedAsState()
-    val drag = rememberDraggableState { px -> shell.sidebarWidth += with(density) { px.toDp().value } }
-    Box(
-        Modifier.width(5.dp).fillMaxHeight()
-            .hoverable(source)
-            .pointerHoverIcon(PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)))
-            .draggable(drag, Orientation.Horizontal, interactionSource = source, onDragStopped = { shell.saveSidebarWidth() }),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Box(
-            Modifier.width(1.dp).fillMaxHeight()
-                .background(if (hovered || dragged) Leash.colors.accent.copy(alpha = 0.45f) else Desk.colors.hairline),
-        )
-    }
+    DesktopSplitHandle(
+        orientation = Orientation.Horizontal,
+        onDrag = { px -> shell.sidebarWidth += with(density) { px.toDp().value } },
+        thickness = 5.dp,
+        lineAlignment = Alignment.CenterStart,
+        onDragEnd = { shell.saveSidebarWidth() },
+    )
 }
 
 /** A photo from a message, handed to the system's image viewer through a temp file. */

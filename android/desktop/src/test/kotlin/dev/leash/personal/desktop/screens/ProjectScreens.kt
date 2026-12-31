@@ -270,7 +270,7 @@ internal object ProjectScreens {
         val drafts = remember { ProjectDrafts() }
         CompositionLocalProvider(LocalDesktopShell provides shell) {
             Row(Modifier.fillMaxSize().background(Desk.colors.canvas)) {
-                // Simulated coordinator conversation on the left so the 440 / 300 dp right pane reads in context
+                // Simulated coordinator conversation on the left so the 360 / 300 dp right pane reads in context
                 Box(Modifier.weight(1f).fillMaxHeight().padding(24.dp), contentAlignment = Alignment.TopStart) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Coordinator Conversation", style = DeskType.title3, color = Leash.colors.textPrimary)
@@ -339,7 +339,7 @@ internal object ProjectScreens {
             Row(Modifier.fillMaxSize().background(Desk.colors.canvas)) {
                 Box(Modifier.weight(1f).fillMaxHeight())
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Desk.colors.hairline))
-                Box(Modifier.width(440.dp).fillMaxHeight()) {
+                Box(Modifier.width(360.dp).fillMaxHeight()) {
                     DesktopProjectTaskPage(
                         project = project,
                         task = task,

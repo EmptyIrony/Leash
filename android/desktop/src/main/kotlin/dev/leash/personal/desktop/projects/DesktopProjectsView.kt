@@ -3,6 +3,7 @@ package dev.leash.personal.desktop.projects
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +86,7 @@ import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.desktop.ui.DeskButton
 import dev.leash.personal.desktop.ui.DeskButtonStyle
 import dev.leash.personal.desktop.ui.DeskType
+import dev.leash.personal.desktop.ui.DesktopSplitHandle
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.DesktopToolbarItems
 import dev.leash.personal.desktop.ui.ToastTint
@@ -316,13 +319,18 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
     val reduced = dev.leash.personal.ui.design.LocalReduceMotion.current
     val density = LocalDensity.current.density
     val threads = remember(scope) { DesktopProjectThreads(scope) }
+    var dragStart by remember(project.id) { mutableStateOf<Float?>(null) }
+    var dragDeltaDp by remember(project.id) { mutableFloatStateOf(0f) }
+    var dragPaneWidth by remember(project.id) { mutableStateOf<Float?>(null) }
+    val isDraggingDivider = dragStart != null || dragPaneWidth != null
 
-    LaunchedEffect(project, drafts.tab, drafts.openTaskId, reduced) {
+    LaunchedEffect(project, drafts.tab, drafts.openTaskId, reduced, isDraggingDivider) {
         threads.updateWorkspaceContext(
             project = project,
             tab = drafts.tab,
             openTaskId = drafts.openTaskId,
             reduceMotion = reduced,
+            isDraggingDivider = isDraggingDivider,
         )
     }
 
@@ -357,7 +365,9 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
                     )
                 },
         ) {
-            val paneWidth = (maxWidth - 460.dp).coerceIn(300.dp, 440.dp).coerceAtMost(maxWidth * 0.48f).coerceAtLeast(300.dp)
+            val availableWidth = maxWidth.value
+            val resolvedWidth = ProjectPaneLayout.resolvedPaneWidth(shell.projectPaneWidth, availableWidth)
+            val paneWidth = (dragPaneWidth ?: resolvedWidth).dp
             Row(Modifier.fillMaxSize()) {
                 // Left: Coordinator live chat
                 Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -393,7 +403,43 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
                     }
                 }
 
-                Box(Modifier.width(1.dp).fillMaxHeight().background(Desk.colors.hairline))
+                DesktopSplitHandle(
+                    orientation = Orientation.Horizontal,
+                    thickness = 8.dp,
+                    trailingBackground = Desk.colors.sunkenBg,
+                    onDragStart = {
+                        dragStart = resolvedWidth
+                        dragDeltaDp = 0f
+                        threads.setDraggingDivider(true)
+                    },
+                    onDrag = { px ->
+                        if (availableWidth <= 0f) return@DesktopSplitHandle
+                        val base = dragStart ?: resolvedWidth
+                        if (dragStart == null) {
+                            dragStart = base
+                            dragDeltaDp = 0f
+                            threads.setDraggingDivider(true)
+                        }
+                        dragDeltaDp += px / density
+                        val next = ProjectPaneLayout.draggedPaneWidth(base, dragDeltaDp, availableWidth)
+                        if (dragPaneWidth != next) dragPaneWidth = next
+                    },
+                    onDragEnd = {
+                        dragPaneWidth?.let { shell.saveProjectPaneWidth(it) }
+                        dragStart = null
+                        dragDeltaDp = 0f
+                        dragPaneWidth = null
+                        threads.setDraggingDivider(false)
+                    },
+                    onReset = {
+                        dragStart = null
+                        dragDeltaDp = 0f
+                        dragPaneWidth = null
+                        threads.setDraggingDivider(false)
+                        threads.interrupt()
+                        shell.resetProjectPaneWidth()
+                    },
+                )
 
                 // Right: Mac-style Tasks / Notes / Reports pane
                 DesktopProjectPane(

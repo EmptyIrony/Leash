@@ -75,6 +75,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -513,10 +514,10 @@ private fun ProjectTaskHeader(
         ) {
             ProjectStatusPill(task = task, agentLabel = agentLabel, stale = stale)
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                AgentIcon(agent = task.agent, size = 12.dp)
+                AgentIcon(agent = task.agent, size = 12.dp, modifier = Modifier.padding(top = 1.5.dp))
                 val activeSec = task.activeSeconds(nowMs)
                 val parts = buildList {
                     add(agentLabel(task.agent))
@@ -525,11 +526,7 @@ private fun ProjectTaskHeader(
                     if (task.stats.turns > 0L) add(stringResource(Res.string.proj_turns_count, task.stats.turns.toInt()))
                     if (task.stats.tools > 0L) add(stringResource(Res.string.proj_tools_count, task.stats.tools.toInt()))
                 }
-                Text(
-                    parts.joinToString(" · "),
-                    style = DeskType.meta.tabular(),
-                    color = c.textSecondary,
-                )
+                DotSeparatedMetaFlow(parts = parts)
             }
         }
         if (task.status == ProjectTaskStatus.Working) {
@@ -537,6 +534,71 @@ private fun ProjectTaskHeader(
                 step = task.step,
                 live = task.running && task.handoff == null && !stale,
             )
+        }
+    }
+}
+
+/**
+ * Wraps `·`-separated metadata phrases across lines without splitting a phrase mid-word or leaving a stray `·`
+ * at a line start/end.
+ */
+@Composable
+private fun DotSeparatedMetaFlow(parts: List<String>, modifier: Modifier = Modifier) {
+    val c = Leash.colors
+    val style = DeskType.meta.tabular()
+    Layout(
+        modifier = modifier,
+        content = {
+            parts.forEachIndexed { index, part ->
+                Text(part, style = style, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (index < parts.lastIndex) {
+                    Text("·", style = style, color = c.textSecondary, maxLines = 1)
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val maxW = constraints.maxWidth
+        val gap = 5.dp.roundToPx()
+        val lineGap = 2.dp.roundToPx()
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val itemPlaceables = ArrayList<androidx.compose.ui.layout.Placeable>(parts.size)
+        val sepPlaceables = ArrayList<androidx.compose.ui.layout.Placeable>((parts.size - 1).coerceAtLeast(0))
+        var mIdx = 0
+        for (i in parts.indices) {
+            itemPlaceables += measurables[mIdx++].measure(childConstraints)
+            if (i < parts.lastIndex) {
+                sepPlaceables += measurables[mIdx++].measure(childConstraints)
+            }
+        }
+        val placements = ArrayList<Triple<androidx.compose.ui.layout.Placeable, Int, Int>>()
+        var x = 0
+        var y = 0
+        var lineH = 0
+        var usedW = 0
+        for (i in itemPlaceables.indices) {
+            val item = itemPlaceables[i]
+            val sep = if (i > 0) sepPlaceables[i - 1] else null
+            val needX = if (x == 0 || sep == null) item.width else gap + sep.width + gap + item.width
+            if (x > 0 && x + needX > maxW) {
+                usedW = maxOf(usedW, x)
+                x = 0
+                y += lineH + lineGap
+                lineH = 0
+            }
+            if (x > 0 && sep != null) {
+                x += gap
+                placements += Triple(sep, x, y)
+                x += sep.width + gap
+                lineH = maxOf(lineH, sep.height)
+            }
+            placements += Triple(item, x, y)
+            x += item.width
+            lineH = maxOf(lineH, item.height)
+        }
+        usedW = maxOf(usedW, x)
+        val totalH = if (itemPlaceables.isEmpty()) 0 else y + lineH
+        layout(usedW.coerceIn(constraints.minWidth, maxW), totalH.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            for ((p, px, py) in placements) p.placeRelative(px, py)
         }
     }
 }
@@ -774,30 +836,11 @@ private fun ProjectOutputRow(
                         ProjectOutputKind.Link -> Icon(Icons.Outlined.Link, null, Modifier.size(14.dp), tint = c.textSecondary)
                     }
                 }
-                Row(
-                    Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        output.label,
-                        style = DeskType.trayBody,
-                        color = c.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.MiddleEllipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (detail != null) {
-                        Text(
-                            detail,
-                            style = DeskType.of(11f, mono = true),
-                            color = c.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.MiddleEllipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                }
+                OutputWordsRow(
+                    label = output.label,
+                    detail = detail,
+                    modifier = Modifier.weight(1f),
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -849,6 +892,61 @@ private fun ProjectOutputRow(
                     copyTextWithToast(shell, output.target)
                 },
             )
+        }
+    }
+}
+
+/**
+ * Output row's label and optional mono detail path/command: gives [label] layout priority (matching Mac's
+ * `.layoutPriority(1)` in `ProjectOutputsSection.swift`) and shows [detail] only when enough width remains to read it.
+ */
+@Composable
+private fun OutputWordsRow(
+    label: String,
+    detail: String?,
+    modifier: Modifier = Modifier,
+) {
+    val c = Leash.colors
+    Layout(
+        modifier = modifier,
+        content = {
+            Text(
+                label,
+                style = DeskType.trayBody,
+                color = c.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+            )
+            if (detail != null) {
+                Text(
+                    detail,
+                    style = DeskType.of(11f, mono = true),
+                    color = c.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val maxW = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val minDetailW = 40.dp.roundToPx()
+        val labelPlaceable = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val remaining = maxW - labelPlaceable.width - gap
+        val detailPlaceable = if (measurables.size > 1 && remaining >= minDetailW) {
+            measurables[1].measure(constraints.copy(minWidth = 0, maxWidth = remaining, minHeight = 0))
+        } else {
+            null
+        }
+        val height = maxOf(labelPlaceable.height, detailPlaceable?.height ?: 0)
+        val width = if (detailPlaceable != null) {
+            (labelPlaceable.width + gap + detailPlaceable.width).coerceIn(constraints.minWidth, maxW)
+        } else {
+            labelPlaceable.width.coerceIn(constraints.minWidth, maxW)
+        }
+        layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            labelPlaceable.placeRelative(0, (height - labelPlaceable.height) / 2)
+            detailPlaceable?.placeRelative(labelPlaceable.width + gap, (height - detailPlaceable.height) / 2)
         }
     }
 }

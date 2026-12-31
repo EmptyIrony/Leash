@@ -67,6 +67,24 @@ class DesktopShell(
 
     fun saveSidebarWidth() = prefs.set(DesktopPrefs.SIDEBAR_WIDTH, _sidebarWidth)
 
+    private var _projectPaneWidth by mutableStateOf(
+        prefs.double(DesktopPrefs.PROJECT_PANE_WIDTH)?.toFloat()?.takeIf { it > 0f },
+    )
+
+    /** The project right pane's preferred width in dp, shared across all projects; null uses the default (360 dp). */
+    val projectPaneWidth: Float?
+        get() = _projectPaneWidth
+
+    fun saveProjectPaneWidth(width: Float) {
+        _projectPaneWidth = width
+        prefs.set(DesktopPrefs.PROJECT_PANE_WIDTH, width)
+    }
+
+    fun resetProjectPaneWidth() {
+        _projectPaneWidth = null
+        prefs.set(DesktopPrefs.PROJECT_PANE_WIDTH, null)
+    }
+
     private var _sidebarHidden by mutableStateOf(prefs.string(DesktopPrefs.SIDEBAR_HIDDEN) == "true")
 
     /** The sidebar column collapsed (View > Hide Sidebar, or automatically for a trailing inspector in a narrow window). */
