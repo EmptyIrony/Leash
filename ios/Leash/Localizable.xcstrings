@@ -18512,6 +18512,23 @@
         }
       }
     },
+    "workspace.location": {
+      "comment": "Which computer a conversation or project works on: a desktop or the bridge's computer (not the location permission)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作区位置"
+          }
+        }
+      }
+    },
     "stats.stopReason": {
       "comment": "Turn statistics row label for stop reason",
       "localizations": {
@@ -19378,7 +19395,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将本机 stdio 或 Streamable HTTP MCP 服务暴露给桥接端代理"
+            "value": "将本机 stdio 或 Streamable HTTP MCP 服务暴露给 Bridge 上的 Agent"
           }
         }
       }
