@@ -1,8 +1,8 @@
 import Foundation
 
 /// Maps local Mac file/folder URLs directly to paths reachable by the target agent on this Mac (or inside
-/// containerized Claude Code's bind mounts), avoiding App Sandbox read failures on Finder ⌘V paste and avoiding
-/// duplicate copies under `~/.leash/uploads/`.
+/// containerized Claude Code's bind mounts), so that a file pasted from Finder (⌘V) needs no
+/// duplicate copy under `~/.leash/uploads/`.
 enum MacAttachmentMapper {
     /// Host identity snapshot used to decide whether a local Mac URL can be mapped directly to an agent's filesystem.
     struct HostContext: Equatable, Sendable {

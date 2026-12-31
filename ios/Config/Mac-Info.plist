@@ -23,6 +23,14 @@
 	<string>Leash uses your upcoming calendar events to craft playful, schedule-aware welcome slogans.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Leash uses your approximate city to personalize welcome slogans.</string>
+	<key>NSAppDataUsageDescription</key>
+	<string>Leash brings along the settings of its earlier version, and agents working on this Mac may open files of other apps.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Agents you let work on this Mac read and change files here.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Agents you let work on this Mac read and change files here.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Agents you let work on this Mac read and change files here.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
