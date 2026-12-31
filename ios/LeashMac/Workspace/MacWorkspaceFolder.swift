@@ -88,6 +88,23 @@ struct MacWorkspaceFolder: Sendable {
         return (link ? lstat(path, &info) : stat(path, &info)) == 0 ? Info(info) : nil
     }
 
+    /// The first `count` bytes of a file; nil when it does not open. Does not wait for a pipe that took its place.
+    static func head(_ path: String, _ count: Int) -> [UInt8]? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var bytes = [UInt8](repeating: 0, count: count)
+        var end = 0
+        while end < count {
+            let got = bytes.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress! + end, count - end) }
+            if got < 0, errno == EINTR { continue }
+            guard got >= 0 else { return nil }
+            if got == 0 { break }
+            end += got
+        }
+        return Array(bytes[..<end])
+    }
+
     /// Refuses a file that would have to be downloaded first.
     static func checkIsHere(_ info: Info, _ name: String) throws {
         guard info.isNotHere else { return }

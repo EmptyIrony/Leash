@@ -113,6 +113,44 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
         XCTAssertFalse(outside.ok)
     }
 
+    /// As with a repository on another volume: its worktrees are in the home folder all the same.
+    func testARepositoryOutsideOfTheHomeFolder() async throws {
+        let raw = NSTemporaryDirectory() + "leash-elsewhere-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: raw, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: raw) }
+        let repository = try XCTUnwrap(MacPath.canonical(raw))
+        try write("a", to: repository + "/a.txt")
+        try git("init", "-q", in: repository)
+        try git("add", ".", in: repository)
+        try git("commit", "-q", "-m", "one", in: repository)
+        let config = config(picked: [repository])
+        let made = try await worktree("create", root: repository, [repository, "p1", "t1", "leash/t1"], config)
+        let tree = try XCTUnwrap(made["path"] as? String)
+        XCTAssertTrue(MacPath.isInside(tree, home.path))
+        let shown = try await read("a.txt", root: tree, config)
+        XCTAssertTrue(shown.ok, shown.error ?? "")
+        let args = WorkspaceContextArgs(instructions: .claude, maxFileChars: 100, maxChars: 1000)
+        let asked = WorkspaceRequestPush(id: "1", kind: .projectContext, root: tree, payload: try json(args), timeoutMs: 15_000)
+        let context: WorkspaceContext = try decoded(await executor.execute(req: asked, config: config, mcp: mcp).payload)
+        XCTAssertEqual(context.git?.branch, "leash/t1")
+        XCTAssertEqual(context.git?.status, [])
+        let merged = try await worktree("merge", root: repository, [repository, tree, "leash/t1"], config)
+        XCTAssertEqual(merged["removed"] as? Bool, true, "\(merged)")
+    }
+
+    func testTheProjectsContextIsToldOfAnAllowedFolderOnly() async throws {
+        try write("our rules", to: project + "/CLAUDE.md")
+        let args = WorkspaceContextArgs(instructions: .claude, maxFileChars: 100, maxChars: 1000)
+        func ask(_ config: MacLocalWorkspaceConfig) async throws -> WorkspaceResponseFrame {
+            await executor.execute(req: WorkspaceRequestPush(id: "1", kind: .projectContext, root: project, payload: try json(args), timeoutMs: 15_000), config: config, mcp: mcp)
+        }
+        let context: WorkspaceContext = try decoded(try await ask(config(picked: [project])).payload)
+        XCTAssertEqual(context.root, project)
+        XCTAssertEqual(context.files.map(\.text), ["our rules"])
+        let refused = try await ask(config())
+        XCTAssertTrue(refused.error?.contains("not a folder the user allowed") == true)
+    }
+
     /// As the bridge asks for it: Read opens the output file of this conversation, and nothing beside it.
     func testTheOutputOfACommandIsReadThroughTheConfinedRead() async throws {
         let config = config(picked: [project])

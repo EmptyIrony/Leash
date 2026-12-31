@@ -260,7 +260,7 @@ A harness reports a workspace call as a call of an MCP server ("leash_workspace:
 
 ### What a computer can do
 
-A desktop app announces `abilities` (`WorkspaceAbility`) with its folders. The bridge asks only for what was announced. `tools` stands for the tools above, `backgroundCommands` and `projectContext` for the sections after it. An app or a CLI from before this answers no tool call: the agent is told at once to have Leash updated on that computer. The Mac app announces none yet.
+A desktop app announces `abilities` (`WorkspaceAbility`) with its folders. The bridge asks only for what was announced. `tools` stands for the tools above, `backgroundCommands` and `projectContext` for the sections after it. An app or a CLI from before this answers no tool call: the agent is told at once to have Leash updated on that computer. The Windows app and the Mac app announce all three.
 
 ## Still open / needs live verification
 
