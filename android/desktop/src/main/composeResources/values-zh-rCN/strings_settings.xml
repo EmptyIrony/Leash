@@ -20,7 +20,7 @@
     <string name="set_notif_on">开</string>
     <string name="set_notif_unavailable">不可用</string>
     <string name="set_notif_open">打开 Windows 通知设置</string>
-    <string name="set_notif_footer">Leash 不在前台时，会从通知区域提醒你：agent 需要批准、提出问题、完成较长的一轮，或移交 Team 线程。</string>
+    <string name="set_notif_footer">Leash 不在前台时，会用 Windows 通知提醒你：agent 需要批准、提出问题、完成较长的一轮，或移交 Team 线程。电脑锁定，或 5 分钟没有键盘和鼠标操作时，改为提醒手机。</string>
     <string name="set_connected_agents">已连接的 Agent</string>
     <string name="set_agent">Agent</string>
     <string name="set_agent_ready">就绪</string>
