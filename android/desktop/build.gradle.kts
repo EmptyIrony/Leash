@@ -28,14 +28,39 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
+// The Windows installer's version, MAJOR.MINOR.BUILD (at most 255.255.65535; Compose refuses anything else). Releases pass
+// their own number; test builds are 0.0.N and 0.1.N, below every release, so a release always replaces them. See
+// "Installer" in PLAN.md. Two different builds must never share a version: Windows refuses to install the second one.
+val installerVersion = providers.gradleProperty("leashInstallerVersion").orElse("0.0.1")
+
 compose.desktop {
     application {
         mainClass = "dev.leash.personal.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "Leash"
-            packageVersion = "1.0.0"
+            packageVersion = installerVersion.get()
+            vendor = "Leash"
+            // The installed app has only these Java modules and what they require, on top of Compose's defaults (java.base,
+            // java.desktop, java.logging, jdk.crypto.ec for TLS). A missing one fails only in the installed app, so CI compares
+            // this list with what jdeps finds and tries the ones nothing refers to by name (installer/RuntimeProbe.java).
+            modules(
+                "java.instrument", // kotlinx-coroutines' debug agent class refers to it
+                "java.net.http", // MCP servers over HTTP (DesktopLocalMcpManager)
+                "jdk.accessibility", // screen readers, through the Java Access Bridge
+                "jdk.charsets", // GB18030 and other encodings outside java.base (fonts, PDFs)
+                "jdk.localedata", // Chinese weekdays and times; without it Java has English only
+                "jdk.unsupported", // sun.misc.Unsafe (PDFBox), sun.misc.Signal (coroutines)
+            )
             windows {
+                iconFile.set(project.file("installer/leash.ico"))
+                // %LOCALAPPDATA%\LeashApp, no administrator needed. Updating and uninstalling delete this whole folder, so it must
+                // hold nothing else: the default, %LOCALAPPDATA%\Leash, is where install-bridge.ps1 puts the bridge (bin\). One
+                // level only: jpackage writes no removal entry for a parent folder, which WiX rejects in a per-user installer.
+                perUserInstall = true
+                installationPath = "LeashApp"
+                // no folder page either: a folder of the user's own would be deleted with the app
+                dirChooser = false
                 menuGroup = "Leash"
                 upgradeUuid = "6f6c2a0e-6b1f-4a57-9d43-2f3c6c1e5a11"
             }

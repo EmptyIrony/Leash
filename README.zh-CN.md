@@ -21,6 +21,7 @@ Android (Compose)    ─┘   （系统 Tailscale App 或内置 tsnet 节点）
    * 执行 `leash-bridge` 启动服务，终端会打印配对链接（`leash://pair?...`）与地址/端口/Token。
 2. **在设备上安装客户端**：
    * **Android**：下载 `Leash-Android-<版本>-arm64.apk`（已内置 Tailscale），直接安装即可。
+   * **Windows（10/11，x64）**：下载 `Leash-Windows-<版本>-x64.msi`，双击安装。安装包未签名，如被 SmartScreen 拦截，点 **更多信息 → 仍要运行**。只为当前用户安装，不需要管理员权限，装好后在开始菜单里打开。更新时先从托盘图标退出 Leash，再运行新版安装包即可，设置会保留。
    * **macOS（26+）**：下载 `Leash-macOS-<版本>.dmg`，将 `Leash.app` 拖入 `/Applications`。因开源构建采用 Ad-hoc 签名（未经 Apple 公证），首次打开前需在终端执行一次解除隔离：
      ```bash
      xattr -cr /Applications/Leash.app
@@ -215,6 +216,7 @@ git push origin v0.2.0
 每次发布自动产出：
 * **Bridge**：`leash-bridge-macos-arm64.tar.gz`、`leash-bridge-linux-{arm64,x86_64}.tar.gz`、`leash-bridge-windows-x86_64.zip`、`install-bridge.sh`、`install-bridge.ps1`
 * **Android**：`Leash-Android-<tag>-arm64.apk`（含内置 Tailscale）
+* **Windows**：`Leash-Windows-<tag>-x64.msi`（桌面 App，未签名，按用户安装）
 * **macOS**：`Leash-macOS-<tag>.dmg`（Ad-hoc 签名）
 * **iOS**：`Leash-iOS-<tag>-unsigned.ipa`（含内置 Tailscale，未签名，供自签/侧载）
 * **校验文件**：`SHA256SUMS.txt`

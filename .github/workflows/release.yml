@@ -1,6 +1,7 @@
 # Automated multi-platform release for Leash:
 #   - leash-bridge (macOS arm64, Linux x86_64/arm64 static musl, Windows x86_64), with the Bun runtime embedded
 #   - Android APK (arm64-v8a with built-in Tailscale; signed when ANDROID_KEYSTORE_BASE64 secret is set)
+#   - Windows app installer (MSI, x64, unsigned; built and tried by windows-installer.yml)
 #   - macOS App DMG (LeashMac, ad-hoc signed)
 #   - iOS unsigned IPA (Leash with built-in Tailscale, ready for sideloading / self-signing)
 #
@@ -42,6 +43,7 @@ jobs:
       tag: ${{ steps.info.outputs.tag }}
       version: ${{ steps.info.outputs.version }}
       build_number: ${{ steps.info.outputs.build_number }}
+      installer_version: ${{ steps.info.outputs.installer_version }}
       publish: ${{ steps.info.outputs.publish }}
       draft: ${{ steps.info.outputs.draft }}
     steps:
@@ -80,7 +82,16 @@ jobs:
             BUILD_NUM="${GITHUB_RUN_NUMBER}"
           fi
 
+          # Windows Installer compares MAJOR.MINOR.BUILD only: a release keeps its own number; a dry run or a
+          # pre-release (v0.6.0-rc.1) is 0.1.<run number>, below every release, so the final one still replaces it.
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            INSTALLER_VERSION="$VERSION"
+          else
+            INSTALLER_VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "installer_version=${INSTALLER_VERSION}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "build_number=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
           echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
@@ -294,6 +305,15 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
 
+  build-windows:
+    needs: meta
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      installer_version: ${{ needs.meta.outputs.installer_version }}
+      file_name: Leash-Windows-${{ needs.meta.outputs.tag }}-x64.msi
+
   build-macos:
     needs: meta
     # No macOS runner: xcodebuild runs with Xcode 27.3 inside headless macOS (tiann/iDroid) on ARM64 Linux,
@@ -462,7 +482,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    needs: [meta, build-bridge, build-android, build-macos, build-ios]
+    needs: [meta, build-bridge, build-android, build-windows, build-macos, build-ios]
     if: needs.meta.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -522,6 +542,7 @@ jobs:
           | Platform | File | Notes |
           |---|---|---|
           | **Android** | \`${ANDROID_FILE}\` | arm64-v8a with built-in Tailscale |
+          | **Windows** | \`Leash-Windows-${TAG}-x64.msi\` | Windows 10/11 x64, unsigned — if SmartScreen stops it, choose **More info → Run anyway**. Installs for your user only, no administrator needed. To update, quit Leash from its tray icon and run the newer installer; settings are kept |
           | **macOS** | \`Leash-macOS-${TAG}.dmg\` | macOS 26+, ad-hoc signed — after dragging \`Leash.app\` to \`/Applications\`, run \`xattr -cr /Applications/Leash.app\` before opening |
           | **iOS (iPhone)** | \`Leash-iOS-${TAG}-unsigned.ipa\` | iOS 26+ with built-in Tailscale, unsigned — install with SideStore, AltStore, Sideloadly, or your own signing tool |
 
