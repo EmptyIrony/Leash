@@ -1,4 +1,4 @@
-package dev.leash.personal.desktop.ambient
+package dev.leash.personal.desktop
 
 import com.sun.jna.Native
 import com.sun.jna.Pointer

@@ -57,7 +57,8 @@ class ShellCommandTest {
 
     @Test fun aKeyFindsItsCommandWithCtrlAndNeverWithAlt() {
         assertEquals(ShellCommand.BrowseFiles, ShellCommand.forShortcut(Key.P, ctrl = true, shift = false, alt = false))
-        assertEquals(ShellCommand.AmbientPill, ShellCommand.forShortcut(Key.P, ctrl = true, shift = true, alt = false))
+        assertEquals(ShellCommand.ToggleInspector, ShellCommand.forShortcut(Key.B, ctrl = true, shift = true, alt = false))
+        assertEquals(null, ShellCommand.forShortcut(Key.P, ctrl = true, shift = true, alt = false))
         assertEquals(null, ShellCommand.forShortcut(Key.P, ctrl = false, shift = false, alt = false))
         // AltGr arrives as Ctrl+Alt
         assertEquals(null, ShellCommand.forShortcut(Key.P, ctrl = true, shift = false, alt = true))

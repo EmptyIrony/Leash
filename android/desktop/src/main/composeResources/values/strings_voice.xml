@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Voice input and the ambient floating pill (ios LeashMac Voice/, App/MacAmbientPill*). -->
+<!-- Voice input (ios LeashMac Voice/). -->
 <resources>
     <string name="voice_help_ai_studio">AI Studio live transcription (Ctrl+Shift+M)</string>
     <string name="voice_help_stop">Stop voice input (Ctrl+Shift+M)</string>
@@ -17,37 +17,4 @@
     <string name="voice_capture_lost">The microphone stopped responding</string>
     <string name="voice_device_changed">The audio device changed; voice input stopped</string>
     <string name="voice_mic_timeout">Timed out connecting to the microphone. Check your audio input device</string>
-    <string name="pill_ready">Leash · Ready</string>
-    <string name="pill_offline">Leash · Offline</string>
-    <string name="pill_approval_count">Approval · %1$d</string>
-    <string name="pill_approval_needed">Approval needed</string>
-    <string name="pill_input_needed">Input needed</string>
-    <string name="pill_working_count">Working · %1$d</string>
-    <string name="pill_tps">%1$s tok/s</string>
-    <string name="pill_speed_count">%1$s · %2$d</string>
-    <string name="pill_pin">Pin Ambient Pill (Ctrl+Shift+P)</string>
-    <string name="pill_unpin">Unpin Ambient Pill (Ctrl+Shift+P)</string>
-    <string name="pill_deny">Deny</string>
-    <string name="pill_allow">Allow</string>
-    <string name="pill_decline">Decline</string>
-    <string name="pill_answer">Answer in Leash</string>
-    <string name="pill_title_approval">Approval Requested</string>
-    <string name="pill_title_active">Active Session</string>
-    <string name="pill_title_leash">Leash</string>
-    <string name="pill_disconnected">Disconnected</string>
-    <string name="pill_badge_more">+%1$d</string>
-    <string name="pill_badge_active">%1$d active</string>
-    <string name="pill_subagent">Subagent · %1$s</string>
-    <string name="pill_subagent_plain">Subagent</string>
-    <string name="pill_streaming_tokens">Streaming · %1$s tok</string>
-    <string name="pill_streaming">Streaming response…</string>
-    <string name="pill_running_tool">Running tool…</string>
-    <string name="pill_thinking">Thinking…</string>
-    <string name="pill_working">Agent working…</string>
-    <string name="pill_waiting_bridge">Waiting for bridge connection</string>
-    <plurals name="pill_agents_ready">
-        <item quantity="one">%1$d agent ready · Click to open</item>
-        <item quantity="other">%1$d agents ready · Click to open</item>
-    </plurals>
-    <string name="pill_connected_open">Connected · Click to open</string>
 </resources>

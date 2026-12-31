@@ -22,9 +22,6 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.isTraySupported
 import androidx.compose.ui.window.rememberWindowState
-import dev.leash.personal.desktop.ambient.DeskPresence
-import dev.leash.personal.desktop.ambient.DesktopAmbientPill
-import dev.leash.personal.desktop.ambient.DesktopAmbientPillWindow
 import dev.leash.personal.desktop.app.AppIcon
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
@@ -61,7 +58,6 @@ fun main(args: Array<String>) {
         // closing the window hides it to the tray (the Mac keeps running with no window); without a tray it quits
         var visible by remember { mutableStateOf(true) }
         var settingsOpen by remember { mutableStateOf(false) }
-        val pill = shell.ambientPill as? DesktopAmbientPill
         // someone at this PC (unlocked, this session connected, display on, no screen saver; ios DeskPresence): a locked PC
         // with Leash in front must not count as reading the chat. Only the display announces itself, so look every 15 s too
         var present by remember { mutableStateOf(DeskPresence.isPresent) }
@@ -72,7 +68,7 @@ fun main(args: Array<String>) {
                 present = DeskPresence.isPresent
             }
         }
-        // which Leash window has the keyboard (the pill never takes it): together, the Mac's "the app is active"
+        // which Leash window has the keyboard: together, the Mac's "the app is active"
         var mainFocused by remember { mutableStateOf(false) }
         var settingsFocused by remember { mutableStateOf(false) }
         var activity by remember { mutableStateOf(WindowActivity(appActive = false, mainShown = true)) }
@@ -92,8 +88,6 @@ fun main(args: Array<String>) {
         LaunchedEffect(activity, present) {
             // the main window shown with Leash in front (ios refreshActivity: the app active with a main window on screen)
             val inFront = activity.appActive && activity.mainShown
-            // the pill steps aside while any Leash window has the keyboard, Settings too (ios MacAmbientPillController)
-            pill?.isAppActive = activity.appActive
             // only the app coming forward reconnects; someone back at an unlocked PC only makes the open chat count as seen
             app.model.activityChanged(activity.appActive, inView = inFront && present)
             // ios refreshActivity: someone at this PC who sees Leash or its tray alerts, so the phones hold back
@@ -164,8 +158,6 @@ fun main(args: Array<String>) {
                 DesktopRoot(shell)
             }
         }
-        // the floating status pill (ios MacAmbientPillController): its own always-on-top window
-        if (pill != null) DesktopAmbientPillWindow(shell, pill)
         if (settingsOpen) {
             // ios MacSettingsView: a fixed 560 x 600 content area; the window fits its frame around it
             Window(

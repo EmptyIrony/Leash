@@ -90,8 +90,6 @@ val screens: List<ScreenSpec> = listOf(
     // the same composer while the microphone opens: empty, then slow under typed text
     ScreenSpec("voice-connecting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.connecting) }),
     ScreenSpec("voice-waiting", prepare = { ChatScreens.open(it, VoiceScreens.CHAT) }, content = { VoiceScreens.Dictating(it, VoiceScreens.waiting) }),
-    // the floating status pill in each state, drawn without its window
-    ScreenSpec("ambient-pill", content = { VoiceScreens.Pills(it) }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

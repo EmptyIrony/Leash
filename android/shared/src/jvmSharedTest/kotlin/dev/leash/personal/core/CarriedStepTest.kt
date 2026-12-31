@@ -1,7 +1,5 @@
 package dev.leash.personal.core
 
-import dev.leash.personal.ui.ambient.AmbientActivity
-import dev.leash.personal.ui.ambient.AmbientPillContent
 import dev.leash.personal.ui.team.TeamLiveStep
 import dev.leash.personal.ui.team.teamLiveStep
 import kotlinx.serialization.json.JsonElement
@@ -44,12 +42,12 @@ class CarriedStepTest {
         assertEquals(messageNext, g.carried!!.messageNext)
         val above = s.groups.single { it.id == g.carriedGroup }
         assertTrue(above.working && !above.live)
-        // the capsule, the ambient pill and the Team board say the same
+        // the live status capsule and the Team board say the same
+        assertEquals(action, s.carriedStep?.action)
         val t = s.liveTelemetrySnapshot()
         assertEquals(action, t.carried)
         assertEquals(LiveTelemetryPhase.Tools, t.phase)
         assertEquals(TeamLiveStep.Action(action), teamLiveStep(s.displayItems(), translateThoughts = false))
-        assertEquals(AmbientActivity.Carried(action), pill(s).activity)
     }
 
     private fun assertWaits(s: ChatStore) {
@@ -60,11 +58,6 @@ class CarriedStepTest {
         assertNull(t.carried)
         assertEquals(LiveTelemetryPhase.Thinking, t.phase)
     }
-
-    private fun pill(s: ChatStore) = AmbientPillContent.of(
-        AppState(connection = LinkState.Connected, sessions = listOf(SessionSummary("s1", s.agent, "/w", "T", updatedAtMs = 1, running = true, pendingCount = 0)), running = setOf("s1")),
-        store = { s }, turnStartedAtMs = { null }, nowMs = Clock.now(),
-    )
 
     @Test fun theStepAboveTheMessageGoesOnUntilItEnds() {
         val s = running("claude", user("go"), thought("hm"), tool("git clone"))

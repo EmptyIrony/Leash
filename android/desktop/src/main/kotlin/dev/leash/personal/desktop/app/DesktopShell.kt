@@ -7,8 +7,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.team.TeamController
-import dev.leash.personal.desktop.ambient.AmbientPill
-import dev.leash.personal.desktop.ambient.DesktopAmbientPill
 import dev.leash.personal.desktop.ui.DesktopTextScale
 import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.desktop.voice.DesktopVoiceInput
@@ -25,7 +23,6 @@ class DesktopShell(
     val team: TeamController = TeamController(model),
     val navigation: DesktopNavigation = DesktopNavigation(prefs),
     val textScale: DesktopTextScale = DesktopTextScale(prefs),
-    val ambientPill: AmbientPill = DesktopAmbientPill(prefs),
     val coldIgnition: Boolean = true,
 ) {
     val toolbar = ToolbarHost()
