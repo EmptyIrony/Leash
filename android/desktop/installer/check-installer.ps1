@@ -19,7 +19,14 @@ $App = Join-Path $env:LOCALAPPDATA 'LeashApp'          # installationPath in and
 $Exe = Join-Path $App 'Leash.exe'
 $Data = Join-Path $env:APPDATA 'Leash'                 # FileSettingsStore.settingsFile()
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Leash\Leash.lnk'
-$UninstallKeys = 'Software\Microsoft\Windows\CurrentVersion\Uninstall', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+# Where Windows keeps the entries of Installed apps. Windows Installer documents HKLM for its own, without an exception for
+# per-user installs, so the hive says nothing about whom a product is installed for: Get-Product does. The last one is
+# Windows Installer's own record, per user (by SID).
+$EntryPlaces = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Installer\UserData\*\Products\*\InstallProperties'
+$LastMsiLog = $null
 # what must outlive every update and the uninstall: the app's own data, the bridge (install-bridge.ps1), the bridge's data
 $Keep = (Join-Path $Data 'ci-marker.txt'), (Join-Path $env:LOCALAPPDATA 'Leash\bin\ci-marker.txt'), (Join-Path $env:USERPROFILE '.leash\ci-marker.txt')
 
@@ -57,6 +64,38 @@ public static class TopLevelWindows {
         return found.ToArray();
     }
 }
+
+/** What Windows Installer has installed for the current user and for the machine. */
+public static class MsiProducts {
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiEnumProductsExW(string product, string sid, uint contexts, uint index,
+        StringBuilder found, out uint context, StringBuilder foundSid, IntPtr foundSidSize);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiGetProductInfoExW(string product, string sid, uint context, string property, StringBuilder value, ref uint size);
+
+    private static string Info(string product, uint context, string property) {
+        uint size = 1024;
+        var value = new StringBuilder((int)size);
+        uint result = MsiGetProductInfoExW(product, null, context, property, value, ref size);
+        return result == 0 ? value.ToString() : "";
+    }
+
+    /** Products of this name, each as "product code|context|version|folder". Contexts: 1 user (managed), 2 user, 4 machine. */
+    public static string[] Named(string name) {
+        var all = new List<string>();
+        for (uint i = 0; ; i++) {
+            var code = new StringBuilder(39);
+            uint context;
+            uint result = MsiEnumProductsExW(null, null, 7, i, code, out context, null, IntPtr.Zero);
+            if (result == 259) return all.ToArray();   // ERROR_NO_MORE_ITEMS
+            if (result != 0) throw new InvalidOperationException("MsiEnumProductsEx failed with " + result);
+            string product = code.ToString();
+            if (Info(product, context, "InstalledProductName") == name) {
+                all.Add(product + "|" + context + "|" + Info(product, context, "VersionString") + "|" + Info(product, context, "InstallLocation"));
+            }
+        }
+    }
+}
 '@
 
 function Step([string]$Text) { Write-Host "== $Text" }
@@ -66,22 +105,67 @@ function Assert([bool]$Ok, [string]$What) {
     Write-Host "   ok: $What"
 }
 
-# Leash as Windows lists it under Installed apps, for this user (HKCU) or for the whole machine (HKLM).
-function Get-Installed([string]$Hive) {
-    foreach ($key in $UninstallKeys) {
-        $path = "$($Hive):\$key"
-        if (-not (Test-Path $path)) { continue }
-        foreach ($entry in Get-ChildItem $path) {
-            if ($entry.GetValue('DisplayName') -eq 'Leash') {
-                [pscustomobject]@{ ProductCode = $entry.PSChildName; Version = $entry.GetValue('DisplayVersion') }
+# Leash as Windows Installer knows it, with the context it is installed in.
+function Get-Product {
+    foreach ($line in [MsiProducts]::Named('Leash')) {
+        $code, $context, $version, $folder = $line -split '\|'
+        [pscustomobject]@{ ProductCode = $code; Context = @{ '1' = 'user (managed)'; '2' = 'user'; '4' = 'machine' }[$context]; Version = $version; Folder = $folder }
+    }
+}
+
+# Leash as the registry lists it for Installed apps.
+function Get-Entry {
+    foreach ($place in $EntryPlaces) {
+        foreach ($key in @(Get-Item $place -ErrorAction SilentlyContinue)) {
+            if ($key.GetValue('DisplayName') -ne 'Leash') { continue }
+            [pscustomobject]@{ Place = $place; Key = $key.Name; Version = $key.GetValue('DisplayVersion'); Hidden = $key.GetValue('SystemComponent') -eq 1 }
+        }
+    }
+}
+
+# Everything needed to understand a failure from the job log alone. Each part on its own, so that one failing hides nothing.
+function Show-State {
+    $parts = [ordered]@{
+        'Leash in Windows Installer' = { Get-Product | Format-List | Out-String -Width 300 }
+        'Leash in the registry' = { Get-Entry | Format-List | Out-String -Width 300 }
+        'folders' = {
+            foreach ($folder in $App, $Data, (Join-Path $env:LOCALAPPDATA 'Leash'), (Join-Path $env:USERPROFILE '.leash'), (Split-Path $Shortcut)) {
+                if (-not (Test-Path $folder)) { "$($folder): missing"; continue }
+                "$($folder):"
+                Get-ChildItem $folder -Force | Select-Object -First 40 | ForEach-Object { "    $($_.Name)  $(if (-not $_.PSIsContainer) { $_.Length })" }
+            }
+        }
+        'Leash processes and windows' = {
+            Get-Process -Name Leash -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id)  $($_.Path)" }
+            Get-AppWindow
+        }
+        "msiexec, from $LastMsiLog" = {
+            if ($LastMsiLog -and (Test-Path $LastMsiLog)) {
+                Select-String -Path $LastMsiLog -CaseSensitive -Pattern 'ALLUSERS', 'MSIINSTALLPERUSER', 'MSI_LUA', 'Adding (Privileged|INSTALLDIR|JP_\w+) property', 'Key: (INSTALLDIR|ProgramMenuFolder)\s.*Object: C:',
+                    'ProductRegister\(', 'ShortcutCreate\(', 'RegOpenKey\(', 'Return value [23]\.', '^(Error|Warning) \d', '-- Error \d', '^WixRemoveFoldersEx', 'returned actual error', 'RESTART MANAGER', 'files? in use', 'being held in use',
+                    'requires? a (restart|reboot)', '^Product: |: Product: ', 'success or error status', 'MainEngineThread is returning' |
+                    ForEach-Object { $_.Line.Substring(0, [Math]::Min(300, $_.Line.Length)) } | Select-Object -Unique | Select-Object -Last 80
             }
         }
     }
+    Write-Host '== state at the failure'
+    foreach ($name in $parts.Keys) {
+        Write-Host "-- $name"
+        try { & $parts[$name] | ForEach-Object { "$_" -split '\r?\n' } | Where-Object { $_.Trim() } | ForEach-Object { Write-Host "   $_" } }
+        catch { Write-Host "   not available: $($_.Exception.Message)" }
+    }
+}
+
+trap {
+    Write-Host "::error title=Windows installer check::$($_.Exception.Message)"
+    Show-State
+    break
 }
 
 # 0: done; 3010: done, but Windows wants a restart (files were in use).
 function Invoke-Msi([string]$Action, [string]$Target, [string]$LogName) {
     $log = Join-Path $LogDir "$LogName.log"
+    $script:LastMsiLog = $log
     $msiexec = Start-Process msiexec.exe -ArgumentList $Action, "`"$Target`"", '/qn', '/norestart', '/l*v', "`"$log`"" -PassThru
     $null = $msiexec.Handle   # without it ExitCode stays empty
     if (-not $msiexec.WaitForExit(600000)) { throw "FAILED: msiexec $Action did not end within 10 minutes, see $LogName.log" }
@@ -90,10 +174,15 @@ function Invoke-Msi([string]$Action, [string]$Target, [string]$LogName) {
 }
 
 function Assert-Installed([string]$Expected) {
-    $mine = @(Get-Installed 'HKCU')
-    Assert ($mine.Count -eq 1) "exactly one Leash is installed for this user (found: $($mine.Version -join ', '))"
-    Assert ($mine[0].Version -eq $Expected) "it is version $Expected (found: $($mine[0].Version))"
-    Assert (@(Get-Installed 'HKLM').Count -eq 0) 'nothing is installed for the whole machine'
+    $products = @(Get-Product)
+    Assert ($products.Count -eq 1) "exactly one Leash is installed (found: $(@($products | ForEach-Object { $_.Version }) -join ', '))"
+    Assert ($products[0].Version -eq $Expected) "it is version $Expected (found: $($products[0].Version))"
+    Assert ($products[0].Context -in 'user', 'user (managed)') "it is installed for this user only (context: $($products[0].Context))"
+    $entries = @(Get-Entry)
+    foreach ($entry in $entries) { Write-Host "   listed: $($entry.Version) in $($entry.Key)" }
+    Assert ($entries.Count -gt 0) 'Windows lists it under Installed apps'
+    Assert (@($entries | Group-Object Place | Where-Object { $_.Count -gt 1 }).Count -eq 0) 'it is listed once'
+    Assert (@($entries | Where-Object { $_.Version -ne $Expected -or $_.Hidden }).Count -eq 0) "it is listed as $Expected and not hidden"
     Assert (Test-Path $Exe) "$Exe exists"
     Assert (Test-Path $Shortcut) 'the Start menu entry exists'
 }
@@ -139,7 +228,10 @@ function Start-App([string]$Name, [string[]]$Arguments = @(), [string]$JavaOptio
         $bad = @(Select-String -Path $log -Pattern 'Exception in thread|NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|UnsatisfiedLinkError|ServiceConfigurationError|ExceptionInInitializerError')
         Assert ($bad.Count -eq 0) "no crash in its log ($($bad.Line -join ' / '))"
     } finally {
-        if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "   | $_" } }
+        # Leash prints its process id at the start, so an empty log means its output did not reach the file
+        $lines = @(if (Test-Path $log) { Get-Content $log })
+        $lines | ForEach-Object { Write-Host "   | $_" }
+        if (-not $lines.Count) { Write-Host '::warning title=Windows installer check::nothing of Leash output was captured; only its windows were checked' }
     }
 }
 
@@ -165,7 +257,7 @@ function Test-Runtime {
 }
 
 Step 'a clean machine, with a bridge and its data beside'
-Assert ((@(Get-Installed 'HKCU') + @(Get-Installed 'HKLM')).Count -eq 0) 'Leash is not installed yet'
+Assert ((@(Get-Product) + @(Get-Entry)).Count -eq 0) 'Leash is not installed yet'
 Assert (-not (Test-Path $Data)) "$Data does not exist yet"
 foreach ($file in $Keep | Select-Object -Skip 1) { New-Item -ItemType File -Force $file | Out-Null }
 
@@ -207,9 +299,9 @@ Assert-Installed $Version
 Assert-Kept
 
 Step 'uninstall'
-$installed = @(Get-Installed 'HKCU')
-Assert ((Invoke-Msi '/x' $installed[0].ProductCode 'uninstall') -eq 0) 'the uninstall succeeded'
-Assert (@(Get-Installed 'HKCU').Count -eq 0) 'Leash is no longer listed'
+$product = @(Get-Product)[0].ProductCode
+Assert ((Invoke-Msi '/x' $product 'uninstall') -eq 0) 'the uninstall succeeded'
+Assert ((@(Get-Product) + @(Get-Entry)).Count -eq 0) 'Leash is no longer installed or listed'
 Assert (-not (Test-Path $App)) "$App is gone"
 Assert (-not (Test-Path $Shortcut)) 'the Start menu entry is gone'
 Assert-Kept
@@ -231,5 +323,6 @@ try {
     Write-Host '   ok: updating a running Leash works here'
 } catch {
     Write-Host "::warning title=Update while Leash is running::$($_.Exception.Message)"
+    Show-State
 }
 exit 0

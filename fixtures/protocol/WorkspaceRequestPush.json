@@ -2,6 +2,6 @@
   "id": "ws-req-1",
   "kind": "workspaceTool",
   "root": "D:\\Projects\\Leash",
-  "payload": "{\"tool\":\"Read\",\"arguments\":{\"path\":\"README.md\"}}",
+  "payload": "{\"tool\":\"read\",\"read\":{\"filePath\":\"README.md\",\"offset\":1,\"limit\":2000,\"maxBytes\":100000}}",
   "timeoutMs": 60000
 }

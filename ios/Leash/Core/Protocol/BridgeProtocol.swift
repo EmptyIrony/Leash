@@ -3894,6 +3894,17 @@ struct UsageReport: Codable, Hashable, Sendable {
     }
 }
 
+/// What a computer that hosts a workspace can do beyond the oldest requests (`WorkspaceAnnounceFrame.abilities`). The
+/// bridge asks only for what was announced and tells the agent plainly when something is missing.
+enum WorkspaceAbility: String, Codable, Hashable, Sendable {
+    /// Takes a [`WorkspaceToolPayload`] and answers with the result types of this file.
+    case tools
+    /// Runs commands in the background: `WorkspaceBashArgs.background`, `commandOutput` and `stopCommand`.
+    case backgroundCommands
+    /// Answers `WorkspaceRequestKind::ProjectContext`.
+    case projectContext
+}
+
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
 /// WebSocket connection.
 struct WorkspaceAnnounceFrame: Codable, Hashable, Sendable {
@@ -3905,8 +3916,10 @@ struct WorkspaceAnnounceFrame: Codable, Hashable, Sendable {
     let roots: [String]
     let mcpServers: [WorkspaceMcpServerInfo]
     let skills: [WorkspaceSkillInfo]
+    /// What this computer can do for a conversation; absent: none of it, and the bridge says so instead of asking.
+    let abilities: [WorkspaceAbility]?
 
-    init(enabled: Bool, peerId: String, name: String, platform: WorkspacePeerPlatform, home: String, roots: [String], mcpServers: [WorkspaceMcpServerInfo], skills: [WorkspaceSkillInfo]) {
+    init(enabled: Bool, peerId: String, name: String, platform: WorkspacePeerPlatform, home: String, roots: [String], mcpServers: [WorkspaceMcpServerInfo], skills: [WorkspaceSkillInfo], abilities: [WorkspaceAbility]?) {
         self.enabled = enabled
         self.peerId = peerId
         self.name = name
@@ -3915,6 +3928,45 @@ struct WorkspaceAnnounceFrame: Codable, Hashable, Sendable {
         self.roots = roots
         self.mcpServers = mcpServers
         self.skills = skills
+        self.abilities = abilities
+    }
+}
+
+struct WorkspaceBashArgs: Codable, Hashable, Sendable {
+    let command: String
+    let timeoutMs: Double
+    /// How many bytes of output to send at most: the start and the end of it.
+    let maxBytes: Int
+    /// Answer at once and let the command run on, with its output in a file. It outlives this request, the turn and a lost
+    /// connection to the bridge, and ends at `timeoutMs`, by `stopCommand`, when the user switches the workspace off and
+    /// when the program that hosts it quits.
+    let background: Bool
+
+    init(command: String, timeoutMs: Double, maxBytes: Int, background: Bool) {
+        self.command = command
+        self.timeoutMs = timeoutMs
+        self.maxBytes = maxBytes
+        self.background = background
+    }
+}
+
+struct WorkspaceBashResult: Codable, Hashable, Sendable {
+    /// What the command wrote to stdout and stderr, in the order it came.
+    let output: String
+    /// The end of what it wrote, when that was more than `maxBytes`: `output` is only the start then.
+    let tail: String?
+    /// The bytes missing between `output` and `tail`.
+    let leftOut: Int
+    /// Absent when the command was stopped.
+    let exitCode: Int32?
+    let timedOut: Bool
+
+    init(output: String, tail: String?, leftOut: Int, exitCode: Int32?, timedOut: Bool) {
+        self.output = output
+        self.tail = tail
+        self.leftOut = leftOut
+        self.exitCode = exitCode
+        self.timedOut = timedOut
     }
 }
 
@@ -3927,9 +3979,369 @@ struct WorkspaceCancelPush: Codable, Hashable, Sendable {
     }
 }
 
+/// What Write and Edit did.
+struct WorkspaceChangeResult: Codable, Hashable, Sendable {
+    /// The file did not exist before.
+    let created: Bool
+    /// Edit: how many places were replaced.
+    let replaced: Int
+    /// Something that went wrong beside the change, such as a backup file that stayed behind.
+    let warning: String?
+
+    init(created: Bool, replaced: Int, warning: String?) {
+        self.created = created
+        self.replaced = replaced
+        self.warning = warning
+    }
+}
+
+/// About a command in the background of the same conversation.
+struct WorkspaceCommandArgs: Codable, Hashable, Sendable {
+    let id: String
+    /// `commandOutput`: answer when the command has ended or this time has passed.
+    let waitMs: Double
+    /// How much of the end of the output to send at most.
+    let maxBytes: Int
+
+    init(id: String, waitMs: Double, maxBytes: Int) {
+        self.id = id
+        self.waitMs = waitMs
+        self.maxBytes = maxBytes
+    }
+}
+
+/// How a command in the background stands.
+struct WorkspaceCommandState: Codable, Hashable, Sendable {
+    let id: String
+    /// Where its output goes, on the computer it runs on. A `read` of exactly this path is answered although it lies outside
+    /// the root.
+    let outputFile: String
+    let running: Bool
+    /// Absent while it runs and when it was stopped.
+    let exitCode: Int32?
+    /// It was stopped at its time limit.
+    let timedOut: Bool
+    /// It was stopped by `stopCommand` or by the user.
+    let stopped: Bool
+    let runMs: Double
+    /// Lines in the output file.
+    let lines: Int
+    /// The end of the output, in whole lines.
+    let tail: String
+    /// Bytes of a very long output that the file does not have.
+    let leftOut: Int
+
+    init(id: String, outputFile: String, running: Bool, exitCode: Int32?, timedOut: Bool, stopped: Bool, runMs: Double, lines: Int, tail: String, leftOut: Int) {
+        self.id = id
+        self.outputFile = outputFile
+        self.running = running
+        self.exitCode = exitCode
+        self.timedOut = timedOut
+        self.stopped = stopped
+        self.runMs = runMs
+        self.lines = lines
+        self.tail = tail
+        self.leftOut = leftOut
+    }
+}
+
+/// How the shell of `bash` reads a command.
+enum WorkspaceShellKind: String, Codable, Hashable, Sendable {
+    /// sh, bash or zsh; on Windows Git Bash.
+    case posix
+    case powerShell
+    case cmd
+}
+
+struct WorkspaceGitState: Codable, Hashable, Sendable {
+    /// Absent: no branch is checked out.
+    let branch: String?
+    /// `git status --short`, the first lines. Absent: git took too long to tell.
+    let status: [String]?
+    /// How many more lines there are.
+    let moreStatus: Int
+    /// The last commits, newest first: hash and subject.
+    let commits: [String]
+
+    init(branch: String?, status: [String]?, moreStatus: Int, commits: [String]) {
+        self.branch = branch
+        self.status = status
+        self.moreStatus = moreStatus
+        self.commits = commits
+    }
+}
+
+/// Whose instructions a file holds.
+enum WorkspaceInstructionScope: String, Codable, Hashable, Sendable {
+    /// The user's own, for every project.
+    case user
+    /// The project's, or of a folder around it.
+    case project
+    /// The user's own for this project (`CLAUDE.local.md`).
+    case local
+}
+
+struct WorkspaceInstructionFile: Codable, Hashable, Sendable {
+    /// Absolute.
+    let path: String
+    let scope: WorkspaceInstructionScope
+    let text: String
+    /// The file goes on after `text`.
+    let cut: Bool
+    /// The `paths` of a rule that is only for some files, as it is written there.
+    let onlyFor: String?
+
+    init(path: String, scope: WorkspaceInstructionScope, text: String, cut: Bool, onlyFor: String?) {
+        self.path = path
+        self.scope = scope
+        self.text = text
+        self.cut = cut
+        self.onlyFor = onlyFor
+    }
+}
+
+struct WorkspaceContext: Codable, Hashable, Sendable {
+    /// The workspace folder as this computer writes it.
+    let root: String
+    /// The name and the version of the system.
+    let system: String
+    let shell: WorkspaceShellKind
+    let shellProgram: String
+    /// Absent: the root is not in a git repository, or git did not answer.
+    let git: WorkspaceGitState?
+    let files: [WorkspaceInstructionFile]
+    /// Instruction files that were found and left out: too much text, not readable, or outside of where they may lead.
+    let omitted: [String]
+
+    init(root: String, system: String, shell: WorkspaceShellKind, shellProgram: String, git: WorkspaceGitState?, files: [WorkspaceInstructionFile], omitted: [String]) {
+        self.root = root
+        self.system = system
+        self.shell = shell
+        self.shellProgram = shellProgram
+        self.git = git
+        self.files = files
+        self.omitted = omitted
+    }
+}
+
+/// Which instruction files an agent reads.
+enum WorkspaceInstructionSet: String, Codable, Hashable, Sendable {
+    /// As Claude Code finds them, in this order: `~/.claude/CLAUDE.md` and `~/.claude/rules`, then for every folder from
+    /// the top of the disk down to the root `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/rules` and `CLAUDE.local.md`, each
+    /// followed by the files it imports with `@path`. A folder without a `CLAUDE.md` gives its `AGENTS.md`.
+    case claude
+    /// `AGENTS.md` of every folder from the top of the repository down to the root.
+    case agents
+    /// The same with `~/.codex/AGENTS.md` first, and `AGENTS.override.md` in place of an `AGENTS.md` beside it.
+    case codex
+}
+
+/// The payload of a `projectContext` request, answered with [`WorkspaceContext`].
+struct WorkspaceContextArgs: Codable, Hashable, Sendable {
+    let instructions: WorkspaceInstructionSet
+    /// Characters of one file and of all files at most.
+    let maxFileChars: Int
+    let maxChars: Int
+
+    init(instructions: WorkspaceInstructionSet, maxFileChars: Int, maxChars: Int) {
+        self.instructions = instructions
+        self.maxFileChars = maxFileChars
+        self.maxChars = maxChars
+    }
+}
+
+struct WorkspaceEditArgs: Codable, Hashable, Sendable {
+    let filePath: String
+    /// Empty: create the file, which must not exist or be empty.
+    let oldString: String
+    let newString: String
+    let replaceAll: Bool
+
+    init(filePath: String, oldString: String, newString: String, replaceAll: Bool) {
+        self.filePath = filePath
+        self.oldString = oldString
+        self.newString = newString
+        self.replaceAll = replaceAll
+    }
+}
+
+struct WorkspaceGlobArgs: Codable, Hashable, Sendable {
+    let pattern: String
+    /// The folder to look in; absent: the root.
+    let path: String?
+    let limit: Int
+
+    init(pattern: String, path: String?, limit: Int) {
+        self.pattern = pattern
+        self.path = path
+        self.limit = limit
+    }
+}
+
+/// Files are named relative to the root, with `/`.
+struct WorkspaceGlobResult: Codable, Hashable, Sendable {
+    /// Newest first.
+    let files: [String]
+    /// There are more than `limit`.
+    let more: Bool
+    /// The folder is too large: not every file was looked at.
+    let unfinished: Bool
+
+    init(files: [String], more: Bool, unfinished: Bool) {
+        self.files = files
+        self.more = more
+        self.unfinished = unfinished
+    }
+}
+
+/// What a Grep answers with.
+enum WorkspaceGrepMode: String, Codable, Hashable, Sendable {
+    /// The matching lines (`WorkspaceGrepResult.lines`).
+    case content
+    /// The files with a match, newest first (`WorkspaceGrepResult.files`).
+    case files
+    /// The files with the number of their matching lines (`WorkspaceGrepResult.files`).
+    case count
+}
+
+struct WorkspaceGrepArgs: Codable, Hashable, Sendable {
+    /// A regular expression.
+    let pattern: String
+    /// The file or folder to search; absent: the root.
+    let path: String?
+    /// Only files that match one of these; empty: every file. One that starts with `!` leaves files out.
+    let globs: [String]
+    let mode: WorkspaceGrepMode
+    let ignoreCase: Bool
+    /// Match across lines, with `.` for a line break too.
+    let multiline: Bool
+    /// `content`: the matched parts only, one per line.
+    let onlyMatching: Bool
+    /// `content`: lines to show before and after a match.
+    let before: Int
+    let after: Int
+    /// Entries (lines or files) to leave out at the start.
+    let skip: Int
+    /// Entries at most; 0: as many as `maxBytes` holds.
+    let limit: Int
+    let maxBytes: Int
+
+    init(pattern: String, path: String?, globs: [String], mode: WorkspaceGrepMode, ignoreCase: Bool, multiline: Bool, onlyMatching: Bool, before: Int, after: Int, skip: Int, limit: Int, maxBytes: Int) {
+        self.pattern = pattern
+        self.path = path
+        self.globs = globs
+        self.mode = mode
+        self.ignoreCase = ignoreCase
+        self.multiline = multiline
+        self.onlyMatching = onlyMatching
+        self.before = before
+        self.after = after
+        self.skip = skip
+        self.limit = limit
+        self.maxBytes = maxBytes
+    }
+}
+
+struct WorkspaceGrepFile: Codable, Hashable, Sendable {
+    let file: String
+    let count: Int
+
+    init(file: String, count: Int) {
+        self.file = file
+        self.count = count
+    }
+}
+
+struct WorkspaceGrepLine: Codable, Hashable, Sendable {
+    let file: String
+    let line: Int
+    let text: String
+    /// False for a line around a match.
+    let matched: Bool
+
+    init(file: String, line: Int, text: String, matched: Bool) {
+        self.file = file
+        self.line = line
+        self.text = text
+        self.matched = matched
+    }
+}
+
+struct WorkspaceGrepResult: Codable, Hashable, Sendable {
+    let lines: [WorkspaceGrepLine]
+    let files: [WorkspaceGrepFile]
+    /// There are more entries than `limit` or `maxBytes` allow.
+    let more: Bool
+    /// Files left out because they are too large to search.
+    let tooLarge: Int
+    /// The folder is too large: not every file was looked at.
+    let unfinished: Bool
+
+    init(lines: [WorkspaceGrepLine], files: [WorkspaceGrepFile], more: Bool, tooLarge: Int, unfinished: Bool) {
+        self.lines = lines
+        self.files = files
+        self.more = more
+        self.tooLarge = tooLarge
+        self.unfinished = unfinished
+    }
+}
+
+/// An image a Read found.
+struct WorkspaceImage: Codable, Hashable, Sendable {
+    let mimeType: String
+    /// Base64.
+    let data: String
+
+    init(mimeType: String, data: String) {
+        self.mimeType = mimeType
+        self.data = data
+    }
+}
+
+/// Every path in these arguments is as the agent wrote it, relative to the root or absolute. The computer resolves it and
+/// refuses what lies outside the root.
+struct WorkspaceReadArgs: Codable, Hashable, Sendable {
+    let filePath: String
+    /// The first line to read, from 1.
+    let offset: Int
+    /// How many lines at most.
+    let limit: Int
+    /// How many bytes of text at most; whole lines are left out beyond it.
+    let maxBytes: Int
+
+    init(filePath: String, offset: Int, limit: Int, maxBytes: Int) {
+        self.filePath = filePath
+        self.offset = offset
+        self.limit = limit
+        self.maxBytes = maxBytes
+    }
+}
+
+struct WorkspaceReadResult: Codable, Hashable, Sendable {
+    /// The lines from `offset` on, joined with `\n` and without numbers.
+    let text: String
+    /// How many lines `text` holds.
+    let lines: Int
+    /// How many lines the file has, when the reading got to its end.
+    let totalLines: Int?
+    /// The file goes on after `text`.
+    let more: Bool
+    /// The file is an image; `text` is empty.
+    let image: WorkspaceImage?
+
+    init(text: String, lines: Int, totalLines: Int?, more: Bool, image: WorkspaceImage?) {
+        self.text = text
+        self.lines = lines
+        self.totalLines = totalLines
+        self.more = more
+        self.image = image
+    }
+}
+
 /// What a [`WorkspaceRequestPush`] asks a desktop peer to execute.
 enum WorkspaceRequestKind: String, Codable, Hashable, Sendable {
-    /// Core confined workspace tool (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`).
+    /// One of the workspace's file and shell tools: a `WorkspaceToolPayload`, answered
+    /// with the result type of its tool.
     case workspaceTool
     /// Return full MCP `tools/list` definitions for the requested local MCP server(s).
     case mcpListTools
@@ -3947,6 +4359,9 @@ enum WorkspaceRequestKind: String, Codable, Hashable, Sendable {
     case shell
     /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
     case worktree
+    /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
+    /// only of a peer that announced `projectContext`.
+    case projectContext
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a
@@ -3982,6 +4397,62 @@ struct WorkspaceResponseFrame: Codable, Hashable, Sendable {
         self.ok = ok
         self.payload = payload
         self.error = error
+    }
+}
+
+/// The tool a [`WorkspaceToolPayload`] asks for.
+enum WorkspaceToolKind: String, Codable, Hashable, Sendable {
+    /// `read`, answered with [`WorkspaceReadResult`].
+    case read
+    /// `write`, answered with [`WorkspaceChangeResult`].
+    case write
+    /// `edit`, answered with [`WorkspaceChangeResult`].
+    case edit
+    /// `glob`, answered with [`WorkspaceGlobResult`].
+    case glob
+    /// `grep`, answered with [`WorkspaceGrepResult`].
+    case grep
+    /// `bash`, answered with [`WorkspaceBashResult`], or with [`WorkspaceCommandState`] when it runs in the background.
+    case bash
+    /// `command`, answered with [`WorkspaceCommandState`].
+    case commandOutput
+    /// `command`, answered with [`WorkspaceCommandState`] once the command has ended.
+    case stopCommand
+}
+
+struct WorkspaceWriteArgs: Codable, Hashable, Sendable {
+    let filePath: String
+    let content: String
+
+    init(filePath: String, content: String) {
+        self.filePath = filePath
+        self.content = content
+    }
+}
+
+/// The payload of a `workspaceTool` request: `tool` and the one field it names.
+struct WorkspaceToolPayload: Codable, Hashable, Sendable {
+    let tool: WorkspaceToolKind
+    let read: WorkspaceReadArgs?
+    let write: WorkspaceWriteArgs?
+    let edit: WorkspaceEditArgs?
+    let glob: WorkspaceGlobArgs?
+    let grep: WorkspaceGrepArgs?
+    let bash: WorkspaceBashArgs?
+    let command: WorkspaceCommandArgs?
+    /// The conversation the call is from. Background commands and their output files belong to it; absent: it has none.
+    let conversation: String?
+
+    init(tool: WorkspaceToolKind, read: WorkspaceReadArgs?, write: WorkspaceWriteArgs?, edit: WorkspaceEditArgs?, glob: WorkspaceGlobArgs?, grep: WorkspaceGrepArgs?, bash: WorkspaceBashArgs?, command: WorkspaceCommandArgs?, conversation: String?) {
+        self.tool = tool
+        self.read = read
+        self.write = write
+        self.edit = edit
+        self.glob = glob
+        self.grep = grep
+        self.bash = bash
+        self.command = command
+        self.conversation = conversation
     }
 }
 

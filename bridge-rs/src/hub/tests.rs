@@ -1282,8 +1282,30 @@ fn of_two_prompts_at_once_one_waits_in_the_queue() {
     let p = Phone::new(1);
     h.add_client(&p.client);
     let sid = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => home.as_str() }).unwrap().get("sessionId").to_js_string();
-    let both: Vec<_> = ["one", "two"].into_iter().map(|t| { let (h, c, q) = (h.clone(), p.client.clone(), text_prompt(&sid, t)); rt::background("prompt", move || h.handle_call(Some(&c), "session/prompt", q)) }).collect();
-    let mut said: Vec<String> = both.into_iter().map(|d| { let r = d.wait().unwrap(); r.get("outcome").as_str().or(r.get("stopReason").as_str()).unwrap_or("").to_string() }).collect();
+    let mut seen = p.ops("request").len();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // Each prompt asks for permission ("edit") so whichever wins the turn stays blocked until we reply;
+    // the first turn cannot finish before the second prompt arrives and gets its answer.
+    for t in ["one edit", "two edit"] {
+        let (h, c, q, b, tx) = (h.clone(), p.client.clone(), text_prompt(&sid, t), barrier.clone(), tx.clone());
+        rt::spawn("prompt", move || {
+            b.wait();
+            let _ = tx.send(h.handle_call(Some(&c), "session/prompt", q));
+        });
+    }
+    let first = rx.recv_timeout(std::time::Duration::from_secs(15)).expect("second prompt to answer while first turn blocks").unwrap();
+    assert_eq!(first.get("outcome").as_str(), Some("queued"));
+    let req1 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req1.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    let second = rx.recv_timeout(std::time::Duration::from_secs(15)).expect("first turn to finish after allow").unwrap();
+    // Answer the flushed queued turn's permission card so it finishes cleanly before stop().
+    let req2 = wait_new_request(&p, &mut seen);
+    h.reply(Some(&p.client), req2.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "allow" } }, Value::Null).unwrap();
+    eventually(|| p.ops("turn").iter().any(|m| m.get("running").as_bool() == Some(false)), "flushed queued turn to finish");
+    let mut said: Vec<String> = [first, second].into_iter()
+        .map(|r| r.get("outcome").as_str().or(r.get("stopReason").as_str()).unwrap_or("").to_string())
+        .collect();
     said.sort();
     assert_eq!(said, ["end_turn", "queued"]);
     h.stop();
@@ -1693,7 +1715,7 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     let peer_client = Phone::new(77);
     peers.announce(&peer_client.client, WorkspaceAnnounceFrame {
         peer_id: "win-pc".into(), name: "WinPC".into(), platform: WorkspacePeerPlatform::Windows,
-        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![],
+        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![], abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
         mcp_servers: vec![WorkspaceMcpServerInfo {
             id: "db".into(), name: "DB".into(), transport: "stdio".into(),
             tool_count: 3, error: None,
@@ -1737,6 +1759,8 @@ fn workspace_session_meta_only_applies_when_workspace_extension_attached() {
     assert_eq!(with.at(&["_meta", "claudeCode", "options", "settings", "env", "KEEP"]).as_str(), Some("1"));
     assert!(with.at(&["_meta", "claudeCode", "options", "settings", "disallowedTools"]).is_null());
     let disallowed = with.at(&["_meta", "claudeCode", "options", "disallowedTools"]).items();
+    assert_eq!(with.at(&["_meta", "claudeCode", "options", "toolAliases", "Edit"]).as_str(), Some(format!("mcp__{}__Edit", ws_srv).as_str()));
+    assert!(without.at(&["_meta", "claudeCode", "options", "toolAliases"]).is_null(), "a conversation of the bridge's own folders keeps its tools");
     for t in ["Bash", "Read", "Write", "Edit", "PowerShell", "Monitor"] {
         assert!(disallowed.iter().any(|v| v.as_str() == Some(t)), "missing {} in {:?}", t, disallowed);
     }
@@ -1778,7 +1802,7 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
     let peer_client = Phone::new(88);
     peers.announce(&peer_client.client, WorkspaceAnnounceFrame {
         peer_id: "win-1".into(), name: "WinPC".into(), platform: WorkspacePeerPlatform::Windows,
-        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![],
+        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![], abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
         mcp_servers: vec![WorkspaceMcpServerInfo {
             id: "db".into(), name: "DB".into(), transport: "stdio".into(), tool_count: 2, error: None,
             tools: Some(vec![
@@ -2008,6 +2032,25 @@ fn bridge_gated_workspace_and_local_mcp_permissions_across_modes() {
         ],
     });
     assert_eq!(p.ops("request").len(), seen, "known unattributed workspace tool in default mode defers to bridge gate");
+
+    // 10) the cards: a call the harness reports under the MCP name is drawn as the ordinary tool, and so is the approval
+    // that Claude's own classifier asks for in Auto mode. "Always allow" there still counts for the bridge's gate.
+    h.on_agent_notification("session/update", obj! { "sessionId" => sid.as_str(), "update" => obj! {
+        "sessionUpdate" => "tool_call", "toolCallId" => "card-1", "name" => ws_write_mcp.as_str(), "title" => "leash_workspace: Write", "kind" => "other",
+        "status" => "pending", "rawInput" => obj! { "file_path" => "a.txt", "content" => "x" },
+    } });
+    let shown = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("card-1"));
+    assert_eq!((shown.at(&["update", "name"]).as_str(), shown.at(&["update", "title"]).as_str()), (Some("Write"), Some("Write a.txt")));
+    assert_eq!(shown.at(&["update", "content"]).idx(0).get("type").as_str(), Some("diff"));
+
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
+    harness_req(401, ws_srv, &ws_write_mcp);
+    let card = wait_new_request(&p, &mut seen);
+    assert_eq!(card.at(&["params", "toolCall", "name"]).as_str(), Some("Write"));
+    h.reply(Some(&p.client), card.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "always" } }, Value::Null).unwrap();
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "default" }).unwrap();
+    let tc = obj! { "toolCallId" => "after-always", "name" => "Write", "title" => "Write b.txt", "kind" => "edit", "status" => "pending" };
+    assert_eq!(h.request_tool_permission(&sid, &ws_write_key, tc, &Cancel::new()), Ok(PermissionDecision::Allow));
 
     h.stop();
     let _ = std::fs::remove_dir_all(&tmp);

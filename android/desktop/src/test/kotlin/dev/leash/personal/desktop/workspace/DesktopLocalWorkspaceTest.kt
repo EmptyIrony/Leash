@@ -1,7 +1,9 @@
 package dev.leash.personal.desktop.workspace
 
+import dev.leash.personal.core.protocol.WorkspaceContext
 import dev.leash.personal.core.protocol.WorkspaceRequestKind
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
+import dev.leash.personal.core.protocol.decodeResult
 import java.io.File
 import java.nio.file.Files
 import kotlinx.serialization.json.Json
@@ -32,7 +34,7 @@ class DesktopLocalWorkspaceTest {
                     id = "r1",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Write","arguments":{"path":"src/hello.txt","content":"line1\nline2\n"}}""",
+                    payload = ToolCalls.write("src/hello.txt", "line1\nline2\n"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -46,7 +48,7 @@ class DesktopLocalWorkspaceTest {
                     id = "r2",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Edit","arguments":{"path":"src/hello.txt","old_string":"line2","new_string":"updated"}}""",
+                    payload = ToolCalls.edit("src/hello.txt", "line2", "updated"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -60,14 +62,14 @@ class DesktopLocalWorkspaceTest {
                     id = "r3",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Read","arguments":{"path":"src/hello.txt"}}""",
+                    payload = ToolCalls.read("src/hello.txt"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
                 mcp,
             )
             assertTrue(readResp.ok)
-            val text = json.parseToJsonElement(readResp.payload!!).jsonObject["content"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
+            val text = json.parseToJsonElement(readResp.payload!!).jsonObject["text"]!!.jsonPrimitive.content
             assertTrue("expected updated text, got $text", "updated" in text)
 
             // Path escape is rejected.
@@ -76,7 +78,7 @@ class DesktopLocalWorkspaceTest {
                     id = "r4",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Read","arguments":{"path":"../secret.txt"}}""",
+                    payload = ToolCalls.read("../secret.txt"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -100,6 +102,32 @@ class DesktopLocalWorkspaceTest {
             assertTrue("browse ok: ${browseResp.error}", browseResp.ok)
             val dirs = json.parseToJsonElement(browseResp.payload!!).jsonObject["dirs"]!!.jsonArray.map { it.jsonPrimitive.content }
             assertEquals(listOf("src"), dirs)
+        } finally {
+            home.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theProjectsContextIsToldOnlyOfAPermittedFolder() {
+        val home = Files.createTempDirectory("leash-desk-context-").toRealPath().toFile()
+        val root = File(home, "project").apply { mkdirs() }
+        File(root, "CLAUDE.md").writeText("Use tabs.")
+        File(home, "other").mkdirs()
+        fun ask(folder: String) = DesktopLocalWorkspaceExecutor().execute(
+            WorkspaceRequestPush(
+                id = "c1", kind = WorkspaceRequestKind.ProjectContext, root = File(home, folder).path,
+                payload = """{"instructions":"claude","maxFileChars":40000,"maxChars":100000}""", timeoutMs = 15_000L,
+            ),
+            DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(root.path)),
+            DesktopLocalMcpManager(),
+        )
+        try {
+            val answer = ask("project")
+            assertTrue("answered: ${answer.error}", answer.ok)
+            val context = decodeResult<WorkspaceContext>(json.parseToJsonElement(answer.payload!!), "project context")
+            assertEquals(root.path, context.root)
+            assertTrue(context.files.any { it.path == File(root, "CLAUDE.md").path && it.text == "Use tabs." })
+            assertFalse("a folder nobody permitted", ask("other").ok)
         } finally {
             home.deleteRecursively()
         }
@@ -210,7 +238,7 @@ class DesktopLocalWorkspaceTest {
                     id = "wt-write-a",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = wtPath,
-                    payload = """{"tool":"Write","arguments":{"path":"feature.txt","content":"from-worktree\n"}}""",
+                    payload = ToolCalls.write("feature.txt", "from-worktree\n"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -333,7 +361,7 @@ class DesktopLocalWorkspaceTest {
                     id = "sym-1",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Write","arguments":{"path":"escape.txt","content":"pwned"}}""",
+                    payload = ToolCalls.write("escape.txt", "pwned"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -347,7 +375,7 @@ class DesktopLocalWorkspaceTest {
                     id = "sym-2",
                     kind = WorkspaceRequestKind.WorkspaceTool,
                     root = root.absolutePath,
-                    payload = """{"tool":"Write","arguments":{"path":"dangling.txt","content":"pwned"}}""",
+                    payload = ToolCalls.write("dangling.txt", "pwned"),
                     timeoutMs = 10_000L,
                 ),
                 cfg,
@@ -381,7 +409,7 @@ class DesktopLocalWorkspaceTest {
                             id = "edit-$i",
                             kind = WorkspaceRequestKind.WorkspaceTool,
                             root = root.absolutePath,
-                            payload = """{"tool":"Edit","arguments":{"path":"shared.txt","old_string":"item_$i=old","new_string":"item_$i=new"}}""",
+                            payload = ToolCalls.edit("shared.txt", "item_$i=old", "item_$i=new"),
                             timeoutMs = 10_000L,
                         ),
                         cfg,
@@ -398,6 +426,44 @@ class DesktopLocalWorkspaceTest {
             for (i in 0 until n) {
                 assertTrue("Missing update for item_$i in:\n$finalContent", "item_$i=new" in finalContent)
             }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    /** What Claude Code writes for its own tools: absolute paths, a multi-line old_string with \n, an empty one for a new file. */
+    @Test
+    fun editsAndPathsWorkTheWayClaudeWritesThem() {
+        val root = Files.createTempDirectory("leash-desk-edit-").toRealPath().toFile()
+        try {
+            val executor = DesktopLocalWorkspaceExecutor()
+            val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(root.path))
+            fun call(payload: String) = executor.execute(
+                WorkspaceRequestPush(id = "e-${System.nanoTime()}", kind = WorkspaceRequestKind.WorkspaceTool, root = root.path, payload = payload, timeoutMs = 10_000L),
+                cfg, DesktopLocalMcpManager(),
+            )
+            fun result(payload: String) = call(payload).let { r -> assertTrue("${r.error}", r.ok); json.parseToJsonElement(r.payload!!).jsonObject.mapValues { it.value.toString() } }
+            val file = File(root, "win.txt")
+            file.writeText("first\r\nsecond\r\nthird\r\n")
+            assertEquals("1", result(ToolCalls.edit(file.path, "second\nthird", "SECOND\n2.5\nTHIRD"))["replaced"])
+            assertEquals("first\r\nSECOND\r\n2.5\r\nTHIRD\r\n", file.readText())
+
+            file.writeText("a b a")
+            assertTrue(call(ToolCalls.edit("win.txt", "a", "c")).error!!.startsWith("Found 2 matches"))
+            assertEquals("2", result(ToolCalls.edit("win.txt", "a", "$1", all = true))["replaced"])
+            assertEquals("$1 b $1", file.readText())
+            assertTrue(call(ToolCalls.edit("win.txt", "absent", "c")).error!!.startsWith("String to replace not found"))
+            assertTrue(call(ToolCalls.edit("gone.txt", "a", "c")).error!!.contains("does not exist"))
+
+            assertEquals("true", result(ToolCalls.edit("sub/new.txt", "", "made"))["created"])
+            assertEquals("made", File(root, "sub/new.txt").readText())
+            assertTrue(call(ToolCalls.edit("sub/new.txt", "", "again")).error!!.contains("already exists"))
+            assertEquals("false", result(ToolCalls.write(File(root, "sub/new.txt").path, "over"))["created"])
+            assertFalse(call(ToolCalls.write(File(root.parentFile, "beside.txt").path, "x")).ok)
+
+            val gbk = File(root, "gbk.txt").apply { writeBytes("数据".toByteArray(java.nio.charset.Charset.forName("GBK"))) }
+            assertTrue("what is not UTF-8 is not rewritten as if it were", call(ToolCalls.edit(gbk.path, "a", "b")).error!!.contains("not UTF-8"))
+            assertTrue(call("""{"tool":"Read","arguments":{"path":"a"}}""").error!!.contains("malformed"))
         } finally {
             root.deleteRecursively()
         }

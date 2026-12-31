@@ -188,7 +188,7 @@ final class MacLocalWorkspaceController {
             guard announced else { return }
             announced = false
             model.sendWorkspaceAnnounce(WorkspaceAnnounceFrame(
-                enabled: false, peerId: config.peerId, name: "", platform: .macos, home: "", roots: [], mcpServers: [], skills: []
+                enabled: false, peerId: config.peerId, name: "", platform: .macos, home: "", roots: [], mcpServers: [], skills: [], abilities: nil
             ))
             return
         }
@@ -202,7 +202,9 @@ final class MacLocalWorkspaceController {
             home: home.path,
             roots: config.permittedRoots.map(home.expandTilde),
             mcpServers: mcpSummaries,
-            skills: enabledSkills.map(\.wire)
+            skills: enabledSkills.map(\.wire),
+            // the executor does not take the typed tool requests yet: the bridge tells the agent so instead of sending them
+            abilities: nil
         ))
     }
 

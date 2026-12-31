@@ -4,7 +4,7 @@
 //! ([`SessionWorkspaceRef`]), and forwards file, shell, MCP and skill operations back over the WebSocket
 //! (`workspace_request` / `workspace_response` / `workspace_cancel`), mirroring Phone Use's relay.
 
-use super::{Count, Millis};
+use super::{Count, Millis, WorkspaceAbility};
 use serde::{Deserialize, Serialize};
 use typeshare_annotation::typeshare;
 
@@ -103,6 +103,9 @@ pub struct WorkspaceAnnounceFrame {
     pub roots: Vec<String>,
     pub mcp_servers: Vec<WorkspaceMcpServerInfo>,
     pub skills: Vec<WorkspaceSkillInfo>,
+    /// What this computer can do for a conversation; absent: none of it, and the bridge says so instead of asking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abilities: Option<Vec<WorkspaceAbility>>,
 }
 
 /// The `workspaces` push: current online desktop workspace peers connected to this bridge.
@@ -118,7 +121,8 @@ pub struct WorkspacesPush {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceRequestKind {
-    /// Core confined workspace tool (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`).
+    /// One of the workspace's file and shell tools: a `WorkspaceToolPayload`, answered
+    /// with the result type of its tool.
     WorkspaceTool,
     /// Return full MCP `tools/list` definitions for the requested local MCP server(s).
     McpListTools,
@@ -136,6 +140,9 @@ pub enum WorkspaceRequestKind {
     Shell,
     /// Manage a project task's git worktree on the peer (`create`, `status`, `merge`, `remove`).
     Worktree,
+    /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
+    /// only of a peer that announced `projectContext`.
+    ProjectContext,
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

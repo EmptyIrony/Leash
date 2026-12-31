@@ -87,7 +87,7 @@ class DesktopLocalRootsTest {
         val path = made.text("path")
         val cwd = made.text("cwd")
         assertTrue(File(cwd).path != File(path).path)
-        val write = request(WorkspaceRequestKind.WorkspaceTool, File(cwd), """{"tool":"Write","arguments":{"path":"new.txt","content":"from the task"}}""", config)
+        val write = request(WorkspaceRequestKind.WorkspaceTool, File(cwd), ToolCalls.write("new.txt", "from the task"), config)
         assertTrue("${write.error}", write.ok)
         git(File(path), "add", ".")
         git(File(path), "commit", "-m", "work")
@@ -144,14 +144,14 @@ class DesktopLocalRootsTest {
     }
 
     private fun payloadFor(kind: WorkspaceRequestKind, folder: File): String = when (kind) {
-        WorkspaceRequestKind.WorkspaceTool -> """{"tool":"Read","arguments":{"path":"a.txt"}}"""
+        WorkspaceRequestKind.WorkspaceTool -> ToolCalls.read("a.txt")
         WorkspaceRequestKind.Shell -> """{"command":"echo hi"}"""
         WorkspaceRequestKind.Worktree -> worktreePayload("create", listOf(folder.path, "p", "t", "leash/t"))
         else -> "{}"
     }
 
     private fun read(folder: File, config: DesktopLocalWorkspaceConfig, path: String = "a.txt") =
-        request(WorkspaceRequestKind.WorkspaceTool, folder, """{"tool":"Read","arguments":{"path":"$path"}}""", config)
+        request(WorkspaceRequestKind.WorkspaceTool, folder, ToolCalls.read("$path"), config)
 
     private fun worktree(op: String, root: File, config: DesktopLocalWorkspaceConfig, vararg args: String) =
         request(WorkspaceRequestKind.Worktree, root, worktreePayload(op, args.toList()), config)

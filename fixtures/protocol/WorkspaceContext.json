@@ -1,0 +1,28 @@
+{
+  "root": "D:\\Projects\\Leash",
+  "system": "Windows 11 10.0",
+  "shell": "powerShell",
+  "shellProgram": "powershell.exe",
+  "git": {
+    "branch": "main",
+    "status": [
+      " M README.md"
+    ],
+    "moreStatus": 3,
+    "commits": [
+      "12313f39 feat: more"
+    ]
+  },
+  "files": [
+    {
+      "path": "D:\\Projects\\Leash\\.claude\\rules\\kotlin.md",
+      "scope": "project",
+      "text": "Use tabs.",
+      "cut": true,
+      "onlyFor": "android/**"
+    }
+  ],
+  "omitted": [
+    "D:\\Projects\\Leash\\CLAUDE.local.md"
+  ]
+}

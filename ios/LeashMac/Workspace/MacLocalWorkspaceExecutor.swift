@@ -37,6 +37,8 @@ final class MacLocalWorkspaceExecutor: Sendable {
                 payload = try await mcp.callTool(serverId: serverId, tool: tool, arguments: (call["arguments"] as? [String: Any]) ?? [:], cancel: cancel)
             case .workspaceTool, .readSkill, .browse, .readFile, .readFileChunk, .shell, .worktree:
                 payload = try await MacWorkerThread.run { [self] in try answer(req, config: config, cancel: cancel) }
+            case .projectContext:
+                throw MacWorkspaceError("projectContext is not supported by this version of Leash on macOS")
             }
             return WorkspaceResponseFrame(id: req.id, ok: true, payload: payload, error: nil)
         } catch {
@@ -74,7 +76,7 @@ final class MacLocalWorkspaceExecutor: Sendable {
             return try MacInspectorFiles(folder: MacWorkspaceFolder(root: try roots.validated(req.root))).readFile(payload)
         case .readFileChunk:
             return try MacInspectorFiles(folder: MacWorkspaceFolder(root: try roots.validated(req.root))).readChunk(payload)
-        case .mcpListTools, .mcpCallTool:
+        case .mcpListTools, .mcpCallTool, .projectContext:
             throw MacWorkspaceError("not a file request")
         }
     }
