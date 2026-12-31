@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.desktop.app.InspectorPlacement
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.SplitPane
@@ -154,9 +155,8 @@ private fun ChatToolbar(sessionId: String, actions: ChatPaneActions) {
     val state by model.state.collectAsState()
     val store = remember(sessionId) { model.store(sessionId) }
     val title = store.title ?: state.sessions.firstOrNull { it.id == sessionId }?.displayTitle ?: stringResource(Res.string.chatd_conversation)
-    val cwd = store.cwd
     val agent = store.agent
-    val subtitle = (cwd?.let { state.shortPath(it, agent) } ?: "").let { if (state.agents.size > 1) state.agentLabel(agent) + " · " + it else it }
+    val subtitle = state.folderShown(store).orEmpty().let { if (state.agents.size > 1) state.agentLabel(agent) + " · " + it else it }
     val bottom = nav.effectiveInspectorPlacement == InspectorPlacement.Bottom
     DesktopToolbarItems(title, subtitle.ifEmpty { null }) {
         MoreMenu(state, store, actions)

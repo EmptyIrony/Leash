@@ -199,7 +199,7 @@ internal class DesktopLocalGitState private constructor(private val home: Path, 
             "core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.orderFile=/dev/null", "credential.helper=", "safe.bareRepository=explicit",
             "core.quotepath=off", "color.ui=false",
         ).flatMap { listOf("-c", it) }
-        val builder = ProcessBuilder(listOf("git", "--no-optional-locks", "--no-pager") + quiet + args).directory(folder.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
+        val builder = DesktopLocalProcess.builder(listOf("git", "--no-optional-locks", "--no-pager") + quiet + args).directory(folder.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD)
         builder.environment().apply {
             keys.removeAll { it.uppercase() in setOf("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY") }
             // nothing is fetched: not for a partial clone either

@@ -20,9 +20,9 @@ use super::client::RemoteWorkspaceClient;
 use super::kept::KeptTexts;
 use super::peer::{filter_skills, peer_workspace_instructions, read_skill_tool_schema, PeerCallError, WorkspacePeers};
 use super::render;
-use super::schema::tool_definitions;
+use super::schema::{self, tool_definitions};
 use super::{CONTEXT_METHOD, WORKSPACE_SERVER};
-use crate::ext::{text_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionAsk, PermissionDecision};
+use crate::ext::{patience, text_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionAsk, PermissionDecision};
 use crate::json::Value;
 use crate::protocol::{self, WorkspaceAbility, WorkspaceContext, WorkspaceContextArgs, WorkspaceInstructionSet, WorkspaceRequestKind};
 use crate::rt::{self, Cancel};
@@ -46,6 +46,8 @@ const CONTEXT_TIMEOUT_MS: u64 = 15_000;
 /// Background commands the bridge remembers to stop when nobody goes on with their conversation.
 const MAX_STARTED: usize = 200;
 const STOP_TIMEOUT_MS: u64 = 20_000;
+/// A command is not started for less than this: it would only be stopped halfway.
+const LEAST_COMMAND_MS: u64 = 10_000;
 
 pub struct WorkspaceExtension {
     client: Option<Arc<RemoteWorkspaceClient>>,
@@ -310,6 +312,32 @@ impl WorkspaceExtension {
         if all.len() > MAX_STARTED { all.pop_front(); }
     }
 
+    /// The tools as this computer has them.
+    fn offered(&self, binding: &Value) -> Result<Vec<Value>, String> {
+        if Self::is_peer_binding(binding) {
+            let mut tools = tool_definitions();
+            let peer_id = binding.get("peerId").str_or_empty();
+            let has_skills = self.peers.as_ref()
+                .and_then(|p| p.peer_or_cached(peer_id))
+                .map(|p| !filter_skills(&p.skills, Self::allowed_skills(binding).as_deref()).is_empty())
+                .unwrap_or(false);
+            if has_skills {
+                tools.push(read_skill_tool_schema());
+            }
+            return Ok(tools);
+        }
+        let Some(ref client) = self.client else { return Ok(vec![]); };
+        match client.list_tools() {
+            Ok(tools) if !tools.is_empty() && !is_old_cli(&tools) => Ok(tools),
+            // Auth rejections fail closed so ExtensionHost logs the misconfiguration and exposes no tools.
+            Err(e) if e.contains("refused the bridge's token") || e.contains("HTTP 401") || e.contains("HTTP 403") => Err(e),
+            // Transient cold-start unreachability (Windows asleep / tunnel peer not yet connected) falls back
+            // to the built-in schemas so the agent does not cache an empty tool list; tools/call still reports
+            // the live error until the peer connects.
+            Ok(_) | Err(_) => Ok(tool_definitions()),
+        }
+    }
+
     /// The conversation to name to the computer: for a command or its output file the one that started it.
     fn owner(&self, call: &ToolCall, cx: &CallCtx) -> Option<String> {
         let conversation = Self::conversation(cx)?;
@@ -408,28 +436,11 @@ impl Extension for WorkspaceExtension {
     }
 
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String> {
-        if Self::is_peer_binding(binding) {
-            let mut tools = tool_definitions();
-            let peer_id = binding.get("peerId").str_or_empty();
-            let has_skills = self.peers.as_ref()
-                .and_then(|p| p.peer_or_cached(peer_id))
-                .map(|p| !filter_skills(&p.skills, Self::allowed_skills(binding).as_deref()).is_empty())
-                .unwrap_or(false);
-            if has_skills {
-                tools.push(read_skill_tool_schema());
-            }
-            return Ok(tools);
-        }
-        let Some(ref client) = self.client else { return Ok(vec![]); };
-        match client.list_tools() {
-            Ok(tools) if !tools.is_empty() && !is_old_cli(&tools) => Ok(tools),
-            // Auth rejections fail closed so ExtensionHost logs the misconfiguration and exposes no tools.
-            Err(e) if e.contains("refused the bridge's token") || e.contains("HTTP 401") || e.contains("HTTP 403") => Err(e),
-            // Transient cold-start unreachability (Windows asleep / tunnel peer not yet connected) falls back
-            // to the built-in schemas so the agent does not cache an empty tool list; tools/call still reports
-            // the live error until the peer connects.
-            Ok(_) | Err(_) => Ok(tool_definitions()),
-        }
+        let tools = self.offered(binding)?;
+        Ok(match patience::longest_wait_ms(binding.get("agent").str_or_empty()) {
+            Some(most) => schema::within(tools, most),
+            None => tools,
+        })
     }
 
     fn call(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<Value, String> {
@@ -439,9 +450,10 @@ impl Extension for WorkspaceExtension {
             let (peer_id, root) = (cx.binding.get("peerId").str_or_empty(), cx.binding.get("root").as_str());
             return peers.call_peer(peer_id, WorkspaceRequestKind::ReadSkill, root, args.clone(), 30_000, Some(cancel));
         }
+        let began = rt::now_ms();
         if let Some(e) = self.too_old(cx) { return Err(e); }
         // a call that cannot work is refused before the user is asked about it
-        let call = match args::kind_of(tool).map(|_| args::parse(tool, args)) {
+        let mut call = match args::kind_of(tool).map(|_| args::parse(tool, args)) {
             Some(Err(e)) => return Ok(text_result(&e, true)),
             Some(Ok(mut c)) => {
                 if let Some(e) = self.no_background(&c, cx) { return Ok(text_result(&e, true)); }
@@ -450,7 +462,24 @@ impl Extension for WorkspaceExtension {
             }
             None => None,
         };
-        self.approve(tool, args, cx, cancel)?;
+        let too_late = || format!("{} was not run: the user did not approve it in time. You cannot wait longer for one call. Tell the user, and ask for it again when they can answer.", tool);
+        if let Err(e) = self.approve(tool, args, cx, cancel) {
+            // the host counts from a moment earlier
+            let over = patience::ends_after_ms(cx.agent_id).is_some_and(|ms| rt::now_ms().saturating_sub(began) + 1000 >= ms);
+            return Err(if over { too_late() } else { e });
+        }
+        let fitted;
+        let args = match (patience::longest_wait_ms(cx.agent_id), call.as_mut()) {
+            (Some(most), Some(c)) => {
+                let left = most.saturating_sub(rt::now_ms().saturating_sub(began));
+                if left < LEAST_COMMAND_MS && c.payload.bash.as_ref().is_some_and(|b| !b.background) { return Err(too_late()); }
+                fitted = args::within(c, args, left);
+                &fitted
+            }
+            _ => args,
+        };
+        // the answer to an approval can cross the agent's cancel
+        if cancel.is_cancelled() { return Err(format!("{} was not run: the call was cancelled", tool)); }
         let answer = if peer {
             match &call { Some(c) => self.call_peer(c, cx, cancel), None => Err(format!("unknown workspace tool: {}", tool)) }
         } else {

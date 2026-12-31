@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
+import dev.leash.personal.core.folderShown
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.InspectorPlacement
@@ -277,7 +278,7 @@ internal fun SwitcherRow(
                         else if (s.running) Tag(stringResource(Res.string.qs_working), c.running)
                     }
                     Text(
-                        state.agentLabel(s.agent) + " · " + state.shortPath(s.cwd, s.agent),
+                        state.agentLabel(s.agent) + " · " + state.folderShown(s),
                         style = detailStyle, color = c.textTertiary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                     )
                 }

@@ -67,6 +67,7 @@ class DesktopLocalWorkspaceController(
             // Quitting the app ends them; without this they would go on without anyone who knows about them.
             Runtime.getRuntime().addShutdownHook(Thread { executor.stopCommands() })
             refreshAll()
+            scope.launch(Dispatchers.IO) { DesktopLocalProcess.sweepScripts() }
         }
     }
 

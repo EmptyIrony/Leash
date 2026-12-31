@@ -100,9 +100,37 @@ pub fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// The same tools for an agent that waits `most_ms` for one call at most (ext/patience.rs).
+pub fn within(mut tools: Vec<Value>, most_ms: u64) -> Vec<Value> {
+    for t in &mut tools {
+        let (key, says) = match t.get("name").str_or_empty() {
+            "Bash" => ("timeout", format!("Milliseconds before the command is stopped (default 120000, at most {}: you cannot wait longer for one call, and the time the user takes to approve it counts. Set run_in_background for anything longer; there the default is 1800000, at most 7200000)", most_ms)),
+            "BashOutput" => ("wait", format!("Milliseconds to wait for the command to end (default 0, at most {}: you cannot wait longer for one call). When it still runs then, the answer says so: call again to go on waiting", most_ms)),
+            _ => continue,
+        };
+        if let Some(p) = t.get_mut("inputSchema").and_then(|s| s.get_mut("properties")) {
+            if p.has(key) { p.set(key, number(&says)); }
+        }
+    }
+    tools
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_with_a_limit_of_its_own_is_told_of_it() {
+        let says = |tools: &[Value], tool: &str, key: &str| {
+            tools.iter().find(|t| t.get("name").as_str() == Some(tool)).unwrap().at(&["inputSchema", "properties", key, "description"]).to_js_string()
+        };
+        let (usual, short) = (tool_definitions(), within(tool_definitions(), 160_000));
+        for (tool, key) in [("Bash", "timeout"), ("BashOutput", "wait")] {
+            assert!(says(&usual, tool, key).contains("at most 600000"), "{}", says(&usual, tool, key));
+            assert!(says(&short, tool, key).contains("at most 160000") && !says(&short, tool, key).contains("600000"), "{}", says(&short, tool, key));
+        }
+        assert_eq!(says(&usual, "Read", "limit"), says(&short, "Read", "limit"));
+    }
 
     #[test]
     fn every_parameter_offered_is_understood() {

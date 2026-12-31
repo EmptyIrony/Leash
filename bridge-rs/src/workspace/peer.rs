@@ -897,6 +897,48 @@ mod tests {
     }
 
     #[test]
+    fn nothing_runs_for_a_call_that_was_given_up_before_the_user_allowed_it() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok("{}"));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        let binding = obj! { "mode" => "peer", "agent" => "claude", "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+        for args in [obj! { "command" => "npm test" }, obj! { "command" => "npm start", "run_in_background" => true }] {
+            let cancel = Cancel::new();
+            let c2 = cancel.clone();
+            let cx = CallCtx {
+                hub_id: "claude", agent_id: "claude", session_id: Some("s-1"), cwd: "/stub", binding: &binding,
+                // the agent gives up while the user's answer is on its way
+                permission: Some(Arc::new(move |_| { c2.cancel(); Ok(PermissionDecision::Allow) })),
+            };
+            let e = ext.call("Bash", &args, &cx, &cancel).unwrap_err();
+            assert!(e.contains("was not run"), "{}", e);
+        }
+        crate::rt::sleep_ms(50);
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+    }
+
+    #[test]
+    fn an_agent_that_cannot_be_kept_waiting_gets_its_answer_before_it_gives_up() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"C:\\o\\ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        for (agent, most) in [("agy", 160_000), ("codex", 280_000), ("claude", 600_000)] {
+            seen.lock().unwrap().clear();
+            let binding = obj! { "mode" => "peer", "agent" => agent, "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+            let cx = CallCtx { hub_id: agent, agent_id: agent, session_id: Some("s-1"), cwd: "/stub", binding: &binding, permission: None };
+            let r = ext.call("BashOutput", &obj! { "bash_id" => "ab12", "wait" => 600_000 }, &cx, &Cancel::new()).unwrap();
+            assert_ne!(r.get("isError").as_bool(), Some(true), "still running is no failure: {}", r.to_json());
+            let waited = json::parse(seen.lock().unwrap()[0].get("payload").str_or_empty()).unwrap().at(&["command", "waitMs"]).as_u64().unwrap();
+            assert!(waited <= most && waited + 5_000 > most, "{}: {}", agent, waited);
+            let tools = ext.tools(&binding).unwrap();
+            let wait = tools.iter().find(|t| t.get("name").as_str() == Some("BashOutput")).unwrap().at(&["inputSchema", "properties", "wait", "description"]).to_js_string();
+            assert!(wait.contains(&format!("at most {}", most)), "{}: {}", agent, wait);
+        }
+    }
+
+    #[test]
     fn a_background_command_ends_when_nobody_goes_on_with_its_conversation() {
         let peers = WorkspacePeers::new(None);
         let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"/o/ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));

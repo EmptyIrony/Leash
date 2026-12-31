@@ -276,14 +276,8 @@ data class AppState(
     val tightestPool: QuotaPool? get() = quotas.values.mapNotNull { it.mostConstrained }.minByOrNull { it.minFraction ?: 1.0 }
     fun pendingFor(sessionId: String): List<PendingRequest> = pending.values.filter { it.sessionId == sessionId }.sortedBy { it.key }
     fun home(agent: String): String? = agent(agent)?.home ?: bridgeHome
-    fun shortPath(p: String, agent: String = "agy"): String {
-        val h = home(agent)
-        return if (h != null && p.startsWith(h)) "~" + p.substring(h.length) else p
-    }
-    fun shortLocalPath(p: String, home: String?): String {
-        if (home.isNullOrEmpty()) return p
-        return if (p.startsWith(home)) "~" + p.substring(home.length) else p
-    }
+    fun shortPath(p: String, agent: String = "agy"): String = withTilde(p, home(agent))
+    fun shortLocalPath(p: String, home: String?): String = withTilde(p, home)
     fun recentFolders(agent: String): List<String> {
         val seen = mutableSetOf<String>()
         val out = mutableListOf<String>()

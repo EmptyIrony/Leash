@@ -51,7 +51,7 @@ internal fun AppModel.applySessions(all: List<SessionSummary>, failed: Set<Strin
     settleAgents()
     for (r in next) {
         stores[r.id]?.let { st ->
-            if (st.cwd == null && r.cwd.isNotEmpty()) st.cwd = r.cwd
+            if ((st.cwd == null || r.isLocalWorkspace) && r.cwd.isNotEmpty()) st.cwd = r.cwd
             if (st.title == null && r.title != null) st.title = r.title
         }
     }
@@ -111,7 +111,7 @@ internal suspend fun AppModel.forkSessionImpl(
     val r = decodeResult<ForkResult>(link.call("bridge/fork", params.toProtocolJson(), 30_000), "bridge/fork result")
     val next = store(r.sessionId)
     next.agent = st.agent
-    next.cwd = r.cwd
+    next.cwd = s.workspaceOf(st.sessionId)?.root ?: r.cwd
     next.title = st.title
     scope.launch { refreshSessions() }
     return r.sessionId
@@ -156,7 +156,8 @@ internal suspend fun AppModel.attachImpl(st: ChatStore) {
             st.bufferedUpdates.clear()
             st.ingestBatch(buffered, live = true)
         }
-        st.cwd = a.cwd ?: st.cwd
+        // the agent of a conversation on a desktop runs in some folder of the bridge's computer: that is not its folder
+        st.cwd = s.workspaceOf(st.sessionId)?.root ?: a.cwd ?: st.cwd
         a.title?.let { st.title = it }
         st.running = a.running
         if (!st.running) {

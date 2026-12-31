@@ -1,6 +1,6 @@
 //! One per bridge: the extensions, which conversation has which, and the answers to their MCP requests.
 
-use super::{clean_tool, listener::Listener, text_result, to_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionFn, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
+use super::{clean_tool, listener::Listener, patience, text_result, to_result, AttachCtx, CallCtx, Extension, InstructionsCtx, PermissionFn, MAX_REMEMBERED, MCP_VERSION, META_SERVER_INFO, STDIO_VERSIONS};
 use crate::acp::{RpcError, RpcResult};
 use crate::hub::{ExtensionsApi, LogFn};
 use crate::json::{self, Value};
@@ -181,6 +181,7 @@ impl ExtensionHost {
             return obj! { "error" => obj! { "code" => -32602, "message" => format!("Unknown tool: {}", name) } };
         }
         let started = rt::now_ms();
+        let _deadline = patience::deadline_ms(&e.agent_id, e.key.is_some()).map(|ms| patience::Deadline::after(ms, cancel));
         let cx = CallCtx { binding: &e.binding, agent_id: &e.agent_id, session_id: e.session_id.as_deref(), cwd: &e.cwd,
             hub_id: &e.hub_id, permission: self.permission.lock().unwrap().clone() };
         let (ext, ms) = (e.ext.name(), || rt::now_ms() - started);
