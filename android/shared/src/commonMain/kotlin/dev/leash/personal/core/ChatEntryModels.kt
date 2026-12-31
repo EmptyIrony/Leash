@@ -7,6 +7,8 @@ import dev.leash.personal.core.platform.derived as platformDerived
 import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.platform.safeRoundToLong
 import dev.leash.personal.core.protocol.LeashMeta
+import dev.leash.personal.core.protocol.ProjectNote
+import dev.leash.personal.core.protocol.ProjectNoteKind
 import dev.leash.personal.core.protocol.leashMetaOrNull
 import kotlinx.serialization.json.JsonElement
 
@@ -124,8 +126,12 @@ class MessageItem(val role: Role, var text: String, var messageId: String?) {
     val files = mutableListOf<FileRef>()
     var firstSeq: Int? = null
     var synthetic = false
-    /** A user's message a project wrote for its agent (`_meta.leash.project`), except the user's own answer to it. */
-    var fromProject = false
+    /** A user's message a project wrote for its agent (`_meta.leash.project`), preserving kind and events (ios `MessageItem.project`). */
+    var project: ProjectNote? = null
+
+    /** True for project-authored prompts except the user's own reply from a task page (`ProjectNoteKind.Reply`). */
+    val fromProject: Boolean
+        get() = project != null && project?.kind != ProjectNoteKind.Reply
     /** On-device ML Kit translated text for Gemini thoughts. */
     var translatedText: String? = null
     /** Exact trimmed source text (or completed-paragraph prefix) corresponding to [translatedText]. */

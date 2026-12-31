@@ -35,6 +35,7 @@ import dev.leash.personal.core.j
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.protocol.UndoKind
 import dev.leash.personal.core.workspaceOf
+import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.chatd_btw_command_hint
 import dev.leash.personal.desktop.res.chatd_btw_full
@@ -354,6 +355,10 @@ internal fun DesktopChatView(
                 onForkAnswer = { seq, messageId -> forkConversation(seq, messageId) },
                 onOpenSubagent = { subagentOpen = it },
                 onStarter = { prompt -> if (composerEnabled) { model.send(store, prompt); sent() } },
+                onOpenProjectTask = { projectId, taskId ->
+                    nav.selection = DesktopNavigation.projectTag(projectId)
+                    shell.projectDrafts(projectId).openTask(taskId)
+                },
                 modifier = Modifier.weight(1f),
             )
             // the dock: requests, running agents, side questions, the queue, the palette, then the composer card

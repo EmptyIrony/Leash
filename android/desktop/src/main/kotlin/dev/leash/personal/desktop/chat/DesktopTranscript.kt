@@ -44,6 +44,7 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
+import dev.leash.personal.core.protocol.ProjectNoteKind
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.chatd_continue_turn
 import dev.leash.personal.desktop.res.chatd_empty_agent
@@ -68,6 +69,7 @@ import dev.leash.personal.desktop.ui.problemText
 import dev.leash.personal.ui.chat.DisplayRow
 import dev.leash.personal.ui.chat.LoadError
 import dev.leash.personal.ui.chat.OutgoingCaption
+import dev.leash.personal.ui.chat.ProjectNoteRow
 import dev.leash.personal.ui.chat.UndoTarget
 import dev.leash.personal.ui.chat.UserSegment
 import dev.leash.personal.ui.chat.canContinueStop
@@ -133,6 +135,7 @@ internal fun DesktopTranscript(
     onForkAnswer: (seq: Int?, messageId: String?) -> Unit,
     onOpenSubagent: (String) -> Unit,
     onStarter: (String) -> Unit,
+    onOpenProjectTask: (projectId: String, taskId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -246,8 +249,9 @@ internal fun DesktopTranscript(
             itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
                 val liveTail = running && idx == items.lastIndex - outgoing.size
                 val waiting = if (item is DisplayItem.User) outgoing.firstOrNull { it.item === item.item } else null
+                val projectNote = (item as? DisplayItem.User)?.item?.project?.takeIf { it.kind != ProjectNoteKind.Reply }
                 val undo: (() -> Unit)? = if (
-                    canUndoBase && item is DisplayItem.User && waiting == null &&
+                    canUndoBase && item is DisplayItem.User && projectNote == null && waiting == null &&
                     !UserSegment.isContinuation(item.item.text) && !item.item.text.trimStart().startsWith("<bash-input>")
                 ) {
                     { onUndoTarget(UndoTarget.from(item.item, store.userTurnIndex(item.item))) }
@@ -257,7 +261,21 @@ internal fun DesktopTranscript(
                 } else null
                 Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout())) {
                     Column {
-                        DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
+                        if (projectNote != null && item is DisplayItem.User) {
+                            val projects = state.projectsBoard?.projects.orEmpty()
+                            ProjectNoteRow(
+                                item = item.item,
+                                note = projectNote,
+                                canOpenTask = { tid -> projects.any { p -> p.tasks.any { it.id == tid } } },
+                                onOpenTask = { tid ->
+                                    val owner = projects.firstOrNull { p -> p.tasks.any { it.id == tid } }
+                                    if (owner != null) onOpenProjectTask(owner.id, tid)
+                                },
+                                modifier = Modifier.padding(top = if (idx == 0) 0.dp else 12.dp),
+                            )
+                        } else {
+                            DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
+                        }
                         if (waiting != null) OutgoingCaption(model, store, waiting, online, style = DeskType.meta, height = 32.dp)
                     }
                 }
