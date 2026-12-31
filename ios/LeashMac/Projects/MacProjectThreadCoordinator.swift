@@ -14,6 +14,7 @@ final class MacProjectThreadEvents {
     }
 
     private var listeners: [WeakListener] = []
+    var activeCoordinators: [MacProjectThreadCoordinator] { listeners.compactMap(\.coordinator) }
 
     func register(_ coordinator: MacProjectThreadCoordinator) {
         listeners.removeAll { $0.coordinator == nil || $0.coordinator === coordinator }
@@ -211,6 +212,10 @@ final class MacProjectThreadCoordinator {
 
     /// Test hook: fired whenever a flight launches on the host layer.
     @ObservationIgnored var onFlightLaunched: ((MacProjectThreadFlight, Color, CFTimeInterval) -> Void)?
+    /// Test hook: intercepts scheduled callbacks onto a deterministic virtual clock for controlled-clock rendering.
+    @ObservationIgnored var testScheduler: ((Double, @escaping @MainActor () -> Void) -> Void)?
+    /// Test hook: provides current time in seconds for budget calculation during controlled-clock rendering.
+    @ObservationIgnored var testClock: (() -> CFTimeInterval)?
 
     init() {
         transcriptProbe.onRowsUpdated = { [weak self] in

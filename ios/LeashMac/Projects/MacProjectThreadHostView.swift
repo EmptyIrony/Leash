@@ -39,6 +39,10 @@ final class MacProjectThreadHostView: NSView {
     }
 
     private var active: [UUID: ActiveFlight] = [:]
+    /// Test-only: keeps active flight layers attached when temporarily moved to an off-screen `CARenderer`.
+    var preservesFlightsWhenDetached = false
+    /// Test-only: overrides the flight animation's `beginTime` and `removeOnCompletion` for controlled-clock rendering.
+    var testLaunchClock: (() -> CFTimeInterval)? = nil
 
     /// Matches SwiftUI's top-left origin so anchors and `tableView.rect(ofRow:)` convert without manual Y flips.
     override var isFlipped: Bool { true }
@@ -65,7 +69,7 @@ final class MacProjectThreadHostView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window else {
-            cancelAll()
+            if !preservesFlightsWhenDetached { cancelAll() }
             return
         }
         layer?.contentsScale = window.backingScaleFactor
@@ -129,14 +133,17 @@ final class MacProjectThreadHostView: NSView {
         opacityAnim.keyTimes = keyframes.keyTimes
         opacityAnim.calculationMode = .linear
 
+        let resolvedBeginTime = explicitBeginTime ?? ((testLaunchClock?() ?? CACurrentMediaTime()) + max(0, delay))
+        let shouldAutoRemove = removeOnCompletion && testLaunchClock == nil
+
         let group = CAAnimationGroup()
         group.animations = [pathAnim, opacityAnim]
         group.duration = keyframes.duration
-        group.beginTime = explicitBeginTime ?? (CACurrentMediaTime() + max(0, delay))
+        group.beginTime = resolvedBeginTime
         group.fillMode = .both
-        group.isRemovedOnCompletion = removeOnCompletion
+        group.isRemovedOnCompletion = shouldAutoRemove
 
-        if removeOnCompletion {
+        if shouldAutoRemove {
             let delegate = FlightCleanupDelegate { [weak self] in
                 MainActor.assumeIsolated {
                     self?.removeFlight(id: id)

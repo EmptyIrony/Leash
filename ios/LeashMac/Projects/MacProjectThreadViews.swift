@@ -43,6 +43,7 @@ struct MacProjectThreadRowSlot<Content: View>: View {
     @Environment(\.macProjectThreads) private var threads
     @Environment(\.colorScheme) private var scheme
     @State private var naturalHeight: CGFloat = 0
+    @State private var lastSlotFrame: CGRect = .zero
     @State private var washOpacity: Double = 0
     @State private var washAgent: String = "claude"
 
@@ -67,7 +68,15 @@ struct MacProjectThreadRowSlot<Content: View>: View {
                     }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
-                    if h > 1 { naturalHeight = h }
+                    if h > 1 {
+                        naturalHeight = h
+                        if let threads, lastSlotFrame.width > 1 {
+                            threads.reportRowGeometry(
+                                MacProjectThreadCoordinator.RowGeometry(slotFrame: lastSlotFrame, naturalHeight: h, iconOffset: iconOffset),
+                                for: taskId
+                            )
+                        }
+                    }
                 }
         }
         .clipped(antialiased: false)
@@ -75,6 +84,7 @@ struct MacProjectThreadRowSlot<Content: View>: View {
         .animation(entrance?.reduceMotion == true ? .easeOut(duration: MacProjectThreadSpec.Entrance.reduceMotionFade) : nil, value: isHidden)
         .allowsHitTesting(!isHidden)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MacProjectThreadSpace.name)) } action: { rect in
+            lastSlotFrame = rect
             guard let threads else { return }
             let h = naturalHeight > 1 ? naturalHeight : rect.height
             threads.reportRowGeometry(
@@ -198,23 +208,25 @@ struct MacThreadWordsEntranceModifier: ViewModifier {
     }
 }
 
-/// Radial-opening clip shape for the 「任务动态」 card when a return thread lands.
-private struct MacThreadRadialRevealShape: Shape {
-    var radiusFraction: CGFloat
-    var portrait: Bool
+/// GPU-composited radial reveal mask for the 「任务动态」 card: animates a `Circle` scale from the landing edge so
+/// Core Animation runs the reveal on the render server without per-frame SwiftUI `Shape` rebuilds.
+private struct MacThreadCardRadialMask: View {
+    let fraction: CGFloat
+    let portrait: Bool
 
-    var animatableData: CGFloat {
-        get { radiusFraction }
-        set { radiusFraction = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let center = portrait ? CGPoint(x: min(20, rect.width * 0.25), y: 0) : CGPoint(x: rect.maxX, y: min(21, rect.height * 0.5))
-        let maxR = hypot(rect.width, rect.height) + 24
-        let r = max(0, radiusFraction) * maxR
-        var p = Path()
-        p.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-        return p
+    var body: some View {
+        GeometryReader { geo in
+            let radius = hypot(geo.size.width, geo.size.height) + 24
+            let diameter = max(1, radius * 2)
+            let center = portrait
+                ? CGPoint(x: min(20, geo.size.width * 0.25), y: 0)
+                : CGPoint(x: geo.size.width, y: min(21, geo.size.height * 0.5))
+            Circle()
+                .fill(.white)
+                .frame(width: diameter, height: diameter)
+                .scaleEffect(max(0.001, fraction))
+                .position(center)
+        }
     }
 }
 
@@ -234,7 +246,7 @@ struct MacThreadCardEntranceModifier: ViewModifier {
                     content.opacity(opacity)
                 } else {
                     content
-                        .clipShape(MacThreadRadialRevealShape(radiusFraction: clipFraction, portrait: entrance.portrait))
+                        .mask { MacThreadCardRadialMask(fraction: clipFraction, portrait: entrance.portrait) }
                         .scaleEffect(scale, anchor: entrance.portrait ? .topLeading : .trailing)
                         .opacity(opacity)
                 }

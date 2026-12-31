@@ -31,7 +31,7 @@ extension MacProjectThreadCoordinator {
             let merged = existing.items + items.filter { item in !existing.items.contains { $0.id == item.id } }
             pendingOutgoing = PendingOutgoing(items: merged, portrait: context.isPortrait, createdAt: existing.createdAt)
         } else {
-            pendingOutgoing = PendingOutgoing(items: items, portrait: context.isPortrait, createdAt: CACurrentMediaTime())
+            pendingOutgoing = PendingOutgoing(items: items, portrait: context.isPortrait, createdAt: testClock?() ?? CACurrentMediaTime())
         }
 
         let batchIds = items.map(\.id)
@@ -68,7 +68,7 @@ extension MacProjectThreadCoordinator {
         }
 
         stagedCards[messageId] = CardEntrance(landed: false, portrait: context.isPortrait, reduceMotion: false)
-        pendingReturn = PendingReturn(messageId: messageId, items: visibleItems, portrait: context.isPortrait, createdAt: CACurrentMediaTime())
+        pendingReturn = PendingReturn(messageId: messageId, items: visibleItems, portrait: context.isPortrait, createdAt: testClock?() ?? CACurrentMediaTime())
 
         schedule(after: anchorWaitSeconds) { [weak self] in
             self?.tryLaunchPendingReturn(force: true)
@@ -88,7 +88,10 @@ extension MacProjectThreadCoordinator {
             pendingOutgoing = nil
             return
         }
-        let allReady = batch.items.allSatisfy { rowGeometries[$0.id] != nil }
+        let allReady = batch.items.allSatisfy {
+            guard let geo = rowGeometries[$0.id] else { return false }
+            return geo.naturalHeight > 1
+        }
         guard allReady || force else { return }
         pendingOutgoing = nil
 
@@ -134,7 +137,7 @@ extension MacProjectThreadCoordinator {
         guard !launchable.isEmpty else { return }
 
         let count = launchable.count
-        let elapsed = max(0, CACurrentMediaTime() - batch.createdAt)
+        let elapsed = max(0, (testClock?() ?? CACurrentMediaTime()) - batch.createdAt)
         let remainingBudget = max(0.05, hardTimeoutSeconds - elapsed - 0.04)
         var flights: [MacProjectThreadFlight] = []
         flights.reserveCapacity(count)
@@ -198,7 +201,7 @@ extension MacProjectThreadCoordinator {
         pendingReturn = nil
 
         let count = pending.items.count
-        let elapsed = max(0, CACurrentMediaTime() - pending.createdAt)
+        let elapsed = max(0, (testClock?() ?? CACurrentMediaTime()) - pending.createdAt)
         let remainingBudget = max(0.05, hardTimeoutSeconds - elapsed - 0.04)
         var flights: [MacProjectThreadFlight] = []
         flights.reserveCapacity(count)
@@ -322,6 +325,10 @@ extension MacProjectThreadCoordinator {
 
     func schedule(after seconds: Double, _ action: @escaping @MainActor () -> Void) {
         let clamped = max(0, seconds)
+        if let testScheduler {
+            testScheduler(clamped, action)
+            return
+        }
         let task = Task { @MainActor [weak self] in
             if clamped > 0 {
                 try? await Task.sleep(for: .seconds(clamped))
