@@ -28,6 +28,35 @@ enum WorkspacePath {
         return (home as NSString).appendingPathComponent(rest)
     }
 
+    /// `path` with `~` for `home`, when it is that folder or in it: not `/Users/me2` for `/Users/me`.
+    static func withTilde(_ path: String, home: String?) -> String {
+        home.flatMap { rest(of: path, in: $0) }.map { "~" + $0 } ?? path
+    }
+
+    /// `path` as it is seen from `folder`, when it is in it.
+    static func relative(_ path: String, to folder: String) -> String {
+        guard let rest = rest(of: path, in: folder), !rest.isEmpty else { return path }
+        return String(rest.dropFirst())
+    }
+
+    /// What follows `folder` in `path`, from the separator on; nil when it is not in it.
+    private static func rest(of path: String, in folder: String) -> Substring? {
+        var base = folder[...]
+        while let last = base.last, isSeparator(last) { base.removeLast() }
+        guard !base.isEmpty, contains(path, in: folder) else { return nil }
+        let head = path.prefix(base.count)
+        // the same place can be written in another way (`/C:/…`, `//`): then these letters are not the folder's
+        guard head == base || (isWindows(folder) && plain(head) == plain(base)) else { return nil }
+        return path.dropFirst(base.count)
+    }
+
+    /// The home folder `path` lies in, by the usual places of macOS, Windows and Linux.
+    static func usualHome(of path: String) -> String? {
+        path.range(of: #"^([A-Za-z]:[/\\]Users|/Users|/home)[/\\][^/\\]+"#, options: [.regularExpression, .caseInsensitive]).map { String(path[$0]) }
+    }
+
+    private static func plain(_ windowsPath: Substring) -> String { windowsPath.lowercased().replacingOccurrences(of: "/", with: "\\") }
+
     /// Whether `path` is `folder` or in it. Windows paths take either slash and any case.
     static func contains(_ path: String, in folder: String) -> Bool {
         let windows = isWindows(folder)

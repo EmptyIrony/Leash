@@ -135,8 +135,7 @@ struct TurnChanges: Identifiable {
         var deleted = false
         func relative(to cwd: String?) -> String {
             guard let cwd, !cwd.isEmpty else { return path }
-            let base = cwd.hasSuffix("/") ? cwd : cwd + "/"
-            return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
+            return WorkspacePath.relative(path, to: cwd)
         }
     }
     let id: UUID

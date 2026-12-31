@@ -33,12 +33,17 @@ private struct ReadStateActions: ViewModifier {
 struct FolderRoute: Hashable {
     let agent: String
     let folder: String
+    /// The desktop the folder is on; nil for the bridge's computer.
+    let peerId: String?
 }
 
 extension AppModel {
-    /// Section title for a working folder; the agent's home directory is "General".
-    func folderTitle(_ folder: String, agent: String) -> (title: String, isGeneral: Bool) {
-        let isGeneral = folder.isEmpty || folder == home(for: agent)
+    func folderTitle(_ s: SessionSummary) -> (title: String, isGeneral: Bool) { folderTitle(s.cwd, agent: s.agent, onDesktop: s.isLocalWorkspace) }
+
+    /// Section title for a working folder; the agent's home directory is "General". `onDesktop`: the folder is on another
+    /// computer than the agent, whose home says nothing there.
+    func folderTitle(_ folder: String, agent: String, onDesktop: Bool) -> (title: String, isGeneral: Bool) {
+        let isGeneral = folder.isEmpty || (!onDesktop && folder == home(for: agent))
         return (isGeneral ? String(localized: "General") : WorkspacePath.name(folder), isGeneral)
     }
 }
@@ -50,7 +55,7 @@ struct FolderSessionsView: View {
     let route: FolderRoute
     @State private var search = ""
 
-    private var all: [SessionSummary] { model.sessions.filter { $0.agent == route.agent && $0.cwd == route.folder } }
+    private var all: [SessionSummary] { model.sessions.filter { $0.agent == route.agent && $0.cwd == route.folder && $0.workspace?.peerId == route.peerId } }
     private var shown: [SessionSummary] {
         search.isEmpty ? all : all.filter { $0.displayTitle.localizedCaseInsensitiveContains(search) }
     }
@@ -71,16 +76,17 @@ struct FolderSessionsView: View {
         .overlay {
             if !search.isEmpty && shown.isEmpty { ContentUnavailableView.search(text: search) }
         }
-        .navigationTitle(model.folderTitle(route.folder, agent: route.agent).title)
+        .navigationTitle(model.folderTitle(route.folder, agent: route.agent, onDesktop: route.peerId != nil).title)
         .navigationSubtitle(String(localized: "\(all.count) conversations"))
         .searchable(text: $search, prompt: "Search conversations")
     }
 }
 
 struct FolderGroup: Identifiable {
-    let id: String          // agent + "|" + cwd
+    let id: String          // agent + "|" + cwd, with the desktop between them when the folder is on one
     let agent: String
     let folder: String
+    let peerId: String?
     let items: [SessionSummary]
 }
 

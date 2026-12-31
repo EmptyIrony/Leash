@@ -364,7 +364,7 @@ struct TeamNewThreadSheet: View {
         let selected = s.id == existing && !locked
         return TeamNewThreadConversationRow(
             session: s,
-            path: model.shortPath(s.cwd, agent: s.agent),
+            path: model.folderShown(s),
             locked: locked,
             selected: selected,
             onSelect: { existing = s.id },

@@ -78,6 +78,82 @@ final class WorkspacePickTests: XCTestCase {
         XCTAssertNil(model.fileSession(for: "/Users/me/w.html", in: nil))
     }
 
+    /// The same cases as aConversationShowsTheFolderOnItsOwnComputer in Kotlin.
+    func testAConversationShowsTheFolderOnItsOwnComputer() {
+        let model = AppModel(persisting: false)
+        model.bridgeHome = "/config"
+        model.workspacePeers = [peer("a")]
+        func at(_ root: String, on peerId: String = "a") -> SessionSummary {
+            session("x", root, workspace: SessionWorkspaceRef(peerId: peerId, peerName: nil, root: root, mcpServers: nil, skills: nil))
+        }
+        var pc = at(#"C:\Users\me\workspace"#)
+        pc.id = "pc"
+        model.applySessions([pc, session("cloud", "/config/workspace")], failed: [])
+        func open(_ id: String, _ cwd: String?) -> ChatStore {
+            let store = ChatStore(sessionId: id)
+            (store.agent, store.cwd) = ("claude", cwd)
+            return store
+        }
+        XCTAssertEqual(model.folderShown(open("pc", "/config")), #"~\workspace"#, "whatever folder the agent itself runs in on the bridge's computer")
+        XCTAssertEqual(model.folderShown(open("cloud", "/config/workspace")), "~/workspace")
+        XCTAssertNil(model.folderShown(open("unknown", nil)))
+        XCTAssertEqual(model.folderShown(at("c:/users/ME")), "~")
+        XCTAssertEqual(model.folderShown(at(#"C:\Users\me2\x"#)), #"C:\Users\me2\x"#)
+        XCTAssertEqual(model.folderShown(at(#"D:\Work"#)), #"D:\Work"#)
+        // a computer that is away
+        XCTAssertEqual(model.folderShown(at(#"C:\Users\me\workspace"#, on: "away")), #"~\workspace"#)
+        XCTAssertEqual(model.folderShown(at("/Users/me/app", on: "away")), "~/app")
+        XCTAssertEqual(model.folderShown(at("/config/workspace", on: "away")), "/config/workspace", "the bridge's home is not that computer's")
+    }
+
+    func testAHomeFolderEndsWhereItsNameEnds() {
+        for home in ["/Users/me", "/Users/me/"] {
+            XCTAssertEqual(WorkspacePath.withTilde("/Users/me2/app", home: home), "/Users/me2/app")
+            XCTAssertEqual(WorkspacePath.withTilde("/Users/me/app", home: home), "~/app")
+            XCTAssertEqual(WorkspacePath.withTilde("/Users/me", home: home), "~")
+        }
+        XCTAssertEqual(WorkspacePath.withTilde("/Users/ME/app", home: "/Users/me"), "/Users/ME/app")
+        XCTAssertEqual(WorkspacePath.withTilde("/Users/me/../you", home: "/Users/me"), "/Users/me/../you")
+        XCTAssertEqual(WorkspacePath.withTilde("/Users//me/app", home: "/Users/me"), "/Users//me/app")
+        XCTAssertEqual(WorkspacePath.withTilde("c:/users/ME/app", home: #"C:\Users\me"#), "~/app")
+        for home in [nil, "", "/"] { XCTAssertEqual(WorkspacePath.withTilde("/app", home: home), "/app") }
+
+        let model = AppModel(persisting: false)
+        model.bridgeHome = "/config"
+        XCTAssertEqual(model.shortPath("/config2/app"), "/config2/app")
+        XCTAssertEqual(model.shortPath("/config/app"), "~/app")
+        XCTAssertEqual(model.shortLocalPath("/Users/me2/app", home: "/Users/me"), "/Users/me2/app")
+    }
+
+    func testAChangedFileIsNamedFromTheConversationsFolder() {
+        func file(_ path: String) -> TurnChanges.File { TurnChanges.File(path: path, tools: []) }
+        XCTAssertEqual(file("/p/new.txt").relative(to: "/p"), "new.txt")
+        XCTAssertEqual(file("/p/new.txt").relative(to: "/p/"), "new.txt")
+        XCTAssertEqual(file("/p/new.txt").relative(to: "/p/n"), "/p/new.txt")
+        XCTAssertEqual(file("/p/new.txt").relative(to: nil), "/p/new.txt")
+        XCTAssertEqual(file(#"C:\App\src\a b.kt"#).relative(to: #"c:\app"#), #"src\a b.kt"#)
+    }
+
+    /// The bridge's list names the folder on the desktop, also for a conversation that is open already.
+    func testTheListCorrectsTheFolderOfAnOpenConversation() {
+        let model = AppModel(persisting: false)
+        let (win, cloud) = (model.store(for: "win"), model.store(for: "cloud"))
+        (win.cwd, cloud.cwd) = ("/config", "/config/app")
+        model.applySessions([session("win", #"C:\Work\App"#, workspace: folder(#"C:\Work\App"#)), session("cloud", "/config")], failed: [])
+        XCTAssertEqual(win.cwd, #"C:\Work\App"#)
+        XCTAssertEqual(cloud.cwd, "/config/app")
+    }
+
+    /// A desktop's folder that is spelt like the agent's home is not "General".
+    func testAFolderOnADesktopIsNotTheAgentsHome() {
+        let model = AppModel(persisting: false)
+        model.bridgeHome = "/Users/me"
+        XCTAssertTrue(model.folderTitle(session("cloud", "/Users/me")).isGeneral)
+        let desktop = model.folderTitle(session("mac", "/Users/me", workspace: folder("/Users/me")))
+        XCTAssertFalse(desktop.isGeneral)
+        XCTAssertEqual(desktop.title, "me")
+    }
+
     func testAConversationInADesktopFolderIsReviewedOnThatDesktop() {
         let model = AppModel(persisting: false)
         let workspace = folder(#"C:\Work\App"#)

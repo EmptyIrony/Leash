@@ -33,6 +33,8 @@ enum MacFinder {
             p = agentHome + p.dropFirst()
         } else if !p.hasPrefix("/") {
             guard let cwd = store?.cwd ?? summary?.cwd, !cwd.isEmpty else { return nil }
+            // its folder is on a desktop: only this Mac's can be shown here
+            if let desktop = model.workspace(of: sessionId), desktop.peerId != MacLocalWorkspaceController.shared.config.peerId { return nil }
             p = (cwd as NSString).appendingPathComponent(p)
         }
         p = (p as NSString).standardizingPath

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 extension ChatView {
     var subtitle: String {
-        let path = store.cwd.map { model.shortPath($0, agent: store.agent) } ?? ""
+        let path = model.folderShown(store) ?? ""
         return model.agents.count > 1 ? model.agentLabel(store.agent) + " · " + path : path
     }
     var imageInput: Bool { model.agent(store.agent)?.imageInput ?? model.imageInput }

@@ -58,7 +58,7 @@ struct MacQuickSwitcher: View {
 
         // 2. Conversations (needs-you & running boosted)
         for (idx, s) in model.sessions.enumerated() {
-            let folder = model.shortPath(s.cwd, agent: s.agent)
+            let folder = model.folderShown(s)
             let agentName = model.agentLabel(s.agent)
             if q.isEmpty {
                 if idx < 10 {

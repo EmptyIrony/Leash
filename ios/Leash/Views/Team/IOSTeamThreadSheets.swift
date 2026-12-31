@@ -172,7 +172,7 @@ struct IOSTeamNewThreadSheet: View {
                     Text(verbatim: s.displayTitle).font(.body).foregroundStyle(Theme.textPrimary).lineLimit(1)
                     HStack(spacing: 4) {
                         if s.running { Circle().fill(Theme.running).frame(width: 6, height: 6) }
-                        Text(verbatim: model.shortPath(s.cwd, agent: s.agent)).lineLimit(1).truncationMode(.head)
+                        Text(verbatim: model.folderShown(s)).lineLimit(1).truncationMode(.head)
                         if let d = s.updatedAt { Text(verbatim: "·"); Text(d, style: .relative) }
                     }
                     .font(.caption)

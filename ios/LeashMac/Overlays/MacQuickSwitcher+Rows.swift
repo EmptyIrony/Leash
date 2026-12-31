@@ -29,7 +29,7 @@ extension MacQuickSwitcher {
                                 .background(Theme.running.opacity(0.14), in: .capsule)
                         }
                     }
-                    Text(verbatim: "\(model.agentLabel(s.agent)) · \(model.shortPath(s.cwd, agent: s.agent))")
+                    Text(verbatim: "\(model.agentLabel(s.agent)) · \(model.folderShown(s))")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)

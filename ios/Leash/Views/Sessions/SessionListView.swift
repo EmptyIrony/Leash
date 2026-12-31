@@ -44,13 +44,13 @@ struct SessionListView: View {
         var order: [String] = []
         var map: [String: [SessionSummary]] = [:]
         for s in list where s.pendingCount == 0 && !s.running {
-            let k = s.agent + "|" + s.cwd
+            let k = s.agent + "|" + (s.workspace.map { "peer:\($0.peerId)|" } ?? "") + s.cwd
             if map[k] == nil { order.append(k) }
             map[k, default: []].append(s)
         }
         return order.compactMap { k in
             guard let items = map[k], let first = items.first else { return nil }
-            return FolderGroup(id: k, agent: first.agent, folder: first.cwd, items: items)
+            return FolderGroup(id: k, agent: first.agent, folder: first.cwd, peerId: first.workspace?.peerId, items: items)
         }
     }
 
@@ -152,7 +152,7 @@ struct SessionListView: View {
                     let v = visibleItems(group)
                     ForEach(v.shown) { s in row(s) }
                     if v.hidden > 0 {
-                        NavigationLink(value: FolderRoute(agent: group.agent, folder: group.folder)) {
+                        NavigationLink(value: FolderRoute(agent: group.agent, folder: group.folder, peerId: group.peerId)) {
                             Text("Show All (\(group.items.count))").foregroundStyle(Theme.accent)
                         }
                         .listRowBackground(Theme.bgRaised)
@@ -236,7 +236,7 @@ struct SessionListView: View {
     /// The sidebar list draws the disclosure chevron and makes the header toggle. Collapsed, the header shows how
     /// many conversations it holds and whether one is working. Long-press for Collapse All / Expand All.
     func folderHeader(_ group: FolderGroup, allIDs ids: Set<String>) -> some View {
-        let (title, isGeneral) = model.folderTitle(group.folder, agent: group.agent)
+        let (title, isGeneral) = model.folderTitle(group.folder, agent: group.agent, onDesktop: group.peerId != nil)
         let open = isExpanded(group.id)
         let runningCount = group.items.filter(\.running).count
         let unreadCount = group.items.filter { model.isUnread($0) }.count
@@ -273,7 +273,7 @@ struct SessionListView: View {
         let unread = model.isUnread(s)
         let folder: String? = {
             guard showFolder else { return nil }
-            let t = model.folderTitle(s.cwd, agent: s.agent)
+            let t = model.folderTitle(s)
             return t.isGeneral ? nil : t.title
         }()
         return NavigationLink(value: s.id) {

@@ -103,7 +103,7 @@ final class MacSloganEngine: NSObject, CLLocationManagerDelegate {
         let workingCount = model.running.count
         let pendingCount = model.pending.count
         let recentProject = model.sessions.first { !$0.isTaskWorktree }.flatMap { s -> String? in
-            let info = model.folderTitle(s.cwd, agent: s.agent)
+            let info = model.folderTitle(s)
             return info.isGeneral ? nil : info.title
         }
         let battery = Self.batteryInfo()
