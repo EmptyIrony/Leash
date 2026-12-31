@@ -5,11 +5,13 @@ import SwiftUI
 /// (stdio / HTTP, with Claude config import), and manages local SKILL.md discovery and toggles.
 struct MacLocalWorkspaceSettingsTab: View {
     @Environment(AppModel.self) private var model
-    @State private var workspace = MacLocalWorkspaceController.shared
+    private let workspace: MacLocalWorkspaceController
     @State private var computerName = ""
     @State private var importBanner: String?
     @State private var editingServer: MacLocalMcpServerConfig?
     @State private var showingNewServer = false
+
+    init(workspace: MacLocalWorkspaceController? = nil) { self.workspace = workspace ?? .shared }
 
     private var isOnlineOnBridge: Bool {
         workspace.config.enabled && model.isConnected &&
