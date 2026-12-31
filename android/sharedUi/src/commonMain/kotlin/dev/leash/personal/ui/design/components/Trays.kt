@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -84,14 +86,20 @@ fun TrayHeader(title: String, icon: ImageVector, iconTint: Color, modifier: Modi
     }
 }
 
-/** A command or path shown for approval: sunken mono box, up to 4 lines. */
+/** A command or path shown for approval: sunken mono box, up to ~4 lines (scrollable to its end when longer). */
 @Composable
 fun CommandPreview(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text, style = Leash.type.mono, color = Leash.colors.textPrimary, maxLines = 4, overflow = TextOverflow.Ellipsis,
-        modifier = modifier.fillMaxWidth().clip(LeashShapes.inset).background(Leash.colors.bgSunken)
-            .border(1.dp, Leash.colors.hairline, LeashShapes.inset).padding(10.dp),
-    )
+    val scroll = rememberScrollState()
+    LaunchedEffect(text) { scroll.scrollTo(0) }
+    Box(
+        modifier.fillMaxWidth().clip(LeashShapes.inset).background(Leash.colors.bgSunken)
+            .border(1.dp, Leash.colors.hairline, LeashShapes.inset)
+            .heightIn(max = 104.dp)
+            .verticalScroll(scroll)
+            .padding(10.dp),
+    ) {
+        Text(text, style = Leash.type.mono, color = Leash.colors.textPrimary)
+    }
 }
 
 /** One answer button in an approval tray. */
