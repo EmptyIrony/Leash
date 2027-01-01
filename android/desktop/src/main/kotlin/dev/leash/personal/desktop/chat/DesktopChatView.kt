@@ -19,8 +19,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -95,9 +95,14 @@ import dev.leash.personal.ui.markdown.LocalLinkMenu
 import dev.leash.personal.ui.markdown.LocalReturnFocus
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+
+/** How long after the last key the text is saved. */
+private const val DRAFT_SAVE_DELAY_MS = 500L
 
 /** What a conversation pane needs from the host around it (the toolbar is the primary pane's). */
 internal class ChatPaneActions(
@@ -156,10 +161,19 @@ internal fun DesktopChatView(
     val canWrite = ComposerLogic.canWrite(agentReady, state.isConnected, attached, lockedBy != null, store.loadError != null)
     val ctx = remember(state.bridgeHome, state.bridgeHostname, state.bridgePlatform, agent, state.agents) { hostContext(state, agent) }
 
-    // the composer, kept per conversation; its draft is saved when the pane moves on
-    val cs = remember(sessionId) { DeskComposerState(state.drafts[sessionId].orEmpty()) }
-    val draftText by rememberUpdatedState(cs.draft.text)
-    DisposableEffect(sessionId) { onDispose { model.setDraft(draftText, sessionId) } }
+    // the composer, one per conversation; what it holds is kept when the pane moves on
+    val cs = remember(sessionId) { DeskComposerState(shell.unsent.of(sessionId)) }
+    DisposableEffect(cs) {
+        shell.unsent.shown(cs.unsent)
+        onDispose { shell.unsent.left(cs.unsent) }
+    }
+    // also while it stays open: an update of the app ends it without a word
+    LaunchedEffect(cs) {
+        snapshotFlow { cs.draft.text }.collectLatest {
+            delay(DRAFT_SAVE_DELAY_MS)
+            model.setDraft(it, sessionId)
+        }
+    }
     LaunchedEffect(cs.draft.text.isEmpty()) { if (cs.draft.text.isEmpty()) model.setDraft("", sessionId) }
     val givenBack = store.givenBack
     LaunchedEffect(givenBack) {
@@ -209,10 +223,10 @@ internal fun DesktopChatView(
     // files from a drop, Ctrl+V or the file dialog
     fun takeFiles(paths: List<File>) {
         if (paths.isEmpty()) return
-        scope.launch {
+        // not the pane's scope: what is still being read when the page is left belongs to the message all the same
+        shell.scope.launch {
             val r = DesktopAttachmentLoader.load(paths, ctx, imageInput, AttachmentPolicy.room(cs.images.size, paths.size))
-            if (r.images.isNotEmpty()) cs.images = cs.images + r.images
-            if (r.files.isNotEmpty()) cs.files = cs.files + r.files
+            shell.unsent.attach(sessionId, r.images, r.files)
             val problem = when {
                 r.tooLarge.isNotEmpty() -> getString(Res.string.chatd_files_too_large, FileLimits.MAX_UPLOAD_TEXT, r.tooLarge.joinToString(", "))
                 r.folders.isNotEmpty() -> getString(Res.string.chatd_folder_upload, r.folders.joinToString(", "))
@@ -226,7 +240,7 @@ internal fun DesktopChatView(
         is DesktopAttachmentLoader.ClipboardContent.Files -> { takeFiles(clip.files); true }
         is DesktopAttachmentLoader.ClipboardContent.Picture -> {
             if (imageInput && cs.images.size < AttachmentPolicy.MAX_PHOTOS) {
-                scope.launch { DesktopAttachmentLoader.jpeg(clip.image)?.let { cs.images = cs.images + it } }
+                shell.scope.launch { DesktopAttachmentLoader.jpeg(clip.image)?.let { shell.unsent.attach(sessionId, listOf(it), emptyList()) } }
                 true
             } else false
         }

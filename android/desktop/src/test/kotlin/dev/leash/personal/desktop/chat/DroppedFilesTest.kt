@@ -46,7 +46,7 @@ import org.junit.rules.TemporaryFolder
 class DroppedFilesTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private class Root(private val shell: DesktopShell) : PointerScene() {
+    internal open class Root(private val shell: DesktopShell) : PointerScene() {
         override val scene = ImageComposeScene(1100, 900, Density(1f), coroutineContext = Dispatchers.Swing) {
             DesktopTheme(false) { CompositionLocalProvider(LocalClipboard provides clipboard) { DesktopRoot(shell) } }
         }

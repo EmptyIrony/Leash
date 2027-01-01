@@ -1,0 +1,291 @@
+package dev.leash.personal.desktop.chat
+
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
+import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.array
+import dev.leash.personal.core.BridgeError
+import dev.leash.personal.core.BridgeLink
+import dev.leash.personal.core.get
+import dev.leash.personal.core.InMemorySettingsStore
+import dev.leash.personal.core.Settings
+import dev.leash.personal.core.string
+import dev.leash.personal.desktop.app.DesktopNavigation
+import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.screens.ProjectScreens
+import dev.leash.personal.desktop.soak.SoakBridge
+import dev.leash.personal.ui.res.remove_photo
+import java.awt.image.BufferedImage
+import java.io.File
+import javax.imageio.ImageIO
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.jetbrains.compose.resources.getString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import dev.leash.personal.ui.res.Res as SharedRes
+
+/** What is typed or attached and not sent stays with its conversation, wherever the user goes. In the whole window. */
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+class UnsentMessageTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private class Bridge(private val soak: SoakBridge) : BridgeLink by soak {
+        var refuses = false
+        var prompts = 0
+        val deleted = mutableSetOf<String>()
+        override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
+            if (method == "session/prompt") {
+                prompts++
+                if (refuses) throw BridgeError(-32000, "agent is down")
+            }
+            val r = soak.call(method, params, timeoutMs)
+            if (method != "session/list") return r
+            return JsonObject(r.jsonObject + ("sessions" to JsonArray(r["sessions"].array.orEmpty().filter { it["sessionId"].string !in deleted })))
+        }
+        override suspend fun callOnce(method: String, params: JsonElement, timeoutMs: Long?) = call(method, params, timeoutMs)
+    }
+
+    private inner class Window(val shell: DesktopShell, val bridge: Bridge, val settings: InMemorySettingsStore) : DroppedFilesTest.Root(shell) {
+        private fun nodes(): List<SemanticsNode> {
+            fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+            return scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
+        }
+
+        /** The composers, from the left: they are the lowest fields of the window. */
+        private fun composers(): List<SemanticsNode> {
+            val fields = nodes().filter { SemanticsActions.SetText in it.config }
+            val low = fields.maxOf { it.positionInWindow.y }
+            return fields.filter { it.positionInWindow.y > low - 60 }.sortedBy { it.positionInWindow.x }
+        }
+
+        fun typed(pane: Int = 0): String = composers()[pane].config[SemanticsProperties.EditableText].text
+
+        suspend fun type(text: String, pane: Int = 0) {
+            composers()[pane].config[SemanticsActions.SetText].action!!(AnnotatedString(text))
+            frames(4)
+            assertEquals(text, typed(pane))
+        }
+
+        suspend fun dropped(file: File) {
+            assertTrue(drop(file))
+            until { shows(file.name) }
+        }
+
+        suspend fun photos(): Int {
+            val label = getString(SharedRes.string.remove_photo)
+            return nodes().count { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+        }
+
+        suspend fun enter() {
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(KeyEvent(Key.Enter, type))
+            frames(4)
+        }
+
+        suspend fun go(page: String) {
+            shell.navigation.selection = page
+            frames(20)
+        }
+
+        suspend fun until(what: suspend () -> Boolean) = withTimeout(8_000) { while (!what()) { frames(2); delay(10) } }
+    }
+
+    private fun inWindow(test: suspend Window.() -> Unit) = runBlocking(Dispatchers.Swing) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
+        val bridge = Bridge(SoakBridge(scope, listOf(ProjectScreens.sampleProject()), turns = 1).apply { newest = 5 })
+        val settings = InMemorySettingsStore(Settings(useDemo = true))
+        val model = AppModel(scope, settings, bridge, demoLink = { bridge })
+        val window = Window(DesktopShell(model, scope, coldIgnition = false, workspaceConfig = File("build/no-workspace.json")), bridge, settings)
+        try {
+            model.start()
+            withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
+            window.test()
+        } finally {
+            window.scene.close()
+            scope.cancel()
+        }
+    }
+
+    private fun text(name: String) = folder.newFile(name).apply { writeText("hello") }
+    private fun picture(name: String) = folder.newFile(name).also { ImageIO.write(BufferedImage(40, 30, BufferedImage.TYPE_INT_RGB), "png", it) }
+
+    @Test
+    fun eachConversationKeepsItsText() = inWindow {
+        open("soak-1")
+        type("for one\n  and more ")
+        open("soak-2")
+        assertEquals("", typed())
+        open("soak-1")
+        assertEquals("for one\n  and more ", typed())
+        open("soak-2")
+        type("for two")
+        open("soak-1")
+        assertEquals("for one\n  and more ", typed())
+        open("soak-2")
+        assertEquals("for two", typed())
+    }
+
+    @Test
+    fun theTextIsThereAgainAfterAnotherPage() = inWindow {
+        val project = DesktopNavigation.projectTag(ProjectScreens.sampleProject().id)
+        open("soak-1")
+        type("for one")
+        go(project)
+        until { runCatching { typed() }.isSuccess }
+        assertEquals("", typed())
+        type("for the coordinator")
+        go(DesktopNavigation.USAGE_TAG)
+        open("soak-1")
+        assertEquals("for one", typed())
+        go(project)
+        assertEquals("for the coordinator", typed())
+    }
+
+    @Test
+    fun theSecondPaneKeepsItsTextAndTheTwoChangePlaces() = inWindow {
+        open("soak-1")
+        shell.navigation.openSplitView("soak-2")
+        until { shell.model.existingStore("soak-2")?.attached == true && runCatching { typed(1) }.isSuccess }
+        type("for one", 0)
+        type("for two", 1)
+        // at once, as the button in the pane's header does
+        shell.navigation.splitSessionId = "soak-1"
+        shell.navigation.select("soak-2")
+        frames(20)
+        assertEquals("for two", typed(0))
+        assertEquals("for one", typed(1))
+        shell.navigation.splitSessionId = "soak-3"
+        frames(20)
+        assertEquals("for two", typed(0))
+        assertEquals("", typed(1))
+        shell.navigation.splitSessionId = "soak-1"
+        frames(20)
+        assertEquals("for one", typed(1))
+    }
+
+    @Test
+    fun attachmentsStayInTheirOrder() = inWindow {
+        open("soak-1")
+        for (f in listOf(text("b.txt"), text("a.txt"), text("c.txt"))) dropped(f)
+        assertTrue(drop(picture("p.png")))
+        until { photos() == 1 }
+        suspend fun whole() {
+            assertEquals(1, photos())
+            assertEquals(listOf("b.txt", "a.txt", "c.txt"), listOf("a.txt", "b.txt", "c.txt").sortedWith(compareBy({ start(it).y }, { start(it).x })))
+        }
+        whole()
+        open("soak-2")
+        assertEquals(0, photos())
+        for (n in listOf("a.txt", "b.txt", "c.txt")) assertNull(place(n))
+        open("soak-1")
+        whole()
+        go(DesktopNavigation.USAGE_TAG)
+        open("soak-1")
+        whole()
+    }
+
+    @Test
+    fun aFileStillBeingReadGoesToTheConversationItWasDroppedOn() = inWindow {
+        open("soak-1")
+        assertTrue(drop(picture("p.png")))
+        go(DesktopNavigation.USAGE_TAG)
+        delay(500)
+        open("soak-2")
+        assertEquals(0, photos())
+        open("soak-1")
+        assertEquals(1, photos())
+    }
+
+    @Test
+    fun whatWasSentOrEmptiedDoesNotComeBack() = inWindow {
+        open("soak-1")
+        assertTrue(drop(picture("p.png")))
+        until { photos() == 1 }
+        type("send me")
+        enter()
+        until { bridge.prompts == 1 }
+        assertEquals("", typed())
+        assertEquals(0, photos())
+        open("soak-2")
+        type("never mind")
+        open("soak-1")
+        assertEquals("", typed())
+        assertEquals(0, photos())
+        open("soak-2")
+        type("")
+        open("soak-1")
+        open("soak-2")
+        assertEquals("", typed())
+        assertTrue(shell.model.state.value.drafts.isEmpty())
+    }
+
+    @Test
+    fun aMessageGivenBackIsThereOnceAndStays() = inWindow {
+        bridge.refuses = true
+        open("soak-1")
+        assertTrue(drop(picture("p.png")))
+        until { photos() == 1 }
+        type("send me")
+        enter()
+        until { bridge.prompts == 1 && typed() == "send me" && photos() == 1 }
+        assertTrue(shell.model.existingStore("soak-1")!!.outgoing.isEmpty())
+        open("soak-2")
+        assertEquals("", typed())
+        assertEquals(0, photos())
+        open("soak-1")
+        assertEquals("send me", typed())
+        assertEquals(1, photos())
+    }
+
+    @Test
+    fun attachmentsGoWithADeletedConversation() = inWindow {
+        for (id in listOf("soak-1", "soak-2")) {
+            open(id)
+            assertTrue(drop(picture("$id.png")))
+            until { photos() == 1 }
+        }
+        open("soak-3")
+        bridge.deleted += "soak-1"
+        shell.model.refreshSessions()
+        frames(20)
+        // back in the list only to look
+        bridge.deleted.clear()
+        shell.model.refreshSessions()
+        open("soak-1")
+        assertEquals(0, photos())
+        open("soak-2")
+        assertEquals(1, photos())
+    }
+
+    @Test
+    fun theTextIsSavedSoonAfterTheLastKey() = inWindow {
+        open("soak-1")
+        type("not sent")
+        until { settings.value.drafts["soak-1"] == "not sent" }
+        type("")
+        until { settings.value.drafts.isEmpty() }
+    }
+}

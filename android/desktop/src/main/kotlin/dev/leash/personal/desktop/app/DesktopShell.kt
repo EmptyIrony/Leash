@@ -86,6 +86,9 @@ class DesktopShell(
         isConnected || projectsBoard?.ownerOfSession(sessionId) != null ||
             sessions.any { s -> s.id == sessionId && s.project.let { it == null || it.earlier || it.archived } }
 
+    /** What is written in the conversations and not sent. */
+    val unsent = dev.leash.personal.desktop.chat.UnsentMessages(model)
+
     private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
 
     /** Where a conversation's transcript was left, so switching back lands there (ios MacTranscriptCoordinator). */
