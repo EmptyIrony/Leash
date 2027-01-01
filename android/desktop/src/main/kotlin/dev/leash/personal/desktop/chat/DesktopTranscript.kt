@@ -53,8 +53,9 @@ import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.protocol.ProjectNoteKind
 import dev.leash.personal.core.folderShown
-import dev.leash.personal.desktop.projects.projectThreadCardEntrance
+import dev.leash.personal.desktop.projects.ProjectThreadCardSlot
 import dev.leash.personal.desktop.projects.projectThreadThinkingAnchor
+import dev.leash.personal.desktop.projects.projectThreadTranscriptViewport
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.chatd_continue_turn
 import dev.leash.personal.desktop.res.chatd_empty_agent
@@ -328,12 +329,26 @@ internal fun DesktopTranscript(
     }
 
     val c = Leash.colors
+    val keepPinnedDuringOpening: () -> Unit = remember(listState, pinController) {
+        {
+            if (pinController.pinned && !listState.isScrollInProgress) {
+                val count = listState.layoutInfo.totalItemsCount
+                if (count > 0) listState.requestScrollToItem(count - 1, Int.MAX_VALUE / 4)
+            }
+        }
+    }
+    val hasContentBeforeStop = showLoader || loading || (loadError != null && empty) || (store.attached && empty && !running && outgoing.isEmpty()) || items.isNotEmpty()
+    val showStop = stopReason != null && stopReason != "end_turn" && !running
+    val showInlineError = loadError != null && !empty
     Box(modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(userScrollConnection).then(selection.modifier),
+            Modifier
+                .fillMaxSize()
+                .projectThreadTranscriptViewport(bottomInset + 16.dp)
+                .nestedScroll(userScrollConnection)
+                .then(selection.modifier),
             state = listState,
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottomInset + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (showLoader) item(LOADER_KEY) {
@@ -350,7 +365,7 @@ internal fun DesktopTranscript(
             if (loading) item("loading") {
                 LoadingState(stringResource(Res.string.chatd_loading_conversation), Modifier.fillMaxWidth().padding(top = 96.dp), delayMs = 0)
             } else if (loadError != null && empty) item("load-error") {
-                Reading { LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } } }
+                Reading(Modifier.padding(top = if (showLoader) 12.dp else 0.dp)) { LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } } }
             } else if (store.attached && empty && !running && outgoing.isEmpty()) item("empty") {
                 EmptyStarter(state, store, composerEnabled, onStarter)
             }
@@ -370,24 +385,28 @@ internal fun DesktopTranscript(
                 val thinkingAnchor = if (liveTail && (item is DisplayItem.Activity || item is DisplayItem.Thought)) {
                     Modifier.projectThreadThinkingAnchor()
                 } else Modifier
+                val itemGap = if (idx == 0 && !showLoader) 0.dp else 12.dp
                 SelectableRow(selection, item.id) {
                     Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout()).then(thinkingAnchor)) {
-                        Column {
+                        Column(Modifier.padding(top = if (projectNote != null) 0.dp else itemGap)) {
                             if (projectNote != null && item is DisplayItem.User) {
                                 val userItem = item.item
                                 val projects = state.projectsBoard?.projects.orEmpty()
-                                ProjectNoteRow(
-                                    item = userItem,
-                                    note = projectNote,
-                                    canOpenTask = { tid -> projects.any { p -> p.tasks.any { it.id == tid } } },
-                                    onOpenTask = { tid ->
-                                        val owner = projects.firstOrNull { p -> p.tasks.any { it.id == tid } }
-                                        if (owner != null) onOpenProjectTask(owner.id, tid)
-                                    },
-                                    modifier = Modifier
-                                        .padding(top = if (idx == 0) 0.dp else 12.dp)
-                                        .projectThreadCardEntrance(userItem.id),
-                                )
+                                ProjectThreadCardSlot(
+                                    messageId = userItem.id,
+                                    topGap = itemGap + if (idx == 0) 0.dp else 12.dp,
+                                    onOpeningFrame = keepPinnedDuringOpening,
+                                ) {
+                                    ProjectNoteRow(
+                                        item = userItem,
+                                        note = projectNote,
+                                        canOpenTask = { tid -> projects.any { p -> p.tasks.any { it.id == tid } } },
+                                        onOpenTask = { tid ->
+                                            val owner = projects.firstOrNull { p -> p.tasks.any { it.id == tid } }
+                                            if (owner != null) onOpenProjectTask(owner.id, tid)
+                                        },
+                                    )
+                                }
                             } else {
                                 DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
                             }
@@ -396,8 +415,8 @@ internal fun DesktopTranscript(
                     }
                 }
             }
-            if (stopReason != null && stopReason != "end_turn" && !running) item("stop") {
-                Reading {
+            if (showStop) item("stop") {
+                Reading(Modifier.padding(top = if (hasContentBeforeStop) 12.dp else 0.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(if (stopReason == "agent_exited") LeashIcons.agentExited else LeashIcons.stopped, null, Modifier.size(16.dp), tint = c.textTertiary)
                         Text(stopText(stopReason), style = DeskType.trayDetail, color = c.textSecondary)
@@ -409,10 +428,10 @@ internal fun DesktopTranscript(
                     }
                 }
             }
-            if (loadError != null && !empty) item("load-error-inline") { Reading { LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } } } }
+            if (showInlineError) item("load-error-inline") { Reading(Modifier.padding(top = 12.dp)) { LoadError(loadError, enabled = agentReady) { scope.launch { model.attach(store) } } } }
             store.lockedBy?.let { by ->
                 item("locked") {
-                    Reading {
+                    Reading(Modifier.padding(top = if (hasContentBeforeStop || showStop || showInlineError) 12.dp else 0.dp)) {
                         RaisedCard(Modifier.fillMaxWidth()) {
                             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Icon(LeashIcons.locked, null, Modifier.size(18.dp), tint = c.textSecondary)

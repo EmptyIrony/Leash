@@ -439,4 +439,206 @@ class ProjectThreadMotionTest {
         assertTrue(m.stagedCards.isEmpty())
         assertTrue(m.departingTasks.isEmpty())
     }
+
+    // 9. Return slot stays closed until the first thread arrives, then opens at landing
+    @Test fun returnSlotStaysClosedUntilFirstThreadArrivesThenOpens() {
+        val t1 = makeTask("r1", agent = "agy", status = ProjectTaskStatus.ReadyForReview)
+        val project = makeProject(coordinatorSession = "coord-1", tasks = listOf(t1))
+        val (m, clock) = makeMachine(project)
+        m.reportRowGeometry("r1", ProjectThreadStateMachine.RowGeometry(ThreadRect(860f, 300f, 320f, 64f), 64f, iconOffset))
+        m.reportTranscriptContentBottom(560f)
+
+        val launched = mutableListOf<ProjectThreadFlight>()
+        m.onFlightLaunched = { f, _, _ -> launched += f }
+
+        val cardId = randomUuid()
+        m.handleLiveReturn(
+            "coord-1",
+            cardId,
+            listOf(ProjectEvent("r1", "Return task", ProjectTaskStatus.ReadyForReview)),
+        )
+        assertEquals(false, m.cardEntrance(cardId)?.gapOpen)
+        assertEquals(false, m.cardEntrance(cardId)?.landed)
+
+        m.reportCardGeometry(
+            cardId,
+            ProjectThreadStateMachine.CardGeometry(ThreadRect(30f, 560f, 780f, 0f), topGap = 24f, cardHeight = 80f),
+        )
+        assertEquals(1, launched.size)
+        val tLand = launched[0].landingTime
+
+        // Just before arrival: still collapsed and hidden
+        clock.advanceTo(tLand - 0.01)
+        assertEquals(false, m.cardEntrance(cardId)?.gapOpen)
+        assertEquals(false, m.cardEntrance(cardId)?.landed)
+
+        // At arrival: opens and becomes visible at once
+        clock.advanceTo(tLand + 0.001)
+        assertEquals(true, m.cardEntrance(cardId)?.gapOpen)
+        assertEquals(true, m.cardEntrance(cardId)?.landed)
+
+        // After cleanup: removed from stagedCards
+        clock.advanceTo(tLand + 0.70)
+        assertNull(m.cardEntrance(cardId))
+    }
+
+    // 10. Landing point corrects for upward growth when pinned and downward growth when short
+    @Test fun returnLandingPointAccountsForUpwardPinnedAndDownwardShortGrowth() {
+        val t1 = makeTask("r1", agent = "claude", status = ProjectTaskStatus.ReadyForReview)
+        val project = makeProject(coordinatorSession = "coord-1", tasks = listOf(t1))
+
+        fun launchCase(slotTop: Float, contentBottom: Float, cardHeight: Float): Pair<ThreadPoint, ProjectThreadStateMachine.CardEntrance> {
+            val (m, _) = makeMachine(project)
+            m.reportRowGeometry("r1", ProjectThreadStateMachine.RowGeometry(ThreadRect(860f, 300f, 320f, 64f), 64f, iconOffset))
+            m.reportTranscriptContentBottom(contentBottom)
+            var p3: ThreadPoint? = null
+            m.onFlightLaunched = { f, _, _ -> p3 = f.curve.p3 }
+            val cardId = randomUuid()
+            m.handleLiveReturn("coord-1", cardId, listOf(ProjectEvent("r1", "Task", ProjectTaskStatus.ReadyForReview)))
+            m.reportCardGeometry(
+                cardId,
+                ProjectThreadStateMachine.CardGeometry(ThreadRect(30f, slotTop, 780f, 0f), topGap = 24f, cardHeight = cardHeight),
+            )
+            assertNotNull(p3)
+            return p3!! to m.cardEntrance(cardId)!!
+        }
+
+        // Pinned full transcript (regular card): grows upward into [480, 560]
+        val (pinnedPt, pinnedEnt) = launchCase(slotTop = 560f, contentBottom = 560f, cardHeight = 80f)
+        assertEquals(811f, pinnedPt.x, 0.5f)
+        assertEquals(560f - ProjectThreadSpec.Entrance.CARD_EDGE_INSET, pinnedPt.y, 0.5f)
+        assertEquals(1f, pinnedEnt.upwardFraction, 0.01f)
+        assertEquals(80f - ProjectThreadSpec.Entrance.CARD_EDGE_INSET, pinnedEnt.arrivalYInCard, 0.5f)
+
+        // Pinned full transcript (tall 200dp card): still arrives near the bottom edge [360, 560], not on earlier messages
+        val (tallPt, tallEnt) = launchCase(slotTop = 560f, contentBottom = 560f, cardHeight = 200f)
+        assertEquals(560f - ProjectThreadSpec.Entrance.CARD_EDGE_INSET, tallPt.y, 0.5f)
+        assertEquals(1f, tallEnt.upwardFraction, 0.01f)
+
+        // Short transcript: grows downward into [224, 304]
+        val (shortPt, shortEnt) = launchCase(slotTop = 200f, contentBottom = 560f, cardHeight = 80f)
+        assertEquals(811f, shortPt.x, 0.5f)
+        assertEquals(224f + ProjectThreadSpec.Entrance.CARD_EDGE_INSET, shortPt.y, 0.5f)
+        assertEquals(0f, shortEnt.upwardFraction, 0.01f)
+        assertEquals(ProjectThreadSpec.Entrance.CARD_EDGE_INSET, shortEnt.arrivalYInCard, 0.5f)
+
+        // Borderline transcript: partial downward + upward growth into [480, 560], lands right at seam 520
+        val (borderPt, borderEnt) = launchCase(slotTop = 520f, contentBottom = 560f, cardHeight = 80f)
+        assertEquals(520f, borderPt.y, 0.5f)
+        assertTrue(borderEnt.upwardFraction in 0.5f..0.7f)
+    }
+
+    // 11. Card never stays collapsed or invisible after interruption, missing geometry, or hard timeout
+    @Test fun returnCardAlwaysOpensAfterInterruptionAnchorTimeoutOrHardTimeout() {
+        val t1 = makeTask("r1", agent = "agy", status = ProjectTaskStatus.ReadyForReview)
+        val project = makeProject(coordinatorSession = "coord-1", tasks = listOf(t1))
+
+        fun stageCollapsed(): Triple<ProjectThreadStateMachine, VirtualScheduler, dev.leash.personal.core.platform.PlatformUuid> {
+            val (m, clock) = makeMachine(project)
+            m.reportRowGeometry("r1", ProjectThreadStateMachine.RowGeometry(ThreadRect(860f, 300f, 320f, 64f), 64f, iconOffset))
+            m.reportTranscriptContentBottom(560f)
+            val id = randomUuid()
+            m.handleLiveReturn("coord-1", id, listOf(ProjectEvent("r1", "Task", ProjectTaskStatus.ReadyForReview)))
+            assertEquals(false, m.cardEntrance(id)?.gapOpen)
+            return Triple(m, clock, id)
+        }
+
+        // Direct interrupt
+        run {
+            val (m, _, id) = stageCollapsed()
+            m.reportCardGeometry(id, ProjectThreadStateMachine.CardGeometry(ThreadRect(30f, 560f, 780f, 0f), 24f, 80f))
+            m.interrupt()
+            assertNull("interrupt must clear collapsed card", m.cardEntrance(id))
+            assertEquals(0, m.activeFlightCount)
+        }
+
+        // Context interruptions (scroll up, hide window, drag divider, switch tab, switch session)
+        val triggers: List<Pair<String, (ProjectThreadStateMachine.Context) -> ProjectThreadStateMachine.Context>> = listOf(
+            "unpinned" to { it.copy(transcriptPinned = false) },
+            "windowHidden" to { it.copy(isWindowVisible = false) },
+            "dividerDrag" to { it.copy(isDraggingDivider = true) },
+            "tabSwitch" to { it.copy(tabIsTasks = false) },
+            "sessionSwitch" to { it.copy(coordinatorSessionId = "coord-2") },
+        )
+        for ((name, mutate) in triggers) {
+            val (m, _, id) = stageCollapsed()
+            m.reportCardGeometry(id, ProjectThreadStateMachine.CardGeometry(ThreadRect(30f, 560f, 780f, 0f), 24f, 80f))
+            m.updateContext(mutate(m.context))
+            assertNull("$name must release collapsed card immediately", m.cardEntrance(id))
+        }
+
+        // Anchor wait timeout when geometry never arrives
+        run {
+            val (m, clock, id) = stageCollapsed()
+            m.anchorWaitSeconds = 0.14
+            m.hardTimeoutSeconds = 1.0
+            clock.advanceTo(0.16)
+            assertNull("anchorWait timeout must release card when geometry never reports", m.cardEntrance(id))
+        }
+
+        // Hard timeout guard when landing never comes
+        run {
+            val (m, clock, id) = stageCollapsed()
+            m.anchorWaitSeconds = 0.50
+            m.hardTimeoutSeconds = 0.12
+            clock.advanceTo(0.15)
+            assertNull("hardTimeout must release card if landing never comes", m.cardEntrance(id))
+        }
+    }
+
+    // 12. Multiple tasks reporting in one card open the slot once at first arrival; reduce motion stays open at full height
+    @Test fun returnMultipleTasksOpenOnceAndReduceMotionStaysFullHeight() {
+        val tasks = listOf(
+            makeTask("r1", agent = "claude", status = ProjectTaskStatus.ReadyForReview),
+            makeTask("r2", agent = "codex", status = ProjectTaskStatus.ReadyForReview),
+            makeTask("r3", agent = "agy", status = ProjectTaskStatus.ReadyForReview),
+        )
+        val project = makeProject(coordinatorSession = "coord-1", tasks = tasks)
+        val (m, clock) = makeMachine(project)
+        tasks.forEachIndexed { idx, t ->
+            m.reportRowGeometry(t.id, ProjectThreadStateMachine.RowGeometry(ThreadRect(860f, 180f + idx * 70f, 320f, 64f), 64f, iconOffset))
+        }
+        m.reportTranscriptContentBottom(560f)
+
+        val launched = mutableListOf<Pair<ProjectThreadFlight, Double>>()
+        m.onFlightLaunched = { f, _, d -> launched += f to d }
+
+        val cardId = randomUuid()
+        m.handleLiveReturn(
+            "coord-1",
+            cardId,
+            tasks.map { ProjectEvent(it.id, it.title, ProjectTaskStatus.ReadyForReview) },
+        )
+        m.reportCardGeometry(cardId, ProjectThreadStateMachine.CardGeometry(ThreadRect(30f, 560f, 780f, 0f), 24f, 120f))
+        assertEquals(3, launched.size)
+
+        val firstArrival = launched.minOf { (f, d) -> d + f.landingTime }
+        val lastArrival = launched.maxOf { (f, d) -> d + f.landingTime }
+        clock.advanceTo(firstArrival - 0.01)
+        assertEquals(false, m.cardEntrance(cardId)?.gapOpen)
+
+        clock.advanceTo(firstArrival + 0.001)
+        assertEquals(true, m.cardEntrance(cardId)?.gapOpen)
+        assertEquals(true, m.cardEntrance(cardId)?.landed)
+
+        // Remains open as later flights land
+        clock.advanceTo(lastArrival + 0.01)
+        assertTrue(m.cardEntrance(cardId)?.gapOpen != false)
+
+        // Reduce motion: slot is open immediately at full height, zero flights launched
+        val (rm, rmClock) = makeMachine(project, reduceMotion = true)
+        rm.reportRowGeometry("r1", ProjectThreadStateMachine.RowGeometry(ThreadRect(860f, 180f, 320f, 64f), 64f, iconOffset))
+        var rmFlights = 0
+        rm.onFlightLaunched = { _, _, _ -> rmFlights++ }
+        val rmCardId = randomUuid()
+        rm.handleLiveReturn("coord-1", rmCardId, listOf(ProjectEvent("r1", "Task", ProjectTaskStatus.ReadyForReview)))
+        assertEquals(0, rmFlights)
+        assertEquals(true, rm.cardEntrance(rmCardId)?.gapOpen)
+        assertEquals(true, rm.cardEntrance(rmCardId)?.reduceMotion)
+        assertEquals(false, rm.cardEntrance(rmCardId)?.landed)
+        rmClock.advanceTo(0.05)
+        assertEquals(true, rm.cardEntrance(rmCardId)?.landed)
+        rmClock.advanceTo(0.70)
+        assertNull(rm.cardEntrance(rmCardId))
+    }
 }
