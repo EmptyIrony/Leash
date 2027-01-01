@@ -10,6 +10,7 @@ import dev.leash.personal.core.protocol.ProjectReportParams
 import dev.leash.personal.core.protocol.ProjectResult
 import dev.leash.personal.core.protocol.ProjectTask
 import dev.leash.personal.core.protocol.ProjectTaskDetail
+import dev.leash.personal.core.protocol.ProjectTaskHandoffParams
 import dev.leash.personal.core.protocol.ProjectTaskParams
 import dev.leash.personal.core.protocol.ProjectTaskReplyParams
 import dev.leash.personal.core.protocol.ProjectTaskResult
@@ -23,7 +24,10 @@ import dev.leash.personal.core.protocol.ProjectsResult
 import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.toProtocolJson
+import dev.leash.personal.core.team.teamAttachments
+import dev.leash.personal.core.team.teamImages
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -118,14 +122,18 @@ suspend fun AppModel.loadProjectTask(projectId: String, taskId: String): Project
     return decodeResult(r, "projects/task result")
 }
 
-suspend fun AppModel.replyProjectTask(projectId: String, taskId: String, text: String) {
+/** The user to a task: text, [pictures] (JPEG) and the resource links of files that are where its agent works ([upload]). */
+suspend fun AppModel.replyProjectTask(
+    projectId: String,
+    taskId: String,
+    text: String,
+    pictures: List<ByteArray> = emptyList(),
+    attachments: List<JsonElement> = emptyList(),
+) {
     val trimmed = text.trim()
-    if (trimmed.isEmpty()) return
-    link.call(
-        "projects/taskReply",
-        ProjectTaskReplyParams(projectId = projectId, taskId = taskId, text = trimmed).toProtocolJson(),
-        60_000,
-    )
+    if (trimmed.isEmpty() && pictures.isEmpty() && attachments.isEmpty()) return
+    val params = ProjectTaskReplyParams(projectId, taskId, trimmed.ifEmpty { null }, teamImages(pictures), teamAttachments(attachments))
+    link.call("projects/taskReply", params.toProtocolJson(), 120_000)
 }
 
 suspend fun AppModel.stopProjectTask(projectId: String, taskId: String) {
@@ -134,6 +142,15 @@ suspend fun AppModel.stopProjectTask(projectId: String, taskId: String) {
 
 suspend fun AppModel.setProjectTaskStatus(projectId: String, taskId: String, status: ProjectTaskStatus) {
     link.call("projects/taskStatus", ProjectTaskStatusParams(projectId, taskId, status).toProtocolJson(), 60_000)
+}
+
+/**
+ * Gives a task to the agent [to]; the one that has it writes a note first. [folder]: where [to] works, once the bridge has asked
+ * for it (`CallFailure.NeedsFolder`: it is on another computer).
+ */
+suspend fun AppModel.handOffProjectTask(projectId: String, taskId: String, to: String, question: String = "", folder: String? = null) {
+    val params = ProjectTaskHandoffParams(projectId, taskId, to, question.trim().ifEmpty { null }, folder?.trim()?.ifEmpty { null })
+    link.call("projects/taskHandoff", params.toProtocolJson(), 60_000)
 }
 
 suspend fun AppModel.worktreeProjectTask(

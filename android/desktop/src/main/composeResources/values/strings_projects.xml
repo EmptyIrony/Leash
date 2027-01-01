@@ -168,4 +168,12 @@
     <string name="proj_notes_conflict">The coordinator changed these notes while you were editing.</string>
     <string name="proj_notes_take_theirs">Use New Version</string>
     <string name="proj_notes_keep_mine">Keep My Edit</string>
+    <string name="proj_hand_to_other">Hand to Another Agent…</string>
+    <string name="proj_hand_over">Hand Over</string>
+    <string name="proj_hand_question">What should it do? (optional)</string>
+    <string name="proj_hand_no_agent">No other ready agent available right now.</string>
+    <string name="proj_hand_folder">Folder on %1$s’s computer</string>
+    <string name="proj_hand_folder_hint">%1$s works on another computer. Name the folder there that has this project; Leash remembers it.</string>
+    <string name="proj_hand_note_first">%1$s writes a handoff note first. Its conversation pauses; nothing is lost.</string>
+    <string name="proj_task_gone">This task no longer exists.</string>
 </resources>

@@ -8,7 +8,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.desktop.projects.lacks
 import dev.leash.personal.desktop.ui.DesktopTextScale
 import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.desktop.voice.DesktopVoiceInput
@@ -48,6 +50,10 @@ class DesktopShell(
 
     /** The unsent replies and notes of a project. */
     internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts() }
+
+    /** What was attached to the reply to a task goes with the task. */
+    internal fun forgetLostAttachments(board: ProjectsBoard) =
+        projectDrafts.forEach { (id, drafts) -> drafts.forgetAttachments { board.lacks(id, it) } }
 
     /**
      * Opens [sessionId]'s owning active project (at its task, when it is a task's), else the conversation itself

@@ -164,4 +164,12 @@
     <string name="proj_notes_conflict">你编辑的时候，大管家改了备忘录。</string>
     <string name="proj_notes_take_theirs">用新版本</string>
     <string name="proj_notes_keep_mine">保留我的编辑</string>
+    <string name="proj_hand_to_other">转交给其他 agent…</string>
+    <string name="proj_hand_over">转交</string>
+    <string name="proj_hand_question">要它做什么？（可选）</string>
+    <string name="proj_hand_no_agent">当前没有其他就绪的 Agent。</string>
+    <string name="proj_hand_folder">%1$s 那台电脑上的文件夹</string>
+    <string name="proj_hand_folder_hint">%1$s 在另一台电脑上工作。填上那边放这个项目的文件夹，Leash 会记住。</string>
+    <string name="proj_hand_note_first">%1$s 会先写一份交接文档。它的会话会暂停，不会丢。</string>
+    <string name="proj_task_gone">这个任务已经不在了。</string>
 </resources>
