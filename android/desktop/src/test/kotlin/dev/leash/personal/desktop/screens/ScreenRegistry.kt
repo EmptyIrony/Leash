@@ -128,6 +128,9 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("project-file-missing", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 600) { ProjectFileScreens.Page(it, "docs/gone.png") },
     ScreenSpec("project-file-here", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shellHere, waitMs = 600) { ProjectFileScreens.Page(it, "src/Parser.kt:12") },
     ScreenSpec("project-file-task", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 1_200) { ProjectFileScreens.Page(it, "docs/spec.pdf", task = true) },
+    // a task given to another agent: the sheet, and after the bridge asked for the folder on the other computer
+    ScreenSpec("handoff", prepare = { it.navigation.openProject("p1") }, shell = ProjectTaskScreens::shell, waitMs = 600) { ProjectTaskScreens.Handoff(it, needsFolder = false) },
+    ScreenSpec("handoff-folder", prepare = { it.navigation.openProject("p1") }, shell = ProjectTaskScreens::shell, waitMs = 600) { ProjectTaskScreens.Handoff(it, needsFolder = true) },
     // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
     ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen

@@ -64,6 +64,9 @@ internal class ProjectDrafts {
     var removalAsk by mutableStateOf<WorktreeRemovalAsk?>(null)
     var undoDone by mutableStateOf<UndoDoneOffer?>(null)
 
+    /** The hand-over of a task that is open over the page. */
+    var handoff by mutableStateOf<ProjectHandoffDraft?>(null)
+
     /** The file shown over the page. */
     var file by mutableStateOf<ProjectFile?>(null)
 

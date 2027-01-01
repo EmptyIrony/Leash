@@ -89,6 +89,7 @@ import dev.leash.personal.desktop.res.proj_coord_requests_waiting
 import dev.leash.personal.desktop.res.proj_deny
 import dev.leash.personal.desktop.res.proj_details
 import dev.leash.personal.desktop.res.proj_entry_coordinator
+import dev.leash.personal.desktop.res.proj_hand_to_other
 import dev.leash.personal.desktop.res.proj_mark_done
 import dev.leash.personal.desktop.res.proj_merge
 import dev.leash.personal.desktop.res.proj_open
@@ -762,6 +763,7 @@ internal fun DesktopProjectWaitBody(
             }
             ProjectWaitReason.Failed -> {
                 WaitActionPair {
+                    HandOffButton(commands, enabled = !disabled)
                     DeskButton(
                         text = stringResource(if (replying) Res.string.proj_cancel else Res.string.proj_reply),
                         onClick = onToggleReply,
@@ -773,6 +775,7 @@ internal fun DesktopProjectWaitBody(
             ProjectWaitReason.AgentDown -> {
                 val starting = commands.isBusy || agentState(task.agent) == "starting"
                 WaitActionPair {
+                    HandOffButton(commands, enabled = !disabled)
                     DeskButton(
                         text = stringResource(if (starting) Res.string.proj_starting else Res.string.proj_restart_agent),
                         onClick = { commands.restartAgent() },
@@ -812,6 +815,11 @@ private fun WaitActionPair(content: @Composable () -> Unit) {
     ) {
         content()
     }
+}
+
+@Composable
+private fun HandOffButton(commands: DesktopProjectTaskCommands, enabled: Boolean) {
+    DeskButton(stringResource(Res.string.proj_hand_to_other), { commands.handOff() }, style = DeskButtonStyle.Secondary, enabled = enabled)
 }
 
 @Composable

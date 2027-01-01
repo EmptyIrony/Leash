@@ -459,6 +459,7 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
 
     // Last, so that they lie over the page.
     ProjectFileSheet(drafts)
+    ProjectHandoffSheet(project, drafts)
     TeamConfirmDialog(
         visible = askFresh,
         title = stringResource(Res.string.proj_fresh_ask),

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +39,7 @@ import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.proj_copied
 import dev.leash.personal.desktop.res.proj_copy_branch
+import dev.leash.personal.desktop.res.proj_hand_to_other
 import dev.leash.personal.desktop.res.proj_mark_done
 import dev.leash.personal.desktop.res.proj_merged_into
 import dev.leash.personal.desktop.res.proj_open_conversation
@@ -82,6 +84,7 @@ internal class DesktopProjectTaskCommands(
     val canStop: Boolean get() = isOpen && task.running
     val canFinish: Boolean get() = isOpen && !task.running && task.status != ProjectTaskStatus.Done
     val canReopen: Boolean get() = isOpen && task.status == ProjectTaskStatus.Done
+    val canHandOff: Boolean get() = isOpen && task.status != ProjectTaskStatus.Done
     val canChangeWorktree: Boolean get() = isOpen && !task.running && task.hasOpenWorktree
     val branch: String? get() = task.worktree?.branch
 
@@ -200,6 +203,10 @@ internal class DesktopProjectTaskCommands(
         task.sessionId?.let { shell.navigation.openConversation(it) }
     }
 
+    fun handOff() {
+        if (canHandOff) drafts.handoff = ProjectHandoffDraft(task.id)
+    }
+
     fun openTaskWithReply() {
         drafts.openTask(task.id, openReply = true)
     }
@@ -268,6 +275,14 @@ internal fun DesktopProjectTaskMenu(
             enabled = commands.canReply,
             onClick = { onDismiss(); commands.openTaskWithReply() },
         )
+        if (task.status != ProjectTaskStatus.Done) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.proj_hand_to_other), style = DeskType.trayBody) },
+                leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null, Modifier.size(16.dp)) },
+                enabled = commands.canHandOff,
+                onClick = { onDismiss(); commands.handOff() },
+            )
+        }
         HorizontalDivider(color = c.hairline)
         if (task.running) {
             DropdownMenuItem(
