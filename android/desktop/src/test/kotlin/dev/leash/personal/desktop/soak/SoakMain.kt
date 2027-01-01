@@ -1,8 +1,10 @@
 package dev.leash.personal.desktop.soak
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -17,11 +19,16 @@ import dev.leash.personal.core.Settings
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.DesktopShell
-import dev.leash.personal.desktop.app.RestWhileMinimized
 import dev.leash.personal.desktop.app.InspectorTab
+import dev.leash.personal.desktop.app.LocalTitleBar
+import dev.leash.personal.desktop.app.RestWhileMinimized
 import dev.leash.personal.desktop.app.TeamTab
+import dev.leash.personal.desktop.app.TitleBar
+import dev.leash.personal.desktop.app.WindowChrome
 import dev.leash.personal.desktop.screens.ProjectScreens
+import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.desktop.ui.DesktopTheme
+import dev.leash.personal.ui.design.Leash
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.MouseEvent
@@ -79,9 +86,11 @@ fun main(args: Array<String>) {
     application(exitProcessOnExit = false) {
         Window(onCloseRequest = ::exitApplication, state = window, visible = visible, title = "Leash soak", focusable = false) {
             val frame = this.window
+            val titleBar = remember { TitleBar() }
             DesktopTheme(dark = false) {
+                WindowChrome(frame, titleBar, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark = false)
                 if (System.getProperty("soak.old") == null) RestWhileMinimized(frame)
-                DesktopRoot(shell)
+                CompositionLocalProvider(LocalTitleBar provides titleBar) { DesktopRoot(shell) }
             }
             LaunchedEffect(Unit) {
                 scope.launch {
