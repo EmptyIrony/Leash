@@ -164,6 +164,10 @@ Markdown that is copied) is `ProjectReportLayout` in `:shared`, with tests.
   it, Reduce Motion skips it, and a page at rest asks for no frames (`ProjectReportPageTest`).
 - The picture that is copied or saved is drawn off screen by `reportPicture`, without the page's scroll or entrance.
 
+## System proxy
+
+`DesktopProxySelector` (installed at startup in `Main.kt`, with `-Djava.net.useSystemProxies=true` in `appJvmArgs`) reads Windows' `Internet Settings` (`ProxyEnable`, `ProxyServer`, `ProxyOverride`, `AutoConfigURL`) via JNA on every connection so proxy toggles take effect without a restart, delegating `AutoConfigURL` PAC scripts to JDK 17's WinHTTP-backed `DefaultProxySelector` and falling back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` + `NO_PROXY` when Windows has no proxy set. Localhost, private/link-local ranges, Tailscale (`100.64/10`, `fd7a:115c:a1e0::/48`, `*.ts.net`), `*.local`, and single-label names always go direct without DNS lookup; a refused proxy fails over to direct (`Proxy.NO_PROXY`, plus an explicit direct retry in `DesktopLocalMcpManager` since `java.net.http.HttpClient` only tries the first entry).
+
 ## Phases
 
 ### Phase 1 (two agents in parallel)

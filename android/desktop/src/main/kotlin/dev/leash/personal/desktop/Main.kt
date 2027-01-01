@@ -59,6 +59,8 @@ import org.jetbrains.compose.resources.stringResource
  */
 @OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
+    // Install the system-aware ProxySelector before any OkHttpClient or java.net.http.HttpClient is created.
+    DesktopProxySelector.install()
     // for scripts that start the app and must stop exactly this process
     System.err.println("Leash desktop pid=" + ProcessHandle.current().pid())
     val demo = "--demo" in args

@@ -2,10 +2,16 @@ package dev.leash.personal.desktop.workspace
 
 import dev.leash.personal.core.protocol.WorkspaceMcpServerInfo
 import dev.leash.personal.core.protocol.WorkspaceMcpToolSummary
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.channels.UnresolvedAddressException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -34,6 +40,7 @@ class DesktopLocalMcpManager(
     /** Long enough for a first `npx -y` or `uvx`, which downloads the server before it answers. */
     private val probeTimeoutMs: Long = 60_000L,
     private val callTimeoutMs: Long = 115_000L,
+    private val proxySelector: ProxySelector? = null,
 ) {
     private data class LiveServer(
         val config: DesktopLocalMcpServerConfig,
@@ -43,7 +50,13 @@ class DesktopLocalMcpManager(
     )
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+    private val http = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(10))
+        .apply { if (proxySelector != null) proxy(proxySelector) }
+        .build()
+    private val directHttp by lazy {
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).proxy(HttpClient.Builder.NO_PROXY).build()
+    }
     private val servers = ConcurrentHashMap<String, LiveServer>()
     private val reloadLock = Any()
     private var current: Reload? = null
@@ -298,15 +311,33 @@ class DesktopLocalMcpManager(
             .POST(HttpRequest.BodyPublishers.ofString(body, Charsets.UTF_8))
             .build()
         // The request's own timeout ends with the headers; the wait here covers the body too (an event stream may never end).
-        val pending = http.sendAsync(req, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
-        val resp = job.during({ pending.cancel(true) }) {
-            try {
-                pending.get(timeoutMs, TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                pending.cancel(true)
-                error("MCP server '${config.name}' did not answer in time")
-            } catch (e: ExecutionException) {
-                val cause = e.cause ?: e
+        // JDK's HttpClient only inspects the first proxy returned by ProxySelector and never retries Proxy.NO_PROXY, so if an
+        // HTTP proxy refuses the connection we report it dead and retry once directly.
+        val selector = proxySelector ?: ProxySelector.getDefault()
+        val selected = runCatching { selector?.select(uri) }.getOrNull().orEmpty()
+        val httpProxy = selected.firstOrNull()?.takeIf { it.type() == Proxy.Type.HTTP }
+        val canFallbackDirect = httpProxy != null && selected.any { it.type() == Proxy.Type.DIRECT }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+
+        val resp = try {
+            sendOnce(http, req, timeoutMs, job)
+        } catch (_: TimeoutException) {
+            error("MCP server '${config.name}' did not answer in time")
+        } catch (e: ExecutionException) {
+            val cause = e.cause ?: e
+            if (canFallbackDirect && isProxyConnectFailure(cause)) {
+                val ioe = (cause as? IOException) ?: IOException(cause.message ?: cause.javaClass.simpleName, cause)
+                runCatching { selector?.connectFailed(uri, httpProxy!!.address(), ioe) }
+                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(1L)
+                try {
+                    sendOnce(directHttp, req, remainingMs, job)
+                } catch (_: TimeoutException) {
+                    error("MCP server '${config.name}' did not answer in time")
+                } catch (retryErr: ExecutionException) {
+                    val retryCause = retryErr.cause ?: retryErr
+                    error("MCP server '${config.name}' cannot be reached: ${retryCause.message ?: retryCause.javaClass.simpleName}")
+                }
+            } else {
                 error("MCP server '${config.name}' cannot be reached: ${cause.message ?: cause.javaClass.simpleName}")
             }
         }
@@ -315,6 +346,33 @@ class DesktopLocalMcpManager(
         val payload = extractSseOrJson(resp.body())
         val parsed = json.parseToJsonElement(payload).jsonObject
         return parsed to nextSid
+    }
+
+    private fun sendOnce(
+        client: HttpClient,
+        req: HttpRequest,
+        timeoutMs: Long,
+        job: DesktopLocalJobs.Job,
+    ): HttpResponse<String> {
+        val pending = client.sendAsync(req, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
+        return job.during({ pending.cancel(true) }) {
+            try {
+                pending.get(timeoutMs, TimeUnit.MILLISECONDS)
+            } catch (e: TimeoutException) {
+                pending.cancel(true)
+                throw e
+            }
+        }
+    }
+
+    private fun isProxyConnectFailure(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        val seen = HashSet<Throwable>(4)
+        while (cur != null && seen.add(cur)) {
+            if (cur is ConnectException || cur is NoRouteToHostException || cur is UnresolvedAddressException) return true
+            cur = cur.cause
+        }
+        return false
     }
 
     private fun extractSseOrJson(text: String): String {
