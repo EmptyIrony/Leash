@@ -98,4 +98,60 @@ class AttachmentMapperTest {
         assertEquals("/config/Downloads", AttachmentMapper.compactFolderLabel("/config/Downloads/Village_man", "/Users/tester", "darwin"))
         assertEquals("~\\Desktop", AttachmentMapper.compactFolderLabel("C:\\Users\\Tester\\Desktop\\a.txt", "C:\\Users\\tester", "win32"))
     }
+
+    @Test fun strictSameComputerBridgeRequiresMatchingKnownPlatformAndHost() {
+        // same name, case differences, and .local normalization
+        assertTrue(AttachmentMapper.isSameComputerBridge(nativeWin()))
+        assertTrue(AttachmentMapper.isSameComputerBridge(nativeWin(bridgeHostname = "desktop-1.local", bridgePlatform = "WIN32")))
+        assertTrue(AttachmentMapper.isSameComputerBridge(nativeWin().copy(localHostname = "DESKTOP-1.local", bridgeHostname = "desktop-1")))
+        assertTrue(AttachmentMapper.isSameComputerBridge(nativeMac(bridgeHostname = "DEV-MAC.local")))
+        assertTrue(AttachmentMapper.isSameComputerBridge(nativeWin().copy(bridgeHome = "c:/users/tester/")))
+        assertTrue(AttachmentMapper.isSameComputerBridge(nativeWin().copy(bridgeHome = null)))
+
+        // other platform with the same host name
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgePlatform = "darwin")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeMac().copy(bridgePlatform = "win32")))
+
+        // WSL or Linux container on Windows / Mac (platform linux) is not the same computer
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgePlatform = "linux")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(ccMac(bridgePlatform = "linux")))
+
+        // Linux container on a Linux host with the same hostname has a different home (/config)
+        val linuxContainer = HostContext(
+            localHome = "/home/tester", localHostname = "dev-box", localPlatform = "linux",
+            bridgeHome = "/config", bridgeHostname = "dev-box", bridgePlatform = "linux",
+            agentId = "agy", agentHome = "/config",
+        )
+        assertFalse(AttachmentMapper.isSameComputerBridge(linuxContainer))
+        assertTrue(AttachmentMapper.isSameComputerBridge(linuxContainer.copy(bridgeHome = "/home/tester")))
+
+        // different host name or contradicting home
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgeHostname = "other-pc")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin().copy(bridgeHome = "C:\\Users\\other")))
+
+        // missing / unknown values always return false (unlike isLocalBridge)
+        val preReady = nativeWin().copy(bridgeHome = null, bridgeHostname = null, bridgePlatform = null, agentHome = null)
+        assertTrue(AttachmentMapper.isLocalBridge(preReady))
+        assertFalse(AttachmentMapper.isSameComputerBridge(preReady))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgeHostname = null)))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgeHostname = "  ")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgeHostname = ".local")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgePlatform = null)))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin(bridgePlatform = " ")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin().copy(localHostname = null)))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin().copy(localHostname = ".local")))
+        assertFalse(AttachmentMapper.isSameComputerBridge(nativeWin().copy(localPlatform = "")))
+    }
+
+    @Test fun knownContainerizedCCOnlyMatchesReportedConfigHome() {
+        assertTrue(AttachmentMapper.isKnownContainerizedCC(ccMac(agentHome = "/config")))
+        assertTrue(AttachmentMapper.isKnownContainerizedCC(ccMac(agentHome = "/config/sub")))
+        assertFalse(AttachmentMapper.isKnownContainerizedCC(ccMac(agentHome = "/config2")))
+        assertFalse(AttachmentMapper.isKnownContainerizedCC(ccMac(agentHome = "/Users/tester")))
+        assertFalse(AttachmentMapper.isKnownContainerizedCC(nativeWin(agentHome = "C:\\Users\\tester").copy(agentId = "claude")))
+        // unknown home must NOT trigger the claude fallback
+        assertTrue(AttachmentMapper.isContainerizedCC(ccMac(agentHome = null)))
+        assertFalse(AttachmentMapper.isKnownContainerizedCC(ccMac(agentHome = null)))
+        assertFalse(AttachmentMapper.isKnownContainerizedCC(ccMac(agentHome = "")))
+    }
 }

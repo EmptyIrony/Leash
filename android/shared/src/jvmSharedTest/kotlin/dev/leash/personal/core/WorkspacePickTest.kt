@@ -113,4 +113,40 @@ class WorkspacePickTest {
         assertNull(state.fileSession("/Users/me/w.html", "cloud"))
         assertNull(state.fileSession("/Users/me/w.html", null))
     }
+
+    @Test fun initialPeerSkipsLocalWhenBridgeIsThisComputer() {
+        val local = peer("this-pc")
+        val other = peer("other-pc")
+        assertEquals("this-pc", WorkspacePick.initialPeerId(localEnabled = true, localPeerId = "this-pc", peers = listOf(local), bridgeIsThisComputer = false))
+        assertNull(WorkspacePick.initialPeerId(localEnabled = true, localPeerId = "this-pc", peers = listOf(local), bridgeIsThisComputer = true))
+        assertNull(WorkspacePick.initialPeerId(localEnabled = true, localPeerId = "this-pc", peers = listOf(local, other), bridgeIsThisComputer = true))
+        assertNull(WorkspacePick.initialPeerId(localEnabled = false, localPeerId = "this-pc", peers = listOf(local), bridgeIsThisComputer = false))
+        assertNull(WorkspacePick.initialPeerId(localEnabled = true, localPeerId = "this-pc", peers = listOf(peer("this-pc", online = false)), bridgeIsThisComputer = false))
+    }
+
+    @Test fun omittingLocalPeerDropsPreselectedChoiceAndLeavesOtherPeers() {
+        val local = peer("this-pc")
+        val other = peer("other-pc")
+
+        // Case 2: same computer alone -> local peer falls to null and no choices remain
+        val alone = WorkspacePick.of("this-pc", listOf(local), last = local, omitPeerId = "this-pc")
+        assertNull(alone.id)
+        assertNull(alone.peer)
+        assertFalse(alone.blocked)
+        assertNull(alone.ref("C:\\x", emptySet(), emptySet()))
+        assertEquals(emptyList<String>(), alone.choices(listOf(local), omitPeerId = "this-pc").map { it.peerId })
+
+        // Case 3: same computer with another peer -> local peer falls to null, other peer stays offered
+        val withOther = WorkspacePick.of("this-pc", listOf(local, other), last = local, omitPeerId = "this-pc")
+        assertNull(withOther.id)
+        assertEquals(listOf("other-pc"), withOther.choices(listOf(local, other), omitPeerId = "this-pc").map { it.peerId })
+
+        // Choosing the other peer still works and stays blocked if it goes offline
+        val pickedOther = WorkspacePick.of("other-pc", listOf(local, other), last = null, omitPeerId = "this-pc")
+        assertEquals("other-pc", pickedOther.id)
+        assertFalse(pickedOther.blocked)
+        val otherAway = WorkspacePick.of("other-pc", listOf(local), last = other, omitPeerId = "this-pc")
+        assertTrue(otherAway.blocked)
+        assertEquals(listOf("other-pc"), otherAway.choices(listOf(local), omitPeerId = "this-pc").map { it.peerId })
+    }
 }

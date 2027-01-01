@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.AppState
 import dev.leash.personal.core.WorkspacePick
 import dev.leash.personal.core.createProject
 import dev.leash.personal.core.permits
@@ -44,6 +45,7 @@ import dev.leash.personal.core.protocol.ProjectTint
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import dev.leash.personal.core.updateProject
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.isBridgeThisComputer
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.newsession_cancel
 import dev.leash.personal.desktop.res.proj_form_agent
@@ -124,17 +126,33 @@ internal fun DesktopNewProjectSheet(
     val c = Leash.colors
 
     val agents = state.agents
-    val onlinePeers = remember(state.workspacePeers) { state.workspacePeers.filter { it.online } }
     val chooseFolderTitle = stringResource(Res.string.ws_choose_folder)
+    val localPeerId = wsState.config.peerId
+    val bridgeTarget = Triple(state.host, state.port, state.useDemo)
+
+    fun defaultAgent(st: AppState): String =
+        st.agents.firstOrNull { st.isReady(it.id) }?.id ?: st.agents.firstOrNull()?.id ?: "claude"
 
     var name by remember { mutableStateOf("") }
     var tint by remember { mutableStateOf(ProjectTint.Indigo) }
-    var agent by remember { mutableStateOf("") }
-    var selectedPeerId by remember { mutableStateOf<String?>(null) }
+    var agent by remember { mutableStateOf(defaultAgent(state)) }
+    val bridgeIsThisComputer = remember(state.bridgeHome, state.bridgeHostname, state.bridgePlatform, agent, state.agents) {
+        isBridgeThisComputer(state, agent)
+    }
+    val omitPeerId = if (bridgeIsThisComputer) localPeerId else null
+    var selectedPeerId by remember(bridgeTarget) {
+        mutableStateOf(
+            WorkspacePick.initialPeerId(wsState.config.enabled, localPeerId, state.workspacePeers, bridgeIsThisComputer),
+        )
+    }
+    var lastPeer by remember(bridgeTarget) { mutableStateOf<WorkspacePeerSummary?>(null) }
+    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer, omitPeerId) {
+        WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer, omitPeerId)
+    }
+    val effectiveSelectedPeerId = pick.id
     // What the user switched off, per computer: a fresh announcement of the same one must not switch it on again.
-    var mcpOff by remember(selectedPeerId, visible) { mutableStateOf(emptySet<String>()) }
-    var skillsOff by remember(selectedPeerId, visible) { mutableStateOf(emptySet<String>()) }
-    var lastPeer by remember { mutableStateOf<WorkspacePeerSummary?>(null) }
+    var mcpOff by remember(effectiveSelectedPeerId, visible) { mutableStateOf(emptySet<String>()) }
+    var skillsOff by remember(effectiveSelectedPeerId, visible) { mutableStateOf(emptySet<String>()) }
     var folder by remember { mutableStateOf("") }
     var goal by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
@@ -142,11 +160,16 @@ internal fun DesktopNewProjectSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var broadAsk by remember { mutableStateOf<BroadFolderAsk?>(null) }
 
-    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer) { WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer) }
+    LaunchedEffect(omitPeerId) {
+        if (omitPeerId != null) {
+            if (selectedPeerId == omitPeerId) selectedPeerId = null
+            if (lastPeer?.peerId == omitPeerId) lastPeer = null
+        }
+    }
     LaunchedEffect(pick) { if (pick.online) lastPeer = pick.peer }
     val activePeer = pick.peer
-    val peerChoices = pick.choices(state.workspacePeers)
-    val isThisPc = activePeer?.peerId == wsState.config.peerId
+    val peerChoices = pick.choices(state.workspacePeers, omitPeerId)
+    val isThisPc = activePeer?.peerId == localPeerId
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -155,15 +178,23 @@ internal fun DesktopNewProjectSheet(
             notes = ""
             error = null
             busy = false
-            val taken = state.projectsBoard?.projects?.map { it.tint }?.toSet().orEmpty()
+            val st = shell.model.state.value
+            val taken = st.projectsBoard?.projects?.map { it.tint }?.toSet().orEmpty()
             tint = ProjectTint.entries.firstOrNull { it !in taken } ?: ProjectTint.Indigo
-            agent = agents.firstOrNull { state.isReady(it.id) }?.id ?: agents.firstOrNull()?.id ?: "claude"
+            val nextAgent = defaultAgent(st)
+            agent = nextAgent
             val localCfg = wsState.config
-            selectedPeerId = if (localCfg.enabled && onlinePeers.any { it.peerId == localCfg.peerId }) localCfg.peerId else null
+            selectedPeerId = WorkspacePick.initialPeerId(
+                localEnabled = localCfg.enabled,
+                localPeerId = localCfg.peerId,
+                peers = st.workspacePeers,
+                bridgeIsThisComputer = isBridgeThisComputer(st, nextAgent),
+            )
+            lastPeer = null
         }
     }
 
-    LaunchedEffect(selectedPeerId, visible) {
+    LaunchedEffect(effectiveSelectedPeerId, visible) {
         if (!visible) return@LaunchedEffect
         val peer = activePeer ?: return@LaunchedEffect
         // With nothing to go by the field stays empty: which folder agents get on a desktop is the user's choice.
@@ -172,12 +203,12 @@ internal fun DesktopNewProjectSheet(
     }
 
     // On the bridge's computer each agent has a home and folders of its own.
-    LaunchedEffect(selectedPeerId, visible, agent) {
-        if (!visible || selectedPeerId != null) return@LaunchedEffect
+    LaunchedEffect(effectiveSelectedPeerId, visible, agent) {
+        if (!visible || effectiveSelectedPeerId != null) return@LaunchedEffect
         folder = state.recentFolders(agent).firstOrNull() ?: state.home(agent).orEmpty()
     }
 
-    val canCreate = name.trim().isNotEmpty() && state.isReady(agent) && (selectedPeerId == null || folder.trim().isNotEmpty()) && !busy && !pick.blocked
+    val canCreate = name.trim().isNotEmpty() && state.isReady(agent) && (effectiveSelectedPeerId == null || folder.trim().isNotEmpty()) && !busy && !pick.blocked
 
     fun create(agreed: Boolean = false) {
         val trimmedFolder = folder.trim()
@@ -265,15 +296,16 @@ internal fun DesktopNewProjectSheet(
             if (peerChoices.isNotEmpty()) {
                 DesktopNewSessionWorkspacePicker(
                     peers = peerChoices,
-                    localPeerId = wsState.config.peerId,
+                    localPeerId = localPeerId,
                     bridgeHostname = state.bridgeHostname,
-                    selectedPeerId = selectedPeerId,
+                    selectedPeerId = effectiveSelectedPeerId,
                     onSelectPeer = { selectedPeerId = it },
                     selectedMcpIds = pick.mcpServers.mapTo(HashSet()) { it.id } - mcpOff,
                     onToggleMcp = { id -> mcpOff = if (id in mcpOff) mcpOff - id else mcpOff + id },
                     selectedSkillNames = activePeer?.skills.orEmpty().mapTo(HashSet()) { it.name } - skillsOff,
                     onToggleSkill = { sk -> skillsOff = if (sk in skillsOff) skillsOff - sk else skillsOff + sk },
                     onOpenSettings = { shell.openSettings() },
+                    bridgeIsThisComputer = bridgeIsThisComputer,
                 )
                 if (pick.blocked) SheetBanner(stringResource(Res.string.ws_peer_offline, activePeer?.name.orEmpty()), Icons.Outlined.ErrorOutline, c.attention)
             }

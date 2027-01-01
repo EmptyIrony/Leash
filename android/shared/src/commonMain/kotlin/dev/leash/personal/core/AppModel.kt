@@ -163,6 +163,7 @@ class AppModel(
                 pending = emptyMap(), running = emptySet(), lastAttention = null, agents = emptyList(), quotas = emptyMap(), quotaErrors = emptyMap(),
                 usageSupported = false, usageReports = emptyMap(), usageLoading = false, usageError = null, quotaBudgetDrafts = emptyMap(),
                 teamSupported = false, teamBoard = null, teamBoardError = null,
+                workspacePeers = emptyList(),
                 openRequest = null,
             )
         }

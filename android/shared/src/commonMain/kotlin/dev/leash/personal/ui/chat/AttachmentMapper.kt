@@ -40,12 +40,42 @@ object AttachmentMapper {
         return !(remote != null && local != null && remote != local)
     }
 
+    /**
+     * Strict test that the bridge runs on this very computer: both platform and host name are known and equal
+     * (after host-name normalization), and a known bridge home does not contradict this user's home. Unknown values
+     * (not connected yet, missing host name or platform) return false. A bridge in WSL or a Linux container on a
+     * Windows or Mac PC reports platform `"linux"` and returns false.
+     */
+    fun isSameComputerBridge(ctx: HostContext): Boolean {
+        val localPlatform = ctx.localPlatform.trim()
+        val bridgePlatform = ctx.bridgePlatform?.trim().orEmpty()
+        if (localPlatform.isEmpty() || bridgePlatform.isEmpty()) return false
+        if (!bridgePlatform.equals(localPlatform, ignoreCase = true)) return false
+        val local = normalizeHost(ctx.localHostname) ?: return false
+        val remote = normalizeHost(ctx.bridgeHostname) ?: return false
+        if (local != remote) return false
+        val bridgeHome = ctx.bridgeHome?.trim().orEmpty()
+        val localHome = ctx.localHome.trim()
+        if (bridgeHome.isNotEmpty() && localHome.isNotEmpty()) {
+            val win = isWindows(localPlatform.lowercase())
+            val b = stripTrailingSeparator(bridgeHome, win)
+            val l = stripTrailingSeparator(localHome, win)
+            if (!samePath(b, l, win) && suffixUnder(b, l, win) == null) return false
+        }
+        return true
+    }
+
+    /** True when the agent's reported home is known to be under `/config` (containerized Claude Code), without the unknown-home fallback. */
+    fun isKnownContainerizedCC(ctx: HostContext): Boolean = isConfigHome(ctx.agentHome)
+
     /** True when the agent is containerized Claude Code (its home under `/config`). */
     fun isContainerizedCC(ctx: HostContext): Boolean {
         val h = ctx.agentHome
-        if (!h.isNullOrEmpty()) return h == "/config" || h.startsWith("/config/")
+        if (!h.isNullOrEmpty()) return isConfigHome(h)
         return ctx.agentId == "claude"
     }
+
+    private fun isConfigHome(home: String?): Boolean = !home.isNullOrEmpty() && (home == "/config" || home.startsWith("/config/"))
 
     /** The path [ctx]'s agent opens [localPath] at, or null when the bytes must be uploaded. */
     fun mapToAgentPath(localPath: String, isDirectory: Boolean, ctx: HostContext): MappedPath? {

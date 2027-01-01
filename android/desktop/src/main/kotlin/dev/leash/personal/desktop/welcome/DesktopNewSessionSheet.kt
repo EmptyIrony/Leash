@@ -53,6 +53,7 @@ import dev.leash.personal.core.permits
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
 import dev.leash.personal.core.toProblem
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.isBridgeThisComputer
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.newsession_agent
 import dev.leash.personal.desktop.res.newsession_browse
@@ -142,23 +143,36 @@ private fun NewSessionContent(
     val chooseFolderTitle = stringResource(Res.string.ws_choose_folder)
 
     val localPeerId = localWs.config.peerId
-    val onlinePeers = remember(state.workspacePeers) { state.workspacePeers.filter { it.online } }
-    var selectedPeerId by remember {
+    val agentIds = if (state.agents.isEmpty()) listOf("agy") else state.agents.map { it.id }
+    var agent by remember { mutableStateOf(state.lastNewAgent.takeIf { it in agentIds } ?: agentIds.first()) }
+    val bridgeIsThisComputer = remember(state.bridgeHome, state.bridgeHostname, state.bridgePlatform, agent, state.agents) {
+        isBridgeThisComputer(state, agent)
+    }
+    val omitPeerId = if (bridgeIsThisComputer) localPeerId else null
+    val bridgeTarget = Triple(state.host, state.port, state.useDemo)
+    var selectedPeerId by remember(bridgeTarget) {
         mutableStateOf(
-            if (localWs.config.enabled && onlinePeers.any { it.peerId == localPeerId }) localPeerId else null,
+            WorkspacePick.initialPeerId(localWs.config.enabled, localPeerId, state.workspacePeers, bridgeIsThisComputer),
         )
     }
-    var lastPeer by remember { mutableStateOf<WorkspacePeerSummary?>(null) }
-    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer) { WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer) }
+    var lastPeer by remember(bridgeTarget) { mutableStateOf<WorkspacePeerSummary?>(null) }
+    val pick = remember(selectedPeerId, state.workspacePeers, lastPeer, omitPeerId) {
+        WorkspacePick.of(selectedPeerId, state.workspacePeers, lastPeer, omitPeerId)
+    }
+    val effectiveSelectedPeerId = pick.id
+    LaunchedEffect(omitPeerId) {
+        if (omitPeerId != null) {
+            if (selectedPeerId == omitPeerId) selectedPeerId = null
+            if (lastPeer?.peerId == omitPeerId) lastPeer = null
+        }
+    }
     LaunchedEffect(pick) { if (pick.online) lastPeer = pick.peer }
     val activePeer = pick.peer
     val isLocalThisComputer = activePeer?.peerId == localPeerId
     // What the user switched off, per computer: a fresh announcement of the same one must not switch it on again.
-    var mcpOff by remember(selectedPeerId) { mutableStateOf(emptySet<String>()) }
-    var skillsOff by remember(selectedPeerId) { mutableStateOf(emptySet<String>()) }
+    var mcpOff by remember(effectiveSelectedPeerId) { mutableStateOf(emptySet<String>()) }
+    var skillsOff by remember(effectiveSelectedPeerId) { mutableStateOf(emptySet<String>()) }
 
-    val agentIds = if (state.agents.isEmpty()) listOf("agy") else state.agents.map { it.id }
-    var agent by remember { mutableStateOf(state.lastNewAgent.takeIf { it in agentIds } ?: agentIds.first()) }
     var folderPath by remember { mutableStateOf("") }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf<String?>(null) }
@@ -167,7 +181,7 @@ private fun NewSessionContent(
     val listFocus = remember { FocusRequester() }
     var fieldFocused by remember { mutableStateOf(false) }
 
-    val peerChoices = pick.choices(state.workspacePeers)
+    val peerChoices = pick.choices(state.workspacePeers, omitPeerId)
     val recent = remember(state.sessions, agent, activePeer) {
         if (activePeer != null) {
             (state.recentLocalFolders(activePeer.peerId) + activePeer.roots).distinct()
@@ -256,7 +270,7 @@ private fun NewSessionContent(
         }
     }
 
-    LaunchedEffect(agent, selectedPeerId) {
+    LaunchedEffect(agent, effectiveSelectedPeerId) {
         resetFolder(model.state.value, agent)
         runCatching { if (recent.isEmpty()) fieldFocus.requestFocus() else listFocus.requestFocus() }
     }
@@ -309,13 +323,14 @@ private fun NewSessionContent(
                     peers = peerChoices,
                     localPeerId = localPeerId,
                     bridgeHostname = state.bridgeHostname,
-                    selectedPeerId = selectedPeerId,
+                    selectedPeerId = effectiveSelectedPeerId,
                     onSelectPeer = { selectedPeerId = it },
                     selectedMcpIds = pick.mcpServers.mapTo(HashSet()) { it.id } - mcpOff,
                     onToggleMcp = { id -> mcpOff = if (id in mcpOff) mcpOff - id else mcpOff + id },
                     selectedSkillNames = activePeer?.skills.orEmpty().mapTo(HashSet()) { it.name } - skillsOff,
                     onToggleSkill = { name -> skillsOff = if (name in skillsOff) skillsOff - name else skillsOff + name },
                     onOpenSettings = { shell.openSettings() },
+                    bridgeIsThisComputer = bridgeIsThisComputer,
                 )
                 AnimatedVisibility(pick.blocked) {
                     SheetBanner(stringResource(Res.string.ws_peer_offline, activePeer?.name.orEmpty()), LeashIcons.warning, c.attention)

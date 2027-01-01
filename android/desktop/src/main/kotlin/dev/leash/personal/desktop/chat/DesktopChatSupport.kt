@@ -155,6 +155,16 @@ fun hostContext(state: dev.leash.personal.core.AppState, agent: String) = Attach
     agentHome = state.agent(agent)?.home,
 )
 
+/**
+ * Whether [state]'s bridge runs natively on this computer for [agent]: then this computer's local workspace peer
+ * duplicates the bridge and is omitted from the location switcher. Containerized Claude Code (known `/config` home)
+ * cannot see the whole computer, so the choice stays for it.
+ */
+internal fun isBridgeThisComputer(state: dev.leash.personal.core.AppState, agent: String): Boolean {
+    val ctx = hostContext(state, agent)
+    return AttachmentMapper.isSameComputerBridge(ctx) && !AttachmentMapper.isKnownContainerizedCC(ctx)
+}
+
 /** The bridge's name for this OS ("win32" on Windows), so a bridge here compares equal. */
 val localPlatform: String = System.getProperty("os.name").orEmpty().lowercase().let {
     when {
@@ -164,7 +174,7 @@ val localPlatform: String = System.getProperty("os.name").orEmpty().lowercase().
     }
 }
 
-private val localHostname: String? by lazy {
+internal val localHostname: String? by lazy {
     System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()
 }
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.protocol.WorkspacePeerPlatform
 import dev.leash.personal.core.protocol.WorkspacePeerSummary
+import dev.leash.personal.desktop.chat.localPlatform
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.ws_caps_configure
 import dev.leash.personal.desktop.res.ws_caps_mcp
@@ -76,6 +77,7 @@ internal fun DesktopNewSessionWorkspacePicker(
     selectedSkillNames: Set<String>,
     onToggleSkill: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    bridgeIsThisComputer: Boolean = false,
 ) {
     val c = Leash.colors
     var expanded by remember { mutableStateOf(false) }
@@ -97,9 +99,13 @@ internal fun DesktopNewSessionWorkspacePicker(
                 )
             }
             LocationPill(
-                title = stringResource(Res.string.ws_location_cloud),
+                title = stringResource(if (bridgeIsThisComputer) Res.string.ws_location_this_computer else Res.string.ws_location_cloud),
                 subtitle = bridgeHostname ?: stringResource(Res.string.ws_location_bridge),
-                icon = Icons.Outlined.Cloud,
+                icon = if (bridgeIsThisComputer) {
+                    if (localPlatform == "darwin") Icons.Outlined.LaptopMac else Icons.Outlined.Computer
+                } else {
+                    Icons.Outlined.Cloud
+                },
                 offline = false,
                 selected = selectedPeerId == null,
                 onClick = { onSelectPeer(null) },
