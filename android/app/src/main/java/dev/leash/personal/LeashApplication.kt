@@ -22,6 +22,7 @@ import dev.leash.personal.core.OkHttpTransport
 import dev.leash.personal.notify.BackgroundController
 import dev.leash.personal.notify.LeashNotifier
 import dev.leash.personal.ui.chat.TranscriptPlaces
+import dev.leash.personal.ui.chat.UnsentAttachments
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,7 @@ class LeashApplication : Application() {
 
     /** Where the conversations left last were scrolled to. */
     val transcriptPlaces = TranscriptPlaces()
+    val unsentAttachments by lazy { UnsentAttachments(appScope, model.state) { it == model.visibleSessionId } }
 
     val hooks = AndroidHooks(this)
     val notifier by lazy { LeashNotifier(this) }

@@ -47,7 +47,6 @@ import dev.leash.personal.core.Clock
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.Haptic
-import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.Problem
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.team.TeamController
@@ -85,6 +84,7 @@ fun ChatScreen(
     model: AppModel,
     sessionId: String,
     places: TranscriptPlaces,
+    unsent: UnsentAttachments,
     onBack: () -> Unit,
     onOpenSubagent: (root: String, child: String) -> Unit,
     onBrowseFiles: (agent: String, cwd: String) -> Unit,
@@ -169,8 +169,8 @@ fun ChatScreen(
     }
     LaunchedEffect(draft.text.isEmpty()) { if (draft.text.isEmpty()) model.setDraft("", sessionId) }
 
-    var images by remember(sessionId) { mutableStateOf<List<ByteArray>>(emptyList()) }
-    var files by remember(sessionId) { mutableStateOf<List<PendingFile>>(emptyList()) }
+    val images = unsent[sessionId].images
+    val files = unsent[sessionId].files
     val asksSideQuestions = state.asksSideQuestions(agent)
     val kind = ComposerLogic.kind(draft.text, asksSideQuestions)
     val hasAttachments = images.isNotEmpty() || files.isNotEmpty()
@@ -207,18 +207,18 @@ fun ChatScreen(
     val tooLargeText = { names: List<String> -> appContext.getString(R.string.files_too_large, FileLimits.MAX_UPLOAD_TEXT, names.joinToString(", ")) }
     val unreadableText = { names: List<String> -> appContext.getString(R.string.files_unreadable, names.joinToString(", ")) }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AttachmentPolicy.MAX_PHOTOS)) { uris ->
-        scope.launch {
+        unsent.scope.launch {
             val added = mutableListOf<ByteArray>()
             var failed = 0
-            for (u in uris.take(AttachmentPolicy.room(images.size, uris.size))) AttachmentLoading.photo(appContext, u)?.let { added += it } ?: run { failed++ }
-            if (added.isNotEmpty()) { images = images + added; buzz(Haptic.Selection) }
+            for (u in uris.take(AttachmentPolicy.room(unsent[sessionId].images.size, uris.size))) AttachmentLoading.photo(appContext, u)?.let { added += it } ?: run { failed++ }
+            if (added.isNotEmpty()) { unsent.add(sessionId, images = added); buzz(Haptic.Selection) }
             if (failed > 0) { store.composerError = Problem(appContext.getString(R.string.photo_unreadable)); buzz(Haptic.Error) }
         }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) scope.launch {
+        if (uris.isNotEmpty()) unsent.scope.launch {
             val r = AttachmentLoading.files(appContext, uris)
-            if (r.files.isNotEmpty()) { files = files + r.files; buzz(Haptic.Selection) }
+            if (r.files.isNotEmpty()) { unsent.add(sessionId, files = r.files); buzz(Haptic.Selection) }
             if (r.tooLarge.isNotEmpty()) { store.composerError = Problem(tooLargeText(r.tooLarge)); buzz(Haptic.Error) }
             else if (r.unreadable.isNotEmpty()) { store.composerError = Problem(unreadableText(r.unreadable)); buzz(Haptic.Error) }
         }
@@ -231,8 +231,7 @@ fun ChatScreen(
             draft = TextFieldValue(t, TextRange(t.length))
             model.setDraft(t, sessionId)   // its only copy now
         }
-        images = back.images + images
-        files = back.files + files
+        unsent.putBack(sessionId, back.images, back.files)
     }
     fun clearComposerError() { store.composerError = null }
 
@@ -249,8 +248,7 @@ fun ChatScreen(
         clearComposerError()
         model.send(store, draft.text.trim(), images, files, steer = steer && running)
         draft = TextFieldValue("")
-        images = emptyList()
-        files = emptyList()
+        unsent.clear(sessionId)
         follower.pinToEnd()
         launchTick++
         buzz(Haptic.Light)
@@ -417,9 +415,9 @@ fun ChatScreen(
                     ),
                     focusRequester = focusRequester, launchTick = launchTick, settleTick = settleTick,
                     onFocusChanged = { composerFocused = it },
-                    onRemoveImage = { i -> images = images.filterIndexed { j, _ -> j != i } },
+                    onRemoveImage = { i -> unsent.removeImage(sessionId, i) },
                     onRemoveFile = { f ->
-                        files = files.filter { it.id != f.id }
+                        unsent.removeFile(sessionId, f)
                         // what was wrong may have been that file
                         clearComposerError()
                     },

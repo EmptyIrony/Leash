@@ -60,6 +60,7 @@ import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.ui.chat.ChatScreen
 import dev.leash.personal.ui.chat.SubagentScreen
 import dev.leash.personal.ui.chat.TranscriptPlaces
+import dev.leash.personal.ui.chat.UnsentAttachments
 import dev.leash.personal.ui.files.ProjectFolderScreen
 import dev.leash.personal.ui.list.FolderSessionsScreen
 import dev.leash.personal.ui.list.ParallelRaceScreen
@@ -95,7 +96,7 @@ private fun enc(s: String) = Uri.encode(s)
 
 /** The screens and the way between them: list, folder, conversation, subagent, new conversation and its folder browser, project files, settings, scanner. */
 @Composable
-fun LeashRoot(model: AppModel, places: TranscriptPlaces) {
+fun LeashRoot(model: AppModel, places: TranscriptPlaces, unsent: UnsentAttachments) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
     val state by model.state.collectAsStateWithLifecycle()
@@ -244,7 +245,7 @@ fun LeashRoot(model: AppModel, places: TranscriptPlaces) {
                 }
                 composable("chat/{id}") { e ->
                     ChatScreen(
-                        model, e.arg("id"), places, onBack = { nav.popBackStack() },
+                        model, e.arg("id"), places, unsent, onBack = { nav.popBackStack() },
                         onOpenSubagent = { root, child -> nav.navigate("subagent/" + enc(root) + "/" + enc(child)) },
                         onBrowseFiles = { agent, cwd -> nav.navigate("project/" + enc(agent) + "/" + enc(cwd)) },
                         onOpenChat = { nav.openChat(it) },
