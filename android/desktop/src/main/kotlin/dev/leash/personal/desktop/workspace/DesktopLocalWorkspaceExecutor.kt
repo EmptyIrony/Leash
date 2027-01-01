@@ -51,7 +51,8 @@ class DesktopLocalWorkspaceExecutor(
     private val json = Json { ignoreUnknownKeys = true }
     private val worktrees = DesktopLocalWorktree(worktreesBase, commands::runningIn)
     private val jobs = DesktopLocalJobs()
-    private val pathLocks = ConcurrentHashMap<Path, Any>()
+    /** A path always gets the same one; two paths that share one only wait for each other. */
+    private val pathLocks = List(64) { Any() }
 
     private companion object {
         const val MAX_EDIT_BYTES = 16L * 1024 * 1024
@@ -202,8 +203,7 @@ class DesktopLocalWorkspaceExecutor(
 
     private fun <T> withPathLock(path: Path, block: () -> T): T {
         val key = path.toAbsolutePath().normalize()
-        val monitor = pathLocks.computeIfAbsent(key) { Any() }
-        return synchronized(monitor) { block() }
+        return synchronized(pathLocks[Math.floorMod(key.hashCode(), pathLocks.size)]) { block() }
     }
 
     private fun atomicWriteBytes(target: Path, bytes: ByteArray) {
