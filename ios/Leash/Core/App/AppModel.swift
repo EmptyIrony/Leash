@@ -85,6 +85,10 @@ final class AppModel {
     @ObservationIgnored var stores: [String: ChatStore] = [:]
     /// Views showing a conversation: its chat, and a subagent's transcript pushed on top of it (which hides the chat).
     @ObservationIgnored var watchers: [String: Int] = [:]
+    /// Views that need a transcript while they exist, on screen or not (AppModel+Transcripts).
+    @ObservationIgnored var transcriptHolds: [TranscriptHold.Ref] = []
+    /// How often a conversation was left so far (`ChatStore.leftAt`).
+    @ObservationIgnored var leaves = 0
     /// a conversation RootView should show (consumed there)
     var openRequest: OpenRequest?
     /// the app's scene is in the foreground (false while launched in the background for a notification action)

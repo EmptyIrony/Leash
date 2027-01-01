@@ -128,6 +128,14 @@ final class ChatStore {
     /// Conversation was opened while its agent was not ready; auto-attach once ready without faking `attached`.
     @ObservationIgnored var pendingAttach = false
     @ObservationIgnored var lastSeq = 0
+    /// It was left while `bridge/attach` was under way.
+    @ObservationIgnored var leftWhileAttaching = false
+    /// When it was last left, counted over all conversations (`AppModel.leaves`); 0: never.
+    @ObservationIgnored var leftAt = 0
+    /// The transcript was given up (`dropTranscript`) and has not been loaded again.
+    @ObservationIgnored var transcriptDropped = false
+    /// Of the subagents in a transcript given up: how long they ran was seen here and is in no replay.
+    @ObservationIgnored var subagentTimes: [String: (start: Date, end: Date?)] = [:]
     @ObservationIgnored var toolIndex: [String: ToolItem] = [:]
     @ObservationIgnored var planItem: PlanItem?
     @ObservationIgnored var markdownPlanItem: PlanItem?
@@ -197,6 +205,7 @@ final class ChatStore {
         for (cid, s) in temp.subIndex where subIndex[cid] == nil {
             subIndex[cid] = s
         }
+        restoreSubagentTimes()
         guard !toInsert.isEmpty else { return }
         entries.insert(contentsOf: toInsert, at: 0)
         cachedDisplayItems = nil
@@ -475,25 +484,5 @@ final class ChatStore {
         }
         flushRun(last: true)
         return items
-    }
-
-    /// Parses ACP `prompt_suggestions_update`'s `suggestions` array (also returned by `bridge/attach`).
-    func setPromptSuggestions(_ j: JSON?) {
-        guard let j, !j.isNull else { promptSuggestions = []; return }
-        guard let arr = j.array else { return }
-        var seen = Set<String>()
-        promptSuggestions = arr.compactMap { item in
-            guard let blocks = item["prompt"]?.array else { return nil }
-            let parts: [String] = blocks.compactMap { b in
-                switch b["type"]?.string {
-                case "text": return b["text"]?.string
-                case "resource_link": return b["name"]?.string ?? b["uri"]?.string
-                default: return nil
-                }
-            }
-            let text = parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, seen.insert(text).inserted else { return nil }
-            return text
-        }
     }
 }

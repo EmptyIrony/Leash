@@ -193,6 +193,7 @@ extension ChatView {
             // put away, also across launches
             .onAppear {
                 model.watch(store)
+                model.hold(transcriptHold, [store.sessionId])
                 #if os(macOS)
                 if macComposer.summary.isEmpty, let d = model.drafts[store.sessionId] { macComposer.draft = d }
                 #else
@@ -284,6 +285,7 @@ extension ChatView {
         newError = nil
         sendingSlow = false
         model.watch(store)
+        model.hold(transcriptHold, [store.sessionId])
     }
 
     /// Only celebrate turns that took a while (≥ 8 s) and ended normally.
@@ -414,7 +416,7 @@ extension ChatView {
                 startingNew = false
                 Haptics.impact(.medium)
                 // only if the user is still here; a late answer must not pull them out of wherever they went
-                if model.isOnScreen(here) { openSession(id) }
+                if model.isOnScreen(here) { openSession(id) } else if let unseen = model.existingStore(id) { model.leave(unseen) }
             } catch {
                 startingNew = false
                 newError = error.localizedDescription

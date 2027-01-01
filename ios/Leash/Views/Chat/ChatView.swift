@@ -39,6 +39,8 @@ struct ChatView: View {
 
     /// Following the newest output; cleared when the user scrolls up, set again at the bottom or on send.
     @State var pinned = true
+    /// Keeps the transcript also while another screen covers this one.
+    @State var transcriptHold = TranscriptHold()
     @State var scrollHelper = ScrollHelper()
     @State var userScrolling = false
     @State var lastAtEnd = true

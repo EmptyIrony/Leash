@@ -205,7 +205,14 @@ extension AppModel {
             s.attaching = false
             if s.attached { flushBufferedChunks(for: s.sessionId) }
             if s.reattachNeeded { s.reattachNeeded = false; Task { await attach(s) } }
-            else { attached(s, outbox: statuses) }
+            else {
+                attached(s, outbox: statuses)
+                // left before the answer came: that must not leave it attached (or waiting to be) with nobody there
+                if s.leftWhileAttaching {
+                    s.leftWhileAttaching = false
+                    if s.attached || s.pendingAttach, !isOnScreen(s.sessionId), !borrowed.contains(s.sessionId), !keepsLink(s) { detach(s) }
+                }
+            }
         }
         let wasRunning = s.running
         let prevEpoch = s.epoch
@@ -322,6 +329,7 @@ extension AppModel {
     /// A view showing `s` appeared: it stays attached (live updates) and counts as on screen while any such view is.
     func watch(_ s: ChatStore) {
         watchers[s.sessionId, default: 0] += 1
+        s.leftWhileAttaching = false
         if chatInView { markSeen(s.sessionId) }   // otherwise when the app comes forward (scenePhaseChanged)
     }
 
@@ -331,8 +339,14 @@ extension AppModel {
         let n = max(0, (watchers[s.sessionId] ?? 1) - 1)
         watchers[s.sessionId] = n
         guard n == 0 else { return }
+        noteLeft(s)
         withdraw(s.givenBack, s)   // no composer to take it: it stays in the transcript
         if chatInView { markSeen(s.sessionId) }   // a turn that ended while it was open was seen
+        leave(s)
+    }
+
+    /// Detaches `s` unless a view claims it in a moment, or once its waiting messages are out.
+    func leave(_ s: ChatStore) {
         Task {
             try? await Task.sleep(for: .milliseconds(600))
             guard (watchers[s.sessionId] ?? 0) == 0, !keepsLink(s) else { return }
@@ -341,13 +355,20 @@ extension AppModel {
     }
 
     func detach(_ s: ChatStore) {
-        // keep the store cached (cheap) but stop live updates for sessions we left
+        // the store stays, its transcript while it is among the last ones left (trimTranscripts), but no live updates
+        if s.leftAt == 0 { noteLeft(s) }
+        if s.attaching { s.leftWhileAttaching = true; s.reattachNeeded = false }
         s.attached = false
         s.inSync = false
         s.pendingAttach = false
         outbox.conversationLeft(s.sessionId)
         let p = DetachParams(sessionId: s.sessionId, agent: s.agent)
-        Task { _ = try? await link.call("bridge/detach", JSON(encoding: p)) }
+        Task {
+            // opened again before this ran: its attach went out first, and this would take the live updates away from it
+            guard !s.attached, !s.attaching else { return }
+            _ = try? await link.call("bridge/detach", JSON(encoding: p))
+        }
+        trimTranscripts()
     }
 
     /// `phoneUse`: the agent of this conversation can operate this iPhone (PhoneUse.swift); decided here, for good.

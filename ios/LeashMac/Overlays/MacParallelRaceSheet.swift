@@ -19,6 +19,7 @@ struct MacParallelRaceSheet: View {
     @State private var promptBuffer = ComposerTextBuffer()
     @State private var lanes: [RaceLane] = []
     @State private var nextRank = 1
+    @State private var transcriptHold = TranscriptHold()
     @State private var showWorkspacePopover = false
     @State private var showRemoteBrowser = false
 
@@ -92,6 +93,11 @@ struct MacParallelRaceSheet: View {
                 canonicalWorkspace = MacWorkspaceMapper.canonicalize(initialWorkspace, agent: nil, model: model).canonicalPath
                 selectedAgents = Array(readyAgents.prefix(3).map(\.id))
             }
+        }
+        // they run on, but nobody looks: one that is adopted is on screen by then
+        .onDisappear {
+            model.release(transcriptHold)
+            for lane in lanes { if let sid = lane.sessionId, let store = model.existingStore(sid) { model.leave(store) } }
         }
         .onChange(of: model.agents.map(\.state)) { _, _ in if !isRacing && selectedAgents.isEmpty { selectedAgents = Array(readyAgents.prefix(3).map(\.id)) } }
         .sheet(isPresented: $showRemoteBrowser) {
@@ -287,6 +293,7 @@ struct MacParallelRaceSheet: View {
     }
 
     @MainActor private func launchLane(agentId: String, workspace: String, promptText: String) async {
+        let hold = transcriptHold
         switch MacWorkspaceMapper.resolve(workspace, for: agentId, in: model) {
         case .unmountedInCC(let mac): markLaneFailed(agentId, message: String(localized: "Folder \(mac) is not mounted inside Claude Code."))
         case .mapped(let cwd, _):
@@ -294,7 +301,9 @@ struct MacParallelRaceSheet: View {
                 let sid = try await model.newSession(cwd: cwd, agent: agentId)
                 let store = model.store(for: sid)
                 if let idx = lanes.firstIndex(where: { $0.id == agentId }) { lanes[idx].sessionId = sid; lanes[idx].status = .running; lanes[idx].startedAt = Date() }
+                if !hold.isOver { model.hold(hold, hold.sessionIds.union([sid])) }
                 model.send(store, text: promptText, images: [])
+                if hold.isOver { model.leave(store) }   // the sheet was closed before this one had started
             } catch { markLaneFailed(agentId, message: error.localizedDescription) }
         }
     }
