@@ -99,6 +99,20 @@ tasks.register<JavaExec>("renderScreens") {
     argumentProviders.add(CommandLineArgumentProvider { listOf(out.get().asFile.absolutePath, only.get()) })
 }
 
+// A real window off the screen that is used for minutes, to see what the app keeps and what it spends (src/test/.../soak):
+// `:desktop:soak --args="leaks 20"` or `--args="cpu"`, into build/soak.
+tasks.register<JavaExec>("soak") {
+    group = "verification"
+    description = "Measures memory over repeated use (leaks) or CPU and frames per state (cpu)."
+    val test = sourceSets["test"]
+    dependsOn(test.classesTaskName)
+    classpath = test.runtimeClasspath
+    mainClass.set("dev.leash.personal.desktop.soak.SoakMainKt")
+    doFirst { jvmArgs(appJvmArgs + "-XX:NativeMemoryTracking=summary") }
+    outputs.upToDateWhen { false }
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+}
+
 // `./gradlew testDebugUnitTest` from android/ runs every module's unit tests: include the desktop's.
 tasks.register("testDebugUnitTest") {
     group = "verification"
