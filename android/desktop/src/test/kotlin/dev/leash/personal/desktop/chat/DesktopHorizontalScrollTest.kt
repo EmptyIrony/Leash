@@ -301,6 +301,37 @@ class DesktopHorizontalScrollTest {
         assertTrue("dragging selection to the table's left edge must scroll it left ($col3BeforeLeftDrag -> $col3AfterLeftDrag)", col3AfterLeftDrag > col3BeforeLeftDrag + 120f)
     }
 
+    /** A path is drawn with unseen characters at which its lines may end; scrolled sideways it is still found, opened and copied as written. */
+    @Test
+    fun aPathInAWideTableIsOpenedAndCopiedAsWrittenAfterScrollingSideways() {
+        val path = """C:\Projects\notes\src\main\kotlin\export\MarkdownExporter.kt"""
+        chat(
+            answer("| 模块 | 说明 | 文件 |\n|---|---|---|\n| 桌面端会话记录列表组件与滚动容器 | 负责渲染多条消息并保持底部跟随与滚轮响应和布局稳定 | `$path` |"),
+            width = NARROW_WIDTH,
+            height = 560,
+        ) {
+            val before = start("MarkdownExporter.kt").x
+            val from = start("桌面端会话记录列表组件与滚动容器")
+            t += 1_000_000_000L
+            press(from)
+            val edge = Offset((NARROW_WIDTH - CARD_LEFT - 2).toFloat(), from.y)
+            moveTo(from, edge, steps = 4)
+            repeat(60) {
+                event(PointerEventType.Move, edge, primary = true)
+                frames(2)
+            }
+            release(edge)
+            assertTrue("the table went along ($before -> ${start("MarkdownExporter.kt").x})", start("MarkdownExporter.kt").x < before - 60f)
+            assertFalse("no unseen characters are copied", copy().orEmpty().any { it.category == CharCategory.FORMAT })
+
+            drag(start("C:\\Projects"), end("MarkdownExporter.kt"))
+            assertEquals(path, copy())
+            assertEquals("a drag opens nothing", emptyList<String>(), opened)
+            click(middle("MarkdownExporter.kt"))
+            assertEquals(listOf(path), opened)
+        }
+    }
+
     /** Requirement 5: CodeBlock, DiffBlock, ShellOutputView and CodeText all share the horizontal scrollbar behavior. */
     @Test
     fun codeBlockDiffAndOutputBoxesShareHorizontalScrollbar() {

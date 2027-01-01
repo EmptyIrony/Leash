@@ -12,6 +12,7 @@ import com.sun.jna.Function
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Guid
 import com.sun.jna.ptr.PointerByReference
+import java.awt.Frame
 import java.awt.Window
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -130,6 +131,33 @@ class SurviveLostGpuTest {
         assertEquals(null, retry)
     }
 
+    /** The two as in the window, the guard around the rest: also the kept picture is drawn with a device that is there. */
+    @Test fun aDeviceLostWhileMinimizedIsReplacedAndNothingMoves() {
+        var minimized = false
+        val rest = MinimizedRest(object : SkikoRenderDelegate {
+            override fun onRender(canvas: Canvas, width: Int, height: Int, nanoTime: Long) { drawn++ }
+        }) { minimized }
+        val both = LostGpuGuard(rest, gpu, { time }) { _, _ -> AutoCloseable {} }
+        fun frames(n: Int) = Bitmap().use { b ->
+            b.allocN32Pixels(8, 8)
+            Canvas(b).use { c -> repeat(n) { both.onRender(c, 8, 8, 0) } }
+        }
+        frames(1)
+        minimized = true
+        rest.look()
+        frames(3)
+        assertEquals(2, drawn)
+        gpu.gone = true
+        frames(3)
+        assertEquals(listOf(true), gpu.renewed)
+        assertEquals(2, drawn)
+        minimized = false
+        rest.look()
+        frames(2)
+        assertEquals(listOf(true), gpu.renewed)
+        assertEquals(4, drawn)
+    }
+
     /**
      * A real window, far off the screen, whose own device is removed: for this process only, the card and its driver go on.
      * Without the guard the change of size ends the process.
@@ -153,6 +181,28 @@ class SurviveLostGpuTest {
             }
             assertFalse(gpu.lost())
         }
+    }
+
+    /** It may draw nothing while it is minimized, so the loss is found when it comes back, here with another size at once. */
+    @Test fun aWindowWhoseDeviceIsRemovedWhileMinimizedComesBack() = inWindow { window, layer ->
+        val gpu = SkikoGpu.of(layer)!!
+        assertFalse(gpu.lost())
+        window.extendedState = Frame.ICONIFIED
+        withTimeout(5_000) { while (window.extendedState and Frame.ICONIFIED == 0) delay(20) }
+        delay(300)
+        remove(gpu.device!!)
+        delay(300)
+        window.extendedState = Frame.NORMAL
+        window.setSize(420, 300)
+        window.validate()
+        withTimeout(5_000) { while (gpu.lost() || !gpu.direct3d) delay(20) }
+        for (w in 500..700 step 50) {
+            window.setSize(w, 320)
+            window.validate()
+            delay(30)
+        }
+        assertFalse(gpu.lost())
+        assertEquals(GraphicsApi.DIRECT3D, layer.renderApi)
     }
 
     private fun inWindow(test: suspend (ComposeWindow, SkiaLayer) -> Unit) {
