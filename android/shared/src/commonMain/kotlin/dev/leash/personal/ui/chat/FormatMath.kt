@@ -4,14 +4,17 @@ import dev.leash.personal.core.platform.formatFixed
 import kotlin.math.roundToInt
 
 /** 12400 -> "12.4k", 1_800_000 -> "1.8M" */
-fun compactNumber(n: Int): String {
+fun compactNumber(n: Int): String = compactNumber(n.toLong())
+
+/** 12400 -> "12.4k", 1_800_000 -> "1.8M" */
+fun compactNumber(n: Long): String {
     fun one(v: Double, unit: String): String {
         val s = formatFixed(v, 1)
         return (if (s.endsWith(".0")) s.dropLast(2) else s) + unit
     }
     return when {
-        n >= 1_000_000 -> one(n / 1_000_000.0, "M")
-        n >= 1_000 -> one(n / 1_000.0, "k")
+        n >= 1_000_000L -> one(n / 1_000_000.0, "M")
+        n >= 1_000L -> one(n / 1_000.0, "k")
         else -> n.toString()
     }
 }

@@ -9,6 +9,7 @@ import dev.leash.personal.core.protocol.ProjectCounts
 import dev.leash.personal.core.protocol.ProjectTask
 import dev.leash.personal.core.protocol.ProjectTaskStatus
 import dev.leash.personal.core.protocol.ProjectWorktreeState
+import dev.leash.personal.core.protocol.ProjectsBoard
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -80,6 +81,18 @@ fun Project.tasksByStatus(status: ProjectTaskStatus): List<ProjectTask> =
 val Project.allDone: Boolean
     get() = counts.total > 0L && counts.done == counts.total && coordinator.pending == 0L
 
+/** The active project (and task, when it is a task's) a conversation belongs to right now (ios `ProjectsModel.owner(ofSession:)`). */
+data class ProjectSessionOwner(val project: Project, val task: ProjectTask?)
+
+/** The active project (and task) [sessionId] currently belongs to, or null for earlier, archived, or ordinary conversations. */
+fun ProjectsBoard.ownerOfSession(sessionId: String): ProjectSessionOwner? {
+    for (p in projects) {
+        if (p.coordinator.sessionId == sessionId) return ProjectSessionOwner(p, null)
+        p.tasks.firstOrNull { it.sessionId == sessionId }?.let { return ProjectSessionOwner(p, it) }
+    }
+    return null
+}
+
 /** One thing in a project that waits on the user: a task, or the coordinator itself ([task] == null). */
 data class ProjectWaitingItem(
     val project: Project,
@@ -120,6 +133,14 @@ fun projectWaitingItems(
     }
     return out.sortedBy { it.sinceMs }
 }
+
+/** What waits over all active projects, the longest first (ios `ProjectsModel.waiting`). */
+fun allProjectWaitingItems(
+    board: ProjectsBoard?,
+    pending: Map<String, PendingRequest>,
+    pendingFor: (String) -> List<PendingRequest>,
+): List<ProjectWaitingItem> =
+    board?.projects.orEmpty().flatMap { projectWaitingItems(it, pending, pendingFor) }.sortedBy { it.sinceMs }
 
 /** Flat row list of `MacProjectTaskList`: one list by task so a status change glides a row into its new group. */
 sealed interface ProjectTaskListRow {

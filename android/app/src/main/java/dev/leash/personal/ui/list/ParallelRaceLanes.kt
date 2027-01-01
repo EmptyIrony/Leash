@@ -54,10 +54,10 @@ import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RoseWaitView
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.bold
-import dev.leash.personal.ui.design.italic
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.semibold
+import dev.leash.personal.ui.markdown.withScriptAwareItalics
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.markdown.MarkdownView
 import dev.leash.personal.ui.res.Res
@@ -338,8 +338,8 @@ private fun RaceLaneCard(
                 }
                 if (!latestThought.isNullOrEmpty() && answerText.isEmpty()) {
                     Text(
-                        latestThought,
-                        style = Leash.type.footnote.italic(),
+                        remember(latestThought) { latestThought.withScriptAwareItalics() },
+                        style = Leash.type.footnote,
                         color = c.thoughtInk,
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,

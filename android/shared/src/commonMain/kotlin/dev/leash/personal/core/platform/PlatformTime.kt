@@ -19,6 +19,7 @@ expect object PlatformCalendar {
     fun isTomorrow(targetMs: Long, nowMs: Long, timeZoneId: String? = null): Boolean
     fun shortTime(ms: Long, localeTag: String? = null, timeZoneId: String? = null): String
     fun shortDate(ms: Long, localeTag: String? = null, timeZoneId: String? = null): String
+    fun abbreviatedDateTime(ms: Long, localeTag: String? = null, timeZoneId: String? = null): String
     fun weekdayTime(ms: Long, localeTag: String? = null, timeZoneId: String? = null): String
     fun shortTimeOfHourMinute(hour: Int, minute: Int, localeTag: String? = null): String
     fun resetDayLabel(resetAtMs: Long, nowMs: Long, localeTag: String? = null, timeZoneId: String? = null): String

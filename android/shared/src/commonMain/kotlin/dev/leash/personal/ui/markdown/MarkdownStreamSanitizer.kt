@@ -75,13 +75,29 @@ object MarkdownStreamSanitizer {
             }
             return raw
         }
-        if (lastFenceCloseEnd >= 0) {
-            if (lastFenceCloseEnd >= raw.length) return raw
-            val tail = raw.substring(lastFenceCloseEnd)
-            val sanitizedTail = sanitizeInline(tail)
-            return if (sanitizedTail == tail) raw else raw.substring(0, lastFenceCloseEnd) + sanitizedTail
+        // The parser holds back an unfinished table line, so nothing is closed in one. A lone marker in a cell (2**3) must
+        // not count for the text below the table either: its closing marker would show there as a line of its own.
+        val from = endOfLastTableLine(raw, lastFenceCloseEnd.coerceAtLeast(0))
+        if (from >= raw.length) return raw
+        if (from == 0) return sanitizeInline(raw)
+        val tail = raw.substring(from)
+        val sanitizedTail = sanitizeInline(tail)
+        return if (sanitizedTail == tail) raw else raw.substring(0, from) + sanitizedTail
+    }
+
+    /** The index after the last line from [from] on that starts with a pipe, its line break included; [from] when there is none. */
+    private fun endOfLastTableLine(text: String, from: Int): Int {
+        var end = from
+        var lineStart = from
+        while (lineStart < text.length) {
+            val nl = text.indexOf('\n', lineStart)
+            val next = if (nl >= 0) nl + 1 else text.length
+            var at = lineStart
+            while (at < next && text[at].isWhitespace()) at++
+            if (at < next && text[at] == '|') end = next
+            lineStart = next
         }
-        return sanitizeInline(raw)
+        return end
     }
 
     private fun countOccurrences(text: String, token: String): Int {

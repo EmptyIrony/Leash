@@ -98,6 +98,7 @@ import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LoadingState
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.ScrollToBottomButton
+import dev.leash.personal.ui.markdown.messageSelectionArea
 import dev.leash.personal.ui.res.retry
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
@@ -309,7 +310,7 @@ internal fun DesktopTranscript(
     val c = Leash.colors
     Box(modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(userScrollConnection),
+            Modifier.fillMaxSize().nestedScroll(userScrollConnection).messageSelectionArea(),
             state = listState,
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottomInset + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import dev.leash.personal.core.ThoughtTranslationBackend
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.settings.SettingsTab
@@ -18,15 +20,19 @@ import kotlinx.coroutines.CoroutineScope
 
 /**
  * A screen `:desktop:renderScreens` draws, on a [DesktopShell] whose model is connected to the demo bridge. [name] names the
- * PNGs (`<name>-<en|zh>-<light|dark>.png`); [prepare] drives the shell first (select a conversation, open a sheet…).
+ * PNGs (`<name>-<en|zh>-<light|dark>.png`); [prepare] drives the shell first (select a conversation, open a sheet…), and [drag]
+ * is one drag of the mouse before the picture is taken.
  */
 class ScreenSpec(
     val name: String,
     val prepare: suspend (DesktopShell) -> Unit = {},
+    /** What translates thoughts; null: nothing does. */
+    val translation: ThoughtTranslationBackend? = null,
     /** A shell of its own instead of one on the plain demo bridge. */
     val shell: ((CoroutineScope) -> DesktopShell)? = null,
     /** How long what the page asks the bridge for takes to arrive. */
     val waitMs: Long = 0,
+    val drag: Pair<Offset, Offset>? = null,
     val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
@@ -44,6 +50,7 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("sidebar-wide", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.select("l3") }, content = { SidebarScreens.Sidebar(it) }),
     ScreenSpec("sidebar-min", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MIN; it.navigation.select(null) }, content = { SidebarScreens.Sidebar(it) }),
     ScreenSpec("sidebar-attention", prepare = { it.navigation.select("ask") }, content = { SidebarScreens.Sidebar(it, attention = true) }),
+    ScreenSpec("sidebar-projects", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_IDEAL; it.navigation.openProject("p-leash") }, content = { SidebarScreens.WithProjects(it) }),
     // Ctrl+K over the welcome screen
     ScreenSpec("quick-switcher", prepare = { it.navigation.showQuickSwitcher = true }),
     // the cold-boot ignition held at its peak
@@ -56,6 +63,11 @@ val screens: List<ScreenSpec> = listOf(
     },
     // a conversation: toolbar, transcript and composer card
     ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
+    // text of an answer selected with the mouse, over every kind of block
+    ScreenSpec("chat-selection", drag = Offset(42f, 115f) to Offset(1046f, 537f), content = { ChatScreens.Selection(it) }),
+    // context compaction dividers: idle, automatic and manual (wide conversation + 400 dp narrow chat pane)
+    ScreenSpec("chat-compaction", prepare = { ChatScreens.compaction(it) }),
+    ScreenSpec("chat-compaction-narrow", content = { ChatScreens.CompactionNarrow() }),
     // the agent asks several questions: the compact question tray
     ScreenSpec("chat-question", prepare = { ChatScreens.question(it) }),
     // the last message written without a connection, not sent, and one the bridge cannot account for
@@ -77,6 +89,12 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("settings-general-end", content = { SettingsScreen(it, SettingsTab.General, scrolledToEnd = true) }),
     ScreenSpec("settings-connection-end", content = { SettingsScreen(it, SettingsTab.Connection, scrolledToEnd = true) }),
     ScreenSpec("settings-shortcuts", content = { SettingsScreen(it, SettingsTab.Shortcuts) }),
+    // on-device thought translation: the settings section off, downloading, after a failure and ready; then thoughts themselves
+    ScreenSpec("translation-off", TranslationScreens::off, TranslationScreens.missing) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-downloading", TranslationScreens::turnOn, TranslationScreens.downloading) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-failed", TranslationScreens::turnOn, TranslationScreens.failing) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-ready", TranslationScreens::turnOn, TranslationScreens.ready) { TranslationScreens.Settings(it) },
+    ScreenSpec("translation-thoughts", TranslationScreens::translateThoughts, TranslationScreens.ready) { TranslationScreens.Thoughts(it) },
     ScreenSpec("team-board", prepare = { it.navigation.openTeam() }),
     // the narrowest window with the widest sidebar: the orbit's agent cards at their smallest
     ScreenSpec("team-board-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; it.navigation.openTeam() }, content = { MinimumWindow(it) }),
@@ -108,6 +126,8 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("project-file-missing", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 600) { ProjectFileScreens.Page(it, "docs/gone.png") },
     ScreenSpec("project-file-here", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shellHere, waitMs = 600) { ProjectFileScreens.Page(it, "src/Parser.kt:12") },
     ScreenSpec("project-file-task", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 1_200) { ProjectFileScreens.Page(it, "docs/spec.pdf", task = true) },
+    // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
+    ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

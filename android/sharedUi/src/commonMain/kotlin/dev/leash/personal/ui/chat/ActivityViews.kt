@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +76,8 @@ import dev.leash.personal.ui.design.components.StepKind
 import dev.leash.personal.ui.design.components.StepRail
 import dev.leash.personal.ui.design.components.DiffBlock as DiffBlockView
 import dev.leash.personal.ui.design.components.StepRow as StepRowView
+import dev.leash.personal.ui.markdown.PointerText
+import dev.leash.personal.ui.markdown.pointerSelectsText
 import dev.leash.personal.ui.markdown.rememberInline
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -386,7 +389,12 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
         is StepRowModel.Kind.Subagent -> Unit
     }
     val tool = (kind as? StepRowModel.Kind.Tool)?.item
-    StepRowView(
+    val written = when (kind) {   // what the agent wrote itself: selectable with the mouse, as its answer is
+        is StepRowModel.Kind.Thought -> kind.item.displayedThoughtText(shouldTranslate)
+        is StepRowModel.Kind.Note -> kind.item.text.trim()
+        else -> null
+    }?.takeIf { pointerSelectsText }
+    val view: @Composable () -> Unit = { StepRowView(
         icon, title, stepKind,
         open = open || thoughtTranslating,
         adds = tool?.takeIf { it.firstDiff != null }?.diffAdds,
@@ -396,6 +404,10 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
         running = (tool?.status == "in_progress") || thoughtTranslating,
         onClick = { store.toggleStep(row.id) },
         annotatedTitle = annotated,
+        annotatedText = { text, style, maxLines, m ->
+            if (pointerSelectsText) PointerText(text, style, Color.Unspecified, m, maxLines = maxLines, overflow = TextOverflow.MiddleEllipsis)
+            else Text(text, style = style, maxLines = maxLines, overflow = TextOverflow.MiddleEllipsis, modifier = m)
+        },
         detail = when {
             thoughtTranslating -> ({
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -416,7 +428,8 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
                 }
             })
         },
-    )
+    ) }
+    if (written != null) MessageMenu(written, markdown = true, content = view) else view()
 }
 
 /** The files of a run of reads: each path, and under it what the read showed as images (a screenshot). */

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -105,6 +106,8 @@ import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.shimmer
+import dev.leash.personal.ui.markdown.LocalReturnFocus
+import dev.leash.personal.ui.markdown.messageSelectionArea
 import dev.leash.personal.ui.team.FollowLiveSession
 import dev.leash.personal.ui.team.TeamApprovalCard
 import dev.leash.personal.ui.team.TeamPromptCard
@@ -219,7 +222,9 @@ internal fun TeamThreadView(threadId: String) {
             }
         } else {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                Timeline(shell, t, board, onWatch = { watching = it })
+                CompositionLocalProvider(LocalReturnFocus provides { runCatching { composer.focus.requestFocus() } }) {
+                    Timeline(shell, t, board, onWatch = { watching = it })
+                }
             }
             Dock(shell, t, board, ui, composer, errorText)
         }
@@ -442,7 +447,7 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().messageSelectionArea(),
             state = list,
             contentPadding = PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -23,6 +23,7 @@ import dev.leash.personal.core.protocol.ProjectsResult
 import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.core.protocol.decodeResult
 import dev.leash.personal.core.protocol.toProtocolJson
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -33,7 +34,12 @@ suspend fun AppModel.refreshProjects() {
     if (!state.value.isConnected || state.value.projectsBoard == null) return
     val r = runCatching { link.call("projects/list", JsonObject(emptyMap()), 30_000) }.getOrNull() ?: return
     val board = runCatching { decodeResult<ProjectsResult>(r, "projects/list result").board }.getOrNull() ?: return
-    if (board != state.value.projectsBoard) set { copy(projectsBoard = board) }
+    val prev = state.value.projectsBoard
+    if (board != prev) {
+        val before = projectSessionIds(prev)
+        set { copy(projectsBoard = board) }
+        if (projectSessionIds(board) != before) scope.launch { refreshSessions() }
+    }
 }
 
 suspend fun AppModel.createProject(

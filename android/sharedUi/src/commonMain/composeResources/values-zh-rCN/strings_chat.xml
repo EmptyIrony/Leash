@@ -110,7 +110,9 @@
     <string name="notice_prompt_failed">这条消息处理失败</string>
     <string name="notice_subagent_failed">Agent 运行失败</string>
     <string name="notice_compacted">上下文已压缩</string>
+    <string name="notice_compacted_automatic">上下文已满，已自动压缩</string>
     <string name="notice_compacted_idle">缓存快过期，已自动压缩上下文</string>
+    <string name="notice_compacted_idle_detail">这个对话闲置了一段时间，前面的内容已压成摘要，下一条消息会更便宜，但细节可能有遗漏。</string>
     <string name="notice">提示</string>
     <string name="history_truncated_detail">在电脑上打开这个对话可查看全部内容。</string>
     <string name="plan">规划</string>

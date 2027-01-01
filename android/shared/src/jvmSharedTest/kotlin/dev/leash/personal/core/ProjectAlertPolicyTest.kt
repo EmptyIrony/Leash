@@ -260,4 +260,24 @@ class ProjectAlertPolicyTest {
         emitTurn(r, "s-coord", false, stopReason = "end_turn"); runCurrent()
         assertEquals(1, r.hooks.turnAlerts.size)
     }
+
+    @Test fun projectsPushRefreshesSessionsOnlyWhenProjectSessionSetChanges() = runTest {
+        val r = Rig(this)
+        val initial = project(tasks = listOf(task("t1", ProjectTaskStatus.Working)))
+        connect(r, board(initial)); runCurrent()
+        val baseline = r.link.callsOf("session/list").size
+
+        // Status/step update with the same sessions must not trigger a session/list refresh.
+        emitProjects(r, board(project(tasks = listOf(task("t1", ProjectTaskStatus.ReadyForReview, statusAt = 2000))))); runCurrent()
+        assertEquals(baseline, r.link.callsOf("session/list").size)
+
+        // A new task conversation joins the project -> refreshes sessions.
+        val t2 = task("t2", ProjectTaskStatus.Working, sessionId = "s-task-2")
+        emitProjects(r, board(project(tasks = listOf(task("t1", ProjectTaskStatus.ReadyForReview), t2)))); runCurrent()
+        assertEquals(baseline + 1, r.link.callsOf("session/list").size)
+
+        // The project is archived (leaves board.projects) -> refreshes sessions so its conversations return to ordinary folders.
+        emitProjects(r, board()); runCurrent()
+        assertEquals(baseline + 2, r.link.callsOf("session/list").size)
+    }
 }

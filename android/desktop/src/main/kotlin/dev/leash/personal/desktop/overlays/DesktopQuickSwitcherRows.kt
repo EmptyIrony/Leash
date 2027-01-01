@@ -226,7 +226,7 @@ internal fun switcherActions(shell: DesktopShell, state: AppState, onOpenQuota: 
             SwitcherAction(
                 "next-approval", ShellCommand.NextPending, stringResource(Res.string.qa_next_approval), pending.toolTitle.orEmpty(),
                 LeashIcons.needsYou, c.attention, "approval attention pending permission question",
-            ) { nav.select(sid) },
+            ) { shell.openOwner(sid) },
         )
     }
     return list

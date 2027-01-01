@@ -13,6 +13,7 @@ import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.DeskPush
 import dev.leash.personal.core.protocol.LinkPathPush
 import dev.leash.personal.core.protocol.NoticedParams
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.protocol.ProjectsPush
 import dev.leash.personal.core.protocol.ProtocolError
 import dev.leash.personal.core.protocol.QueuePush
@@ -219,6 +220,7 @@ internal fun AppModel.handleMessage(m: JsonElement) {
         "projects" -> {
             val push = decodeOrReport<ProjectsPush>(m, "projects push") ?: return
             val prev = s.projectsBoard
+            val before = projectSessionIds(prev)
             if (push.board != prev) set { copy(projectsBoard = push.board) }
             if (prev != null) {
                 val oldByProject = prev.projects.associateBy { it.id }
@@ -230,6 +232,8 @@ internal fun AppModel.handleMessage(m: JsonElement) {
                 }
             }
             updateProjectAlerts()
+            // a conversation joined or left a project (or its task moved on to another one): refresh the list so project tags stay current
+            if (projectSessionIds(push.board) != before) scope.launch { refreshSessions() }
         }
         "session_rewound" -> {
             val sid = decodeOrReport<SessionRewoundPush>(m, "session_rewound push")?.sessionId ?: return
@@ -400,6 +404,18 @@ internal fun AppModel.flushAllBufferedChunks() {
 /** Every conversation in a Team thread ("agent session"). */
 private fun threadSessionIds(board: BoardSnapshot?): Set<String> =
     board?.threads.orEmpty().flatMap { t -> t.sessions.map { (agent, sid) -> "$agent $sid" } }.toSet()
+
+/** Every conversation of an active project (coordinator and tasks, current and earlier; ios `AppModel.projectSessions`). */
+internal fun projectSessionIds(board: ProjectsBoard?): Set<String> = buildSet {
+    for (p in board?.projects.orEmpty()) {
+        p.coordinator.sessionId?.let { add("${p.agent} $it") }
+        for (e in p.coordinator.earlier) add("earlier:${e.agent} ${e.sessionId}")
+        for (t in p.tasks) {
+            t.sessionId?.let { add("${t.agent} $it") }
+            for (e in t.earlier) add("earlier:${e.agent} ${e.sessionId}")
+        }
+    }
+}
 
 /** Whose conversation it is: a thread's, now or before a fresh start. */
 internal fun BoardSnapshot.agentOfSession(id: String): String? = (threads + done).firstNotNullOfOrNull { t ->

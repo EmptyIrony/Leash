@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Help
@@ -70,6 +70,10 @@ import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.markdown.SelectableMessage
+import dev.leash.personal.ui.markdown.rememberMessageSelection
+import dev.leash.personal.ui.markdown.tableCell
+import dev.leash.personal.ui.markdown.textInBlock
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copy
 import dev.leash.personal.ui.res.proj_note_brief
@@ -120,6 +124,8 @@ fun ProjectNoteRow(
     val events = note.events.orEmpty()
     var expanded by remember(item.id, initialExpanded) { mutableStateOf(initialExpanded) }
     var menuOpen by remember { mutableStateOf(false) }
+    val selection = rememberMessageSelection()
+    var copied by remember { mutableStateOf("") }
 
     val headerStyle = remember { TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold) }
     val wordsStyle = remember { TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal) }
@@ -133,14 +139,15 @@ fun ProjectNoteRow(
                 awaitPointerEventScope {
                     while (true) {
                         val ev = awaitPointerEvent()
-                        if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed && text.isNotEmpty()) {
-                            menuOpen = true
+                        if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
+                            copied = selection?.text ?: text
+                            menuOpen = copied.isNotEmpty()
                         }
                     }
                 }
             },
     ) {
-        Column(
+        SelectableMessage(selection) { Column(
             Modifier
                 .fillMaxWidth()
                 .clip(shape)
@@ -160,21 +167,24 @@ fun ProjectNoteRow(
                     modifier = Modifier.size(14.dp),
                     tint = c.accent,
                 )
-                Text(
-                    projectNoteTitle(note.kind),
-                    style = headerStyle,
-                    color = c.accent,
-                    maxLines = 1,
-                )
+                DisableSelection {
+                    Text(
+                        projectNoteTitle(note.kind),
+                        style = headerStyle,
+                        color = c.accent,
+                        maxLines = 1,
+                    )
+                }
             }
 
             // Events list (clickable when task is still on a project board)
             if (events.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (e in events) {
+                    events.forEachIndexed { i, e ->
                         val openable = canOpenTask(e.taskId)
                         ProjectNoteEventLine(
                             event = e,
+                            row = i,
                             wordsStyle = wordsStyle,
                             headerStyle = headerStyle,
                             modifier = if (openable) {
@@ -193,16 +203,14 @@ fun ProjectNoteRow(
 
             // Words (shown when no events, or when expanded)
             if (text.isNotEmpty() && (events.isEmpty() || expanded)) {
-                SelectionContainer {
-                    Text(
-                        text,
-                        style = wordsStyle,
-                        color = c.textPrimary,
-                        maxLines = if (folds && !expanded) 4 else Int.MAX_VALUE,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                Text(
+                    text,
+                    style = wordsStyle,
+                    color = c.textPrimary,
+                    maxLines = if (folds && !expanded) 4 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             // Show more / Show less toggle
@@ -215,11 +223,13 @@ fun ProjectNoteRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        stringResource(if (expanded) Res.string.proj_note_show_less else Res.string.proj_note_show_more),
-                        style = headerStyle,
-                        color = c.textSecondary,
-                    )
+                    DisableSelection {
+                        Text(
+                            stringResource(if (expanded) Res.string.proj_note_show_less else Res.string.proj_note_show_more),
+                            style = headerStyle,
+                            color = c.textSecondary,
+                        )
+                    }
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
@@ -228,9 +238,9 @@ fun ProjectNoteRow(
                     )
                 }
             }
-        }
+        } }
 
-        if (text.isNotEmpty()) {
+        if (copied.isNotEmpty()) {
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
@@ -241,7 +251,7 @@ fun ProjectNoteRow(
                     leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(15.dp), tint = c.textSecondary) },
                     onClick = {
                         menuOpen = false
-                        scope.launch { clipboard.setClipEntry(plainTextClipEntry("project-note", text)) }
+                        scope.launch { clipboard.setClipEntry(plainTextClipEntry("project-note", copied)) }
                     },
                 )
             }
@@ -252,6 +262,7 @@ fun ProjectNoteRow(
 @Composable
 private fun ProjectNoteEventLine(
     event: ProjectEvent,
+    row: Int,
     wordsStyle: TextStyle,
     headerStyle: TextStyle,
     modifier: Modifier = Modifier,
@@ -273,7 +284,7 @@ private fun ProjectNoteEventLine(
         )
         Spacer(Modifier.width(7.dp))
         Text(
-            event.title,
+            remember(event.title, row) { textInBlock(event.title, tableCell(row, 0)) },
             style = wordsStyle,
             color = c.textPrimary,
             maxLines = 2,
@@ -282,7 +293,7 @@ private fun ProjectNoteEventLine(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            statusLabel,
+            remember(statusLabel, row) { textInBlock(statusLabel, tableCell(row, 1)) },
             style = headerStyle,
             color = c.textSecondary,
             maxLines = 1,
