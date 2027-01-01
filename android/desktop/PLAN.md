@@ -291,3 +291,6 @@ the markdown image loading; now 0).
   visible window with `EnumWindows`/`GetWindowThreadProcessId` and `PrintWindow(hwnd, hdc, 2)` (PW_RENDERFULLCONTENT) into a
   `Bitmap`, pull the PNG, then `taskkill /PID <pid> /F` (never by image name: other agents' JVMs run there). Prefer
   `renderScreens`; open a real window only when a behaviour (focus, tray, resizing) needs it, and keep it short.
+- **Memory and CPU:** `:desktop:soak` (`src/test/.../soak/`) uses the app in a real window off the screen, never focused, with a
+  data folder of its own. `--args="leaks 20"`: the same round of use over and over, and what is still held after each; it has to
+  level off. `--args="cpu"`: CPU and frame gaps per state; with nothing moving it has to be 0 frames.

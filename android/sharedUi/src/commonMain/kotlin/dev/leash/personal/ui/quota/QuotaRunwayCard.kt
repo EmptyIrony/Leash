@@ -25,6 +25,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -354,16 +356,15 @@ fun QuotaRunwayBar(
             clipRect(left = x0, top = topY, right = x1, bottom = topY + bh) {
                 val step = 5.dp.toPx()
                 val stroke = 1.1.dp.toPx()
+                val lines = Path()
                 var hx = x0 - bh
                 while (hx < x1 + bh) {
-                    drawLine(
-                        color = tint.copy(alpha = 0.42f),
-                        start = Offset(hx, topY + bh),
-                        end = Offset(hx + bh, topY),
-                        strokeWidth = stroke,
-                    )
+                    lines.moveTo(hx, topY + bh)
+                    lines.lineTo(hx + bh, topY)
                     hx += step
                 }
+                // in one go: whatever moves beside the bars draws them again in every frame
+                drawPath(lines, tint.copy(alpha = 0.42f), style = Stroke(stroke))
             }
         }
 

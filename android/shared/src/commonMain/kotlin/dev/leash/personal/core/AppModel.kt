@@ -97,6 +97,8 @@ class AppModel(
     internal var quotaRefreshedAtMs: Long? = null
     val maxSideQuestions = 3
     private val watchers = mutableMapOf<String, Int>()
+    /** Conversations that were left, the latest last ([forgetOldTranscripts]). */
+    private val left = linkedSetOf<String>()
     internal fun isWatched(sessionId: String) = (watchers[sessionId] ?: 0) > 0
 
     private val realOutbox = Outbox(scope, outboxStore)
@@ -150,7 +152,7 @@ class AppModel(
 
     private fun resetLive() {
         chunkFlushJob?.cancel(); chunkFlushJob = null; bufferedChunks.clear()
-        stores.clear(); turnStarts.clear(); watchers.clear(); quotaRefreshedAtMs = null
+        stores.clear(); turnStarts.clear(); watchers.clear(); left.clear(); quotaRefreshedAtMs = null
         outbox.linkDown(); outboxVisits.clear(); outboxTimer?.cancel()
         hooks.reset()
         set {
@@ -520,14 +522,18 @@ class AppModel(
 
     fun watch(st: ChatStore) {
         watchers[st.sessionId] = (watchers[st.sessionId] ?: 0) + 1
+        left -= st.sessionId
         visibleSessionId = st.sessionId
         if (sceneActive) markSeen(st.sessionId)
     }
 
     fun unwatch(st: ChatStore) {
         val n = maxOf(0, (watchers[st.sessionId] ?: 1) - 1)
-        watchers[st.sessionId] = n
-        if (n != 0) return
+        if (n != 0) {
+            watchers[st.sessionId] = n
+            return
+        }
+        watchers -= st.sessionId
         withdraw(st, st.givenBack)   // no composer to take it: it stays in the transcript
         if (sceneActive) markSeen(st.sessionId)
         scope.launch {
@@ -543,7 +549,26 @@ class AppModel(
         st.attached = false
         st.pendingAttach = false
         outbox.conversationLeft(st.sessionId)
+        if (stores[st.sessionId] === st) {
+            left -= st.sessionId
+            left += st.sessionId
+            forgetOldTranscripts()
+        }
         scope.launch { runCatching { link.call("bridge/detach", DetachParams(st.sessionId, st.agent).toProtocolJson()) } }
+    }
+
+    /**
+     * Only the conversations left last keep their transcript, so that going back to one is instant; an older one is loaded
+     * again when it is opened. One that is in use, or holds what only this device knows, stays as it is.
+     */
+    private fun forgetOldTranscripts() {
+        for (id in left.toList()) {
+            if (left.size <= KEPT_TRANSCRIPTS) return
+            val st = stores[id]
+            if (st != null && (isWatched(id) || outbox.isBusy(id) || st.isInUse)) continue
+            left -= id
+            stores -= id
+        }
     }
 
     suspend fun newSession(
@@ -596,6 +621,8 @@ class AppModel(
     }
 
     companion object {
+        /** How many conversations that are not open keep their transcript. */
+        internal const val KEPT_TRANSCRIPTS = 20
         fun approvesAll(id: String) = id == "turbo" || id == "bypassPermissions"
     }
 }

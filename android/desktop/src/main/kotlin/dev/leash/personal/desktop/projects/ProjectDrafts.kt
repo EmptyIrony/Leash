@@ -55,8 +55,10 @@ internal class ProjectDrafts {
     var busy by mutableStateOf(emptySet<String>())
     val cardErrors = mutableStateMapOf<String, String>()
 
-    /** Cached task detail records (`projects/task`). */
+    /** Task detail records (`projects/task`) of the tasks looked at last, for the moment until the bridge has sent them again. */
     val details = mutableStateMapOf<String, ProjectTaskDetail>()
+    /** Their tasks, the latest last. */
+    private val recentDetails = linkedSetOf<String>()
     val sentReplies = mutableStateMapOf<String, List<SentProjectReply>>()
 
     var removalAsk by mutableStateOf<WorktreeRemovalAsk?>(null)
@@ -64,6 +66,17 @@ internal class ProjectDrafts {
 
     /** The file shown over the page. */
     var file by mutableStateOf<ProjectFile?>(null)
+
+    fun keepDetail(taskId: String, detail: ProjectTaskDetail) {
+        recentDetails -= taskId
+        recentDetails += taskId
+        details[taskId] = detail
+        if (recentDetails.size > KEPT_DETAILS) {
+            val oldest = recentDetails.first()
+            recentDetails -= oldest
+            details -= oldest
+        }
+    }
 
     fun openTab(next: ProjectSideTab) {
         tab = next
@@ -113,3 +126,6 @@ internal data class NotesDraft(val loaded: ProjectContextResult? = null, val tex
     /** [sent] was saved as [result]; what was typed meanwhile stays. */
     fun saved(sent: String, result: ProjectContextResult): NotesDraft = NotesDraft(result, if (text == sent) result.markdown else text)
 }
+
+/** How many tasks of a project keep their record while they are not looked at. */
+internal const val KEPT_DETAILS = 10

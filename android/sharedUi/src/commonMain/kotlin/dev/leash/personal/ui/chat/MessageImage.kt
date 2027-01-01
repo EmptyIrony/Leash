@@ -46,6 +46,7 @@ import dev.leash.personal.ui.markdown.ImagePlaceholderMaxWidth
 import dev.leash.personal.ui.markdown.InlineImageFailureKind
 import dev.leash.personal.ui.markdown.InlineImageRetryReason
 import dev.leash.personal.ui.markdown.InlineImages
+import dev.leash.personal.ui.markdown.RecentMap
 import dev.leash.personal.ui.markdown.classifyInlineImageFailure
 import dev.leash.personal.ui.markdown.decodeImageBitmap
 import dev.leash.personal.ui.res.Res
@@ -70,7 +71,7 @@ private class ImageFailure(val reason: String, val retryReason: InlineImageRetry
 
 /** Images the bridge could not give, remembered briefly so a row scrolled back in keeps its height and doesn't ask again. */
 private object ImageFailures {
-    private val map = HashMap<String, ImageFailure>()
+    private val map = RecentMap<ImageFailure>(InlineImages.MAX_REMEMBERED)
     fun get(ref: String, generation: Int): ImageFailure? =
         map[ref]?.takeIf { it.generation == generation && Clock.now() - it.at < InlineImages.FRESH_MS }
     fun put(ref: String, f: ImageFailure) { map[ref] = f }

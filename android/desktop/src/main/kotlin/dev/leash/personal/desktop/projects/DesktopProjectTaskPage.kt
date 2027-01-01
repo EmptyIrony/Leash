@@ -213,7 +213,7 @@ internal fun DesktopProjectTaskPage(
         loadedAtMs = Clock.now()
         try {
             val detail = shell.model.loadProjectTask(project.id, task.id)
-            drafts.details[task.id] = detail
+            drafts.keepDetail(task.id, detail)
             loadError = null
             // Settle optimistic sent replies once the bridge's record catches up.
             val currentSent = drafts.sentReplies[task.id].orEmpty()
