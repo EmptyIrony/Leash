@@ -118,6 +118,8 @@ data class SessionSummary(
     val isTaskWorktree: Boolean get() = isTaskWorktreePath(cwd)
     /** True when an active (non-archived) project shows this conversation on its own page (ios `livesInProject`). */
     val livesInProject: Boolean get() = project?.archived == false
+    /** True when it is no ordinary conversation but a project's: of an active one, or in a task's worktree. */
+    val isOfProject: Boolean get() = livesInProject || isTaskWorktree
 
     /**
      * True when the desktop sidebar hides this row by default (active Team thread, active project, or a task worktree),
@@ -130,7 +132,7 @@ data class SessionSummary(
         selection: String? = null,
     ): Boolean {
         if (searching || showThreadSessions || pendingCount > 0 || id == selection) return false
-        return id in hiddenThreadIds || livesInProject || isTaskWorktree
+        return id in hiddenThreadIds || isOfProject
     }
 }
 

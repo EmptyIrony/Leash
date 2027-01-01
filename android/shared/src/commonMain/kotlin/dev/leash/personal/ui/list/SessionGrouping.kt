@@ -20,8 +20,10 @@ data class FolderGroup(
 /** What the conversation list shows, from the sessions, the agent filter and the search text (ios SessionListView's computed sections). */
 object SessionGrouping {
     /**
-     * Rows kept for the phone conversation list before agent/search narrowing: active Team threads (when [inTabBar])
-     * and task worktrees are hidden unless [searching], [showThreadSessions], or the conversation waits on you.
+     * Rows kept for the phone conversation list before agent/search narrowing, by the rule all clients share
+     * ([SessionSummary.hiddenInConversationList]): active Team threads (when [inTabBar]) and projects' conversations are
+     * hidden unless [showThreadSessions] or the conversation waits on you. [searching] brings back the threads only: a
+     * project's conversations are found in their own section ([ofProjects]).
      */
     fun visibleInList(
         sessions: List<SessionSummary>,
@@ -29,14 +31,34 @@ object SessionGrouping {
         searching: Boolean,
         showThreadSessions: Boolean,
         activeTeamSessionIds: Set<String>,
-    ): List<SessionSummary> {
-        if (searching || showThreadSessions) return sessions
-        return sessions.filter { s ->
-            if (s.pendingCount > 0) return@filter true
-            if (s.isTaskWorktree) return@filter false
-            !inTabBar || (s.id !in activeTeamSessionIds && s.thread == null)
-        }
+    ): List<SessionSummary> = sessions.filterNot { s ->
+        val threads = if (!inTabBar) emptySet() else if (s.thread != null) setOf(s.id) else activeTeamSessionIds
+        s.hiddenInConversationList(threads, searching && !s.isOfProject, showThreadSessions)
     }
+
+    /** The open/closed state of the section with the projects' conversations is kept under this id, beside the folders'. */
+    const val PROJECTS_SECTION = "leash.projects"
+
+    /**
+     * The conversations of active projects that [visibleInList] leaves out, for a section of their own (the phone has no
+     * project pages). [searching] also finds what ran in a task's worktree for a project that is archived or gone. By project,
+     * the one with the newest conversation first; in it the coordinator, then its earlier conversations, then the tasks.
+     */
+    fun ofProjects(sessions: List<SessionSummary>, searching: Boolean, showThreadSessions: Boolean): List<SessionSummary> {
+        if (showThreadSessions) return emptyList()
+        return sessions.filter { it.pendingCount == 0 && (it.livesInProject || (searching && it.isTaskWorktree)) }
+            .groupBy { it.project?.id }.values
+            .flatMap { rows ->
+                rows.sortedBy { s ->
+                    val p = s.project
+                    if (p == null || p.taskId != null) 2 else if (p.earlier) 1 else 0
+                }
+            }
+    }
+
+    /** Every conversation of one folder (the phone's "Show all" page), without those of projects. */
+    fun inFolder(sessions: List<SessionSummary>, agent: String, folder: String, showThreadSessions: Boolean): List<SessionSummary> =
+        sessions.filter { it.agent == agent && it.cwd == folder && (showThreadSessions || !it.isOfProject) }
 
     /** Rows after the agent filter ("all" or an agent id; ignored with a single agent) and the search text (title or folder). */
     fun filter(sessions: List<SessionSummary>, agentFilter: String, multiAgent: Boolean, search: String): List<SessionSummary> {

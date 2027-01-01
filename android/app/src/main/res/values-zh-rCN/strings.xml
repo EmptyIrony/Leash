@@ -26,6 +26,8 @@
     <string name="collapse_all">全部收起</string>
     <string name="expand_all">全部展开</string>
     <string name="general">通用</string>
+    <string name="projects">项目</string>
+    <string name="coordinator">大管家</string>
     <string name="start_conversation_here">在这里开始对话</string>
     <string name="folders">文件夹</string>
     <string name="no_subfolders">没有子文件夹</string>

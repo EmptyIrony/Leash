@@ -80,6 +80,8 @@ import dev.leash.personal.ui.chat.DisplayRow
 import dev.leash.personal.ui.chat.LoadError
 import dev.leash.personal.ui.chat.OutgoingCaption
 import dev.leash.personal.ui.chat.ProjectNoteRow
+import dev.leash.personal.ui.chat.TranscriptPinController
+import dev.leash.personal.ui.chat.TranscriptSnapshot
 import dev.leash.personal.ui.chat.UndoTarget
 import dev.leash.personal.ui.chat.UserSegment
 import dev.leash.personal.ui.chat.canContinueStop
