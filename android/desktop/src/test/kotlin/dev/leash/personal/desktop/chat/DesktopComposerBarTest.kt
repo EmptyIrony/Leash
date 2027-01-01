@@ -137,7 +137,7 @@ class DesktopComposerBarTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
         val model = desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
         val shell = DesktopShell(model, scope, coldIgnition = false, workspaceConfig = File("build/no-workspace.json"))
-        val cs = DeskComposerState("")
+        val cs = DeskComposerState(shell.unsent.of(store.sessionId))
         var widthDp by mutableIntStateOf(initialWidthDp)
         val scene = ImageComposeScene(800, 180, Density(1f), coroutineContext = Dispatchers.Swing) {
             DesktopTheme(false) {
