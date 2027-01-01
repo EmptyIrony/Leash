@@ -10,6 +10,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.SessionSummary
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.ui.chat.ComposerLogic
@@ -78,6 +79,12 @@ class UnsentMessages(private val model: AppModel) {
     /** The bridge, and the Team threads it had last. */
     private var threads: Pair<String, Set<String>>? = null
 
+    /** The bridge, and the conversations it has listed, each as it was listed last. */
+    private var conversations: Pair<String, Map<String, SessionSummary>> = "" to emptyMap()
+
+    /** What belongs to one bridge says nothing about another's. */
+    private val bridge: String get() = model.state.value.run { if (useDemo) "" else "$host:$port" }
+
     /** The conversations something is kept for. */
     internal val sessionIds: Set<String> get() = kept.keys
 
@@ -100,6 +107,7 @@ class UnsentMessages(private val model: AppModel) {
         m.panes--
         model.setDraft(m.draft.text, m.sessionId)
         letGo(m)
+        if (m.panes == 0 && isDeleted(m.sessionId)) model.setDraft("", m.sessionId)
     }
 
     /** What was dropped, pasted or picked in [sessionId] and is read by now, also when the conversation was left meanwhile. */
@@ -145,8 +153,25 @@ class UnsentMessages(private val model: AppModel) {
         if (m == null || m.panes == 0) model.setDraft(text, sessionId)
     }
 
-    /** The bridge's list changed: what is kept for a conversation that was deleted goes. */
-    fun sessionsChanged() = kept.values.toList().forEach(::letGo)
+    /** The bridge's list changed: what is kept for a conversation that was deleted goes, its saved text too. */
+    fun sessionsChanged() {
+        kept.values.toList().forEach(::letGo)
+        val before = if (conversations.first == bridge) conversations.second else emptyMap()
+        conversations = bridge to before + model.state.value.sessions.associateBy { it.id }
+        for (id in model.state.value.drafts.keys) if (id !in kept && isDeleted(id)) model.setDraft("", id)
+    }
+
+    /**
+     * Whether the bridge had the conversation and no longer has it. The text cannot be had back, so this is stricter than
+     * [isGone]. An agent's list is cut at its oldest end and may be missing as a whole, so one that is older has to be there
+     * still; and one without a title has had no message yet, which the bridge does not list for long by itself.
+     */
+    private fun isDeleted(id: String): Boolean {
+        val last = conversations.second[id]?.takeIf { conversations.first == bridge && it.title != null } ?: return false
+        val at = last.updatedAtMs ?: return false
+        val now = model.state.value.sessions
+        return now.none { it.id == id } && now.any { it.agent == last.agent && (it.updatedAtMs ?: at) < at }
+    }
 
     /** The Team board changed: what was written in a thread that was deleted goes, its saved text too. Another bridge's board says nothing. */
     fun teamBoardChanged() {
@@ -154,7 +179,6 @@ class UnsentMessages(private val model: AppModel) {
         val board = state.teamBoard ?: return
         val now = (board.threads + board.done).mapTo(HashSet()) { it.id }
         val before = threads
-        val bridge = if (state.useDemo) "" else state.host
         threads = bridge to now
         if (before == null || before.first != bridge) return
         for (id in before.second - now) {

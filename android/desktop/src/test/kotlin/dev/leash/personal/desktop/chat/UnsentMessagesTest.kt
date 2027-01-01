@@ -33,10 +33,10 @@ import org.junit.Test
 class UnsentMessagesTest {
     private class Bridge(val soak: SoakBridge) : BridgeLink by soak {
         val deleted = mutableSetOf<String>()
+        var change: (JsonElement) -> JsonElement = { it }
         override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
             val r = soak.call(method, params, timeoutMs)
-            if (method != "session/list") return r
-            return JsonObject(r.jsonObject + ("sessions" to JsonArray(r["sessions"].array.orEmpty().filter { it["sessionId"].string !in deleted })))
+            return if (method == "session/list") r.withoutSessions(deleted).let(change) else r
         }
     }
 
@@ -103,6 +103,65 @@ class UnsentMessagesTest {
         assertTrue(model.state.value.sessions.isEmpty())
         all.sessionsChanged()
         assertEquals(setOf("soak-1"), all.sessionIds)
+    }
+
+    /** The saved texts after the bridge's list was read again. */
+    private suspend fun AppModel.listedAgain(all: UnsentMessages): Set<String> {
+        refreshSessions()
+        all.sessionsChanged()
+        return state.value.drafts.keys
+    }
+
+    @Test
+    fun theTextOfADeletedConversationGoes() = test { model, all, bridge ->
+        val others = setOf("soak-2", "home.composer", DesktopNavigation.threadTag("soak-1"), "never listed")
+        for (key in others + "soak-1") model.setDraft("text", key)
+        assertEquals(others + "soak-1", model.listedAgain(all))
+        bridge.deleted += "soak-1"
+        assertEquals(others, model.listedAgain(all))
+    }
+
+    // what the bridge lists is cut at its oldest end, and a conversation nothing was sent in is not listed for long
+    @Test
+    fun aConversationThatIsOnlyMissingKeepsItsText() = test { model, all, bridge ->
+        fun rows() = model.state.value.sessions
+        model.listedAgain(all)
+        val agent = rows().first { it.id == "soak-1" }.agent
+        val oldest = rows().filter { it.agent == agent }.minBy { it.updatedAtMs!! }.id
+        for (key in rows().map { it.id }) model.setDraft("text", key)
+        val before = model.listedAgain(all)
+        bridge.deleted += oldest
+        assertEquals("the oldest", before, model.listedAgain(all))
+        bridge.deleted += rows().filter { it.agent == agent }.map { it.id }
+        assertEquals("all of an agent's", before, model.listedAgain(all))
+        bridge.deleted += rows().map { it.id }
+        assertEquals("all there are", before, model.listedAgain(all))
+        assertTrue(rows().isEmpty())
+    }
+
+    @Test
+    fun aConversationWithoutATitleKeepsItsText() = test { model, all, bridge ->
+        bridge.change = { list ->
+            JsonObject(list.jsonObject + ("sessions" to JsonArray(list["sessions"].array.orEmpty().map {
+                if (it["sessionId"].string == "soak-1") JsonObject(it.jsonObject - "title") else it
+            })))
+        }
+        for (key in listOf("soak-1", "soak-2")) model.setDraft("text", key)
+        assertEquals(setOf("soak-1", "soak-2"), model.listedAgain(all))
+        bridge.deleted += listOf("soak-1", "soak-2")
+        assertEquals(setOf("soak-1"), model.listedAgain(all))
+    }
+
+    @Test
+    fun anotherBridgesListTakesNoText() = test { model, all, bridge ->
+        model.setDraft("text", "soak-1")
+        model.listedAgain(all)
+        bridge.deleted += "soak-1"
+        model.setConnection("other", 1, "token")
+        all.sessionsChanged()
+        withTimeout(15_000) { model.state.first { it.sessions.isNotEmpty() } }
+        assertEquals(setOf("soak-1"), model.listedAgain(all))
+        assertTrue(model.state.value.sessions.isNotEmpty())
     }
 
     @Test

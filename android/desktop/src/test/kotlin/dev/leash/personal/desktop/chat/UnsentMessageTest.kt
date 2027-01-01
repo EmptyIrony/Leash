@@ -77,6 +77,16 @@ internal fun SoakBridge.teamThreads(vararg ids: String) {
     onMessage!!(JsonObject(mapOf("op" to JsonPrimitive("team"), "board" to board.toProtocolJson())))
 }
 
+/** A session/list result without [deleted]; the higher a soak conversation's number, the later it was used. */
+internal fun JsonElement.withoutSessions(deleted: Set<String>): JsonElement = JsonObject(
+    jsonObject + ("sessions" to JsonArray(
+        this["sessions"].array.orEmpty().filter { it["sessionId"].string !in deleted }.map {
+            val n = it["sessionId"].string!!.substringAfter("soak-", "").toIntOrNull() ?: return@map it
+            JsonObject(it.jsonObject + ("updatedAt" to JsonPrimitive("2026-11-26T05:%02d:00Z".format(n))))
+        },
+    )),
+)
+
 /** What is typed or attached and not sent stays with its conversation, wherever the user goes. In the whole window. */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class UnsentMessageTest {
@@ -113,8 +123,7 @@ class UnsentMessageTest {
                 if (startsNothing) throw BridgeError(-32000, "no room")
             }
             val r = soak.call(method, params, timeoutMs)
-            if (method != "session/list") return r
-            return JsonObject(r.jsonObject + ("sessions" to JsonArray(r["sessions"].array.orEmpty().filter { it["sessionId"].string !in deleted })))
+            return if (method == "session/list") r.withoutSessions(deleted) else r
         }
         override suspend fun callOnce(method: String, params: JsonElement, timeoutMs: Long?) = call(method, params, timeoutMs)
     }
@@ -633,6 +642,25 @@ class UnsentMessageTest {
         assertEquals("for two", typed())
         assertTrue(shows("two.txt"))
         assertEquals(1, shell.model.state.value.drafts.size)
+    }
+
+    @Test
+    fun theTextOfADeletedConversationGoesFromTheSettings() = inWindow {
+        for (id in listOf("soak-1", "soak-2", "soak-3")) {
+            open(id)
+            type("for $id")
+        }
+        go(null)
+        type("for the home page")
+        // soak-3 is on screen
+        open("soak-3")
+        bridge.deleted += listOf("soak-1", "soak-3")
+        shell.model.refreshSessions()
+        frames(20)
+        assertEquals("for soak-3", typed())
+        assertEquals(setOf("soak-2", "soak-3", "home.composer"), shell.model.state.value.drafts.keys)
+        go(DesktopNavigation.USAGE_TAG)
+        until { settings.value.drafts == mapOf("soak-2" to "for soak-2", "home.composer" to "for the home page") }
     }
 
     @Test
