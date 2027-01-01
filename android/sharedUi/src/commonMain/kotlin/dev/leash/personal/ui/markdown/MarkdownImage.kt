@@ -90,6 +90,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
+/** The entries put last, at most [limit] of them. */
+internal class RecentMap<V>(private val limit: Int) {
+    private val map = LinkedHashMap<String, V>()
+    val size: Int get() = map.size
+
+    operator fun get(key: String): V? = map[key]
+    operator fun set(key: String, value: V) {
+        map.remove(key)
+        map[key] = value
+        if (map.size > limit) map.remove(map.keys.first())
+    }
+    fun remove(key: String) { map.remove(key) }
+}
+
 /**
  * Loaded inline images per agent|conversation|src, so a lazy transcript doesn't refetch or jump while scrolling (ios
  * InlineImageCache). Agents rewrite the same file (screenshot.png), so a copy older than [FRESH_MS] is fetched again;
@@ -105,12 +119,19 @@ object InlineImages {
 
     const val FRESH_MS = 30_000L
     private const val MAX_BYTES = 48 * 1024 * 1024
+    internal const val MAX_REMEMBERED = 1_000
 
     // Used from the main thread only (composition and its effects). Least recently used first.
     private val images = LinkedHashMap<String, Entry>()
     private var size = 0
-    private val knownSizes = HashMap<String, ImageDimensions>()
-    private val failures = HashMap<String, Failure>()
+    private val knownSizes = RecentMap<ImageDimensions>(MAX_REMEMBERED)
+    private val failures = RecentMap<Failure>(MAX_REMEMBERED)
+
+    /** An image within the text itself (data:) is the whole file in base64: its key only tells it from others. */
+    internal fun key(agent: String, sessionId: String?, src: String): String {
+        val name = if (src.startsWith("data:", ignoreCase = true)) "data:${src.length}:${src.hashCode()}:${src.takeLast(64)}" else src
+        return agent + "|" + (sessionId ?: "") + "|" + name
+    }
 
     fun get(key: String): Entry? = images.remove(key)?.also { images[key] = it }
     fun put(key: String, e: Entry) {
@@ -178,7 +199,7 @@ fun MarkdownImage(src: String, alt: String = "", quiet: Boolean = false, modifie
     val transcript = LocalTranscript.current
     val model = LocalAppModel.current
     val grew = LocalContentGrew.current
-    val key = transcript.agent + "|" + (transcript.sessionId ?: "") + "|" + src
+    val key = remember(transcript.agent, transcript.sessionId, src) { InlineImages.key(transcript.agent, transcript.sessionId, src) }
     val source = remember(src) { ImageSource.of(src) }
     val appState by (model?.state ?: idleAppState).collectAsState()
     val generation by (model?.attachGeneration ?: noAttaches).collectAsState()
