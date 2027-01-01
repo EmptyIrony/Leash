@@ -152,13 +152,17 @@ internal class DesktopProxySelector(
         }
     }
 
-    private fun isProxyMarkedDead(proxy: Proxy): Boolean {
-        val addr = proxy.address() as? InetSocketAddress ?: return false
-        val key = proxyKey(addr)
+    internal fun isProxyMarkedDead(host: String, port: Int): Boolean {
+        val key = "${host.lowercase(Locale.ROOT)}:$port"
         val expiry = deadProxies[key] ?: return false
         if (nowMs() < expiry) return true
         deadProxies.remove(key, expiry)
         return false
+    }
+
+    private fun isProxyMarkedDead(proxy: Proxy): Boolean {
+        val addr = proxy.address() as? InetSocketAddress ?: return false
+        return isProxyMarkedDead(addr.hostString, addr.port)
     }
 
     private fun logChoiceOnce(source: String, proxy: Proxy) {
