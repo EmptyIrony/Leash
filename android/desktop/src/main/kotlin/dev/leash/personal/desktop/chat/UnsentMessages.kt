@@ -1,11 +1,18 @@
 package dev.leash.personal.desktop.chat
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.desktop.app.LocalDesktopShell
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /** What is written but not sent in one conversation. Every pane that shows the conversation has the same one. */
 class UnsentMessage internal constructor(private val all: UnsentMessages, val sessionId: String, text: String) {
@@ -28,6 +35,29 @@ class UnsentMessage internal constructor(private val all: UnsentMessages, val se
     /** Dictated words: the last of them come after the conversation was left. */
     fun dictate(t: String) = all.write(sessionId, t)
 }
+
+/** Keeps [m] while the caller shows it, and its text saved. */
+@Composable
+internal fun KeepUnsent(m: UnsentMessage) {
+    val shell = LocalDesktopShell.current
+    DisposableEffect(m) {
+        shell.unsent.shown(m)
+        onDispose { shell.unsent.left(m) }
+    }
+    // also while it stays open: an update of the app ends it without a word
+    LaunchedEffect(m) {
+        snapshotFlow { m.draft.text }.collectLatest {
+            if (it.isNotEmpty()) delay(DRAFT_SAVE_DELAY_MS)
+            shell.model.setDraft(it, m.sessionId)
+        }
+    }
+}
+
+/** How long after the last key the text is saved. */
+private const val DRAFT_SAVE_DELAY_MS = 500L
+
+/** The message on the home page, which starts a conversation: it is kept, and its text saved, like a conversation's. */
+internal const val HOME_MESSAGE = "home.composer"
 
 /**
  * The unsent messages of the conversations on screen, and of those left with attachments. The text is the model's

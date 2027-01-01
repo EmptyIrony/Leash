@@ -20,11 +20,18 @@ import dev.leash.personal.core.Settings
 import dev.leash.personal.core.string
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.res.Res
+import dev.leash.personal.desktop.res.welcome_attach_files
+import dev.leash.personal.desktop.res.welcome_attach_help
 import dev.leash.personal.desktop.screens.ProjectScreens
 import dev.leash.personal.desktop.soak.SoakBridge
+import dev.leash.personal.desktop.welcome.WelcomeEnvironment
 import dev.leash.personal.ui.res.remove_photo
 import java.awt.image.BufferedImage
 import java.io.File
+import java.time.LocalDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,12 +63,14 @@ class UnsentMessageTest {
     private class Bridge(private val soak: SoakBridge) : BridgeLink by soak {
         var refuses = false
         var prompts = 0
+        var startsNothing = false
         val deleted = mutableSetOf<String>()
         override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
             if (method == "session/prompt") {
                 prompts++
                 if (refuses) throw BridgeError(-32000, "agent is down")
             }
+            if (startsNothing && method == "session/new") throw BridgeError(-32000, "no room")
             val r = soak.call(method, params, timeoutMs)
             if (method != "session/list") return r
             return JsonObject(r.jsonObject + ("sessions" to JsonArray(r["sessions"].array.orEmpty().filter { it["sessionId"].string !in deleted })))
@@ -69,7 +78,8 @@ class UnsentMessageTest {
         override suspend fun callOnce(method: String, params: JsonElement, timeoutMs: Long?) = call(method, params, timeoutMs)
     }
 
-    private inner class Window(val shell: DesktopShell, val bridge: Bridge, val settings: InMemorySettingsStore) : DroppedFilesTest.Root(shell) {
+    private inner class Window(val shell: DesktopShell, val bridge: Bridge, val settings: InMemorySettingsStore) :
+        DroppedFilesTest.Root(shell, WelcomeEnvironment({ null }, { null }, { null }, LocalDateTime::now, pickFiles = { openDialog() })) {
         private fun nodes(): List<SemanticsNode> {
             fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
             return scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
@@ -100,12 +110,33 @@ class UnsentMessageTest {
             return nodes().count { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
         }
 
+        /** The keyboard to the lowest field. */
+        suspend fun focus() {
+            composers()[0].config[SemanticsActions.RequestFocus].action!!()
+            frames(2)
+        }
+
         suspend fun enter() {
             for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) scene.sendKeyEvent(KeyEvent(Key.Enter, type))
             frames(4)
         }
 
-        suspend fun go(page: String) {
+        /** Attach > Choose Files… on the home page. */
+        suspend fun chooseFiles() {
+            val attach = getString(Res.string.welcome_attach_help)
+            val item = getString(Res.string.welcome_attach_files)
+            nodes().first { it.config.getOrNull(SemanticsActions.OnClick)?.label == attach }.config[SemanticsActions.OnClick].action!!()
+            until { shows(item) }
+            frames(20)
+            click(middle(item))
+            until { !shows(item) }   // an open menu takes the keys
+            frames(20)
+        }
+
+        /** The names in the order they are shown in. */
+        fun inOrder(vararg names: String) = names.sortedWith(compareBy({ start(it).y }, { start(it).x }))
+
+        suspend fun go(page: String?) {
             shell.navigation.selection = page
             frames(20)
         }
@@ -113,13 +144,17 @@ class UnsentMessageTest {
         suspend fun until(what: suspend () -> Boolean) = withTimeout(8_000) { while (!what()) { frames(2); delay(10) } }
     }
 
-    private fun inWindow(test: suspend Window.() -> Unit) = runBlocking(Dispatchers.Swing) {
+    /** What the user picks in the system's Open dialog; not on the window's thread. */
+    private var openDialog: () -> List<File> = { emptyList() }
+
+    private fun inWindow(drafts: Map<String, String> = emptyMap(), test: suspend Window.() -> Unit) = runBlocking(Dispatchers.Swing) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
         val bridge = Bridge(SoakBridge(scope, listOf(ProjectScreens.sampleProject()), turns = 1).apply { newest = 5 })
-        val settings = InMemorySettingsStore(Settings(useDemo = true))
+        val settings = InMemorySettingsStore(Settings(useDemo = true, drafts = drafts))
         val model = AppModel(scope, settings, bridge, demoLink = { bridge })
         val window = Window(DesktopShell(model, scope, coldIgnition = false, workspaceConfig = File("build/no-workspace.json")), bridge, settings)
         try {
+            window.frames(2)   // the window is there before the settings are read
             model.start()
             withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
             window.test()
@@ -194,7 +229,7 @@ class UnsentMessageTest {
         until { photos() == 1 }
         suspend fun whole() {
             assertEquals(1, photos())
-            assertEquals(listOf("b.txt", "a.txt", "c.txt"), listOf("a.txt", "b.txt", "c.txt").sortedWith(compareBy({ start(it).y }, { start(it).x })))
+            assertEquals(listOf("b.txt", "a.txt", "c.txt"), inOrder("a.txt", "b.txt", "c.txt"))
         }
         whole()
         open("soak-2")
@@ -278,6 +313,92 @@ class UnsentMessageTest {
         assertEquals(0, photos())
         open("soak-2")
         assertEquals(1, photos())
+    }
+
+    @Test
+    fun theHomePageKeepsItsMessage() = inWindow {
+        go(null)
+        type("start this")
+        openDialog = { listOf(text("b.txt"), text("a.txt")) }
+        chooseFiles()
+        until { shows("b.txt") && shows("a.txt") }
+        suspend fun whole() {
+            go(null)
+            assertEquals("start this", typed())
+            assertEquals(listOf("b.txt", "a.txt"), inOrder("a.txt", "b.txt"))
+        }
+        open("soak-1")
+        assertEquals("", typed())
+        assertNull(place("a.txt"))
+        whole()
+        go(DesktopNavigation.USAGE_TAG)
+        whole()
+        type("")
+        open("soak-1")
+        go(null)
+        assertEquals("", typed())
+        assertTrue("the files were not removed", shows("a.txt"))
+    }
+
+    @Test
+    fun aFileStillBeingReadGoesToTheHomePageItWasPickedOn() = inWindow {
+        go(null)
+        val left = CountDownLatch(1)
+        val file = text("a.txt")
+        openDialog = { left.await(8, TimeUnit.SECONDS); listOf(file) }
+        chooseFiles()
+        open("soak-1")
+        left.countDown()
+        delay(300)
+        frames(4)
+        assertNull(place("a.txt"))
+        go(null)
+        assertTrue(shows("a.txt"))
+    }
+
+    @Test
+    fun aConversationThatDoesNotStartLeavesTheHomePagesMessage() = inWindow {
+        bridge.startsNothing = true
+        go(null)
+        type("start this")
+        openDialog = { listOf(text("a.txt")) }
+        chooseFiles()
+        until { shows("a.txt") }
+        focus()
+        enter()
+        until { shows("no room") }
+        open("soak-1")
+        go(null)
+        assertEquals("start this", typed())
+        assertTrue(shows("a.txt"))
+        // and when it does start, the message goes
+        bridge.startsNothing = false
+        focus()
+        enter()
+        until { shell.navigation.selection != null }
+        go(null)
+        assertEquals("", typed())
+        assertNull(place("a.txt"))
+        assertNull(shell.model.state.value.drafts["home.composer"])
+    }
+
+    @Test
+    fun theHomePagesTextSurvivesARestart() {
+        var saved = emptyMap<String, String>()
+        inWindow {
+            go(null)
+            type("start this")
+            until { settings.value.drafts.isNotEmpty() }
+            saved = settings.value.drafts
+        }
+        inWindow(saved) {
+            go(null)
+            assertEquals("start this", typed())
+            open("soak-1")
+            assertEquals("", typed())
+            go(null)
+            assertEquals("start this", typed())
+        }
     }
 
     @Test

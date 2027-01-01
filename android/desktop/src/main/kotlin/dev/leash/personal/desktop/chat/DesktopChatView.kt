@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -95,14 +94,9 @@ import dev.leash.personal.ui.markdown.LocalLinkMenu
 import dev.leash.personal.ui.markdown.LocalReturnFocus
 import java.io.File
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
-
-/** How long after the last key the text is saved. */
-private const val DRAFT_SAVE_DELAY_MS = 500L
 
 /** What a conversation pane needs from the host around it (the toolbar is the primary pane's). */
 internal class ChatPaneActions(
@@ -163,18 +157,7 @@ internal fun DesktopChatView(
 
     // the composer, one per conversation; what it holds is kept when the pane moves on
     val cs = remember(sessionId) { DeskComposerState(shell.unsent.of(sessionId)) }
-    DisposableEffect(cs) {
-        shell.unsent.shown(cs.unsent)
-        onDispose { shell.unsent.left(cs.unsent) }
-    }
-    // also while it stays open: an update of the app ends it without a word
-    LaunchedEffect(cs) {
-        snapshotFlow { cs.draft.text }.collectLatest {
-            delay(DRAFT_SAVE_DELAY_MS)
-            model.setDraft(it, sessionId)
-        }
-    }
-    LaunchedEffect(cs.draft.text.isEmpty()) { if (cs.draft.text.isEmpty()) model.setDraft("", sessionId) }
+    KeepUnsent(cs.unsent)
     val givenBack = store.givenBack
     LaunchedEffect(givenBack) {
         val back = model.takeBack(store) ?: return@LaunchedEffect
