@@ -183,6 +183,7 @@
     <string name="confirm_turbo_title">开启 Turbo？</string>
     <string name="confirm_bypass_text">这个对话里 Claude Code 会直接执行所有命令和编辑，不再先问你。</string>
     <string name="confirm_turbo_text">这个对话里 agent 请求的所有命令和编辑，都会在运行 Bridge 的电脑上被自动批准。</string>
+    <string name="confirm_project_tasks_follow">项目里的任务也会跟随，包括正在运行的；你自己设过权限模式的任务除外。</string>
     <string name="confirm_bypass_action">跳过权限确认 — 从不询问</string>
     <string name="confirm_turbo_action">Turbo — 全部自动批准</string>
     <string name="cancel">取消</string>

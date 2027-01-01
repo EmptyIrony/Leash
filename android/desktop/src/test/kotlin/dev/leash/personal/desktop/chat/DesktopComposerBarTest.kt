@@ -14,8 +14,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.AgentInfo
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.ConfigChoice
@@ -23,6 +25,18 @@ import dev.leash.personal.core.ConfigOption
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.LinkState
 import dev.leash.personal.core.Settings
+import dev.leash.personal.core.protocol.Project
+import dev.leash.personal.core.protocol.ProjectContextInfo
+import dev.leash.personal.core.protocol.ProjectCoordinator
+import dev.leash.personal.core.protocol.ProjectCounts
+import dev.leash.personal.core.protocol.ProjectIsolation
+import dev.leash.personal.core.protocol.ProjectPastSession
+import dev.leash.personal.core.protocol.ProjectStats
+import dev.leash.personal.core.protocol.ProjectTask
+import dev.leash.personal.core.protocol.ProjectTaskStatus
+import dev.leash.personal.core.protocol.ProjectTint
+import dev.leash.personal.core.protocol.ProjectWakes
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.protocol.QuotaBucket
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
@@ -452,6 +466,355 @@ class DesktopComposerBarTest {
         assertFalse("expected ring-only quota at 360 dp", narrow.hasText("额度"))
         val q = narrow.control { it == "额度" }
         assertNotNull("expected ring-only quota button with '额度' tooltip at 360 dp", q)
+    }
+
+    private fun sampleProjectBoard(
+        coordSessionId: String = "s-coord",
+        taskSessionId: String = "s-task-1",
+    ): ProjectsBoard = ProjectsBoard(
+        projects = listOf(
+            Project(
+                id = "p1",
+                name = "Leash",
+                tint = ProjectTint.Indigo,
+                agent = "claude",
+                cwd = "/Users/me/Leash",
+                workspace = null,
+                coordinator = ProjectCoordinator(
+                    sessionId = coordSessionId,
+                    since = 100L,
+                    running = false,
+                    pending = 0L,
+                    step = "",
+                    contextUsed = null,
+                    contextSize = null,
+                    crowded = false,
+                    earlier = listOf(ProjectPastSession("claude", "s-coord-old", 50L, 100L)),
+                    error = null,
+                ),
+                tasks = listOf(
+                    ProjectTask(
+                        id = "t1",
+                        title = "Task 1",
+                        agent = "claude",
+                        sessionId = taskSessionId,
+                        earlier = emptyList(),
+                        status = ProjectTaskStatus.Working,
+                        statusAt = 1_000L,
+                        wait = null,
+                        running = true,
+                        step = "",
+                        summary = null,
+                        isolation = ProjectIsolation.Shared,
+                        worktree = null,
+                        handoff = null,
+                        outputs = emptyList(),
+                        spans = emptyList(),
+                        stats = ProjectStats(1, 1, 1000, 0, 0, 0, 0, 0, 0),
+                        createdAt = 500L,
+                        updatedAt = 1_000L,
+                    ),
+                ),
+                counts = ProjectCounts(working = 1, waiting = 0, review = 0, done = 0),
+                stats = ProjectStats(0, 0, 0, 0, 0, 0, 0, 0, 0),
+                context = ProjectContextInfo(1, 0, "", null, null),
+                reports = emptyList(),
+                wakes = ProjectWakes(enabled = true, used = 0L, limit = 12L, held = false),
+                createdAt = 100L,
+                updatedAt = 2_000L,
+            ),
+        ),
+        archived = emptyList(),
+        waiting = 0L,
+        updatedAt = 2_000L,
+    )
+
+    private fun modeStore(sessionId: String, agentId: String): ChatStore = ChatStore(sessionId).apply {
+        agent = agentId
+        configOptions = listOf(
+            ConfigOption(
+                id = "mode",
+                name = "Mode",
+                category = "mode",
+                type = "select",
+                current = JsonPrimitive("default"),
+                choices = if (agentId == "claude") {
+                    listOf(
+                        ConfigChoice("default", "Manual", null, null),
+                        ConfigChoice("bypassPermissions", "Bypass permissions", null, null),
+                    )
+                } else {
+                    listOf(
+                        ConfigChoice("default", "Default", null, null),
+                    )
+                },
+            ),
+        )
+    }
+
+    private fun approveAllConfirmMessage(
+        state: AppState,
+        store: ChatStore,
+        choiceLabel: String,
+        expectedTitle: String,
+        locale: Locale,
+    ): String = runBlocking(Dispatchers.Swing) {
+        val prev = Locale.getDefault()
+        Locale.setDefault(locale)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
+        val model = desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
+        val shell = DesktopShell(model, scope, coldIgnition = false, workspaceConfig = File("build/no-workspace.json"))
+        val cs = DeskComposerState(shell.unsent.of(store.sessionId))
+        val sceneW = 800
+        val sceneH = 600
+        val scene = ImageComposeScene(sceneW, sceneH, Density(1f), coroutineContext = Dispatchers.Swing) {
+            DesktopTheme(false) {
+                CompositionLocalProvider(LocalDesktopShell provides shell) {
+                    Box(Modifier.width(760.dp)) {
+                        DesktopComposer(
+                            store = store,
+                            cs = cs,
+                            placeholder = PLACEHOLDER,
+                            kind = DraftKind.Message,
+                            enabled = true,
+                            canSend = false,
+                            canSteer = false,
+                            trayVisible = false,
+                            error = null,
+                            modeStatus = null,
+                            pickedCommand = null,
+                            hostContext = hostContext(state, store.agent),
+                            onSend = {},
+                            onStop = {},
+                            onSendNext = {},
+                            onDismissError = {},
+                            onDropFiles = {},
+                            onPaste = { false },
+                        ) {
+                            DesktopComposerBar(
+                                model = model,
+                                state = state,
+                                store = store,
+                                cs = cs,
+                                kind = DraftKind.Message,
+                                enabled = true,
+                                canWrite = true,
+                                onPickPhotos = null,
+                                onPickFiles = {},
+                                onSecondOpinion = {},
+                                onCustomSecondOpinion = {},
+                                onOpenQuota = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        var frame = 0
+        suspend fun pump() {
+            repeat(4) {
+                scene.render(frame * 16_000_000L)
+                frame++
+                yield()
+            }
+        }
+        fun mergedNodes(): List<SemanticsNode> {
+            fun collect(n: SemanticsNode, out: MutableList<SemanticsNode>) {
+                if (!n.layoutInfo.isPlaced) return
+                out += n
+                for (c in n.children) collect(c, out)
+            }
+            val out = mutableListOf<SemanticsNode>()
+            for (owner in scene.semanticsOwners) collect(owner.rootSemanticsNode, out)
+            return out
+        }
+        try {
+            pump()
+            val modeButtonLabel = when {
+                store.agent == "claude" && locale == Locale.US -> "Manual"
+                store.agent == "claude" -> "手动"
+                locale == Locale.US -> "Default"
+                else -> "默认"
+            }
+            val modeBtn = mergedNodes().firstOrNull {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("") == modeButtonLabel &&
+                    SemanticsActions.OnClick in it.config
+            }
+            assertNotNull("mode button '$modeButtonLabel' not found", modeBtn)
+            modeBtn!!.config[SemanticsActions.OnClick].action!!()
+            pump()
+
+            val item = mergedNodes().firstOrNull {
+                it.config.getOrNull(SemanticsProperties.Text)?.joinToString("") == choiceLabel &&
+                    SemanticsActions.OnClick in it.config
+            }
+            assertNotNull("mode menu item '$choiceLabel' not found", item)
+            item!!.config[SemanticsActions.OnClick].action!!()
+            pump()
+
+            // The dialog is rendered in a separate semantics owner on top of the main window.
+            val dialogOwners = scene.semanticsOwners.filter { owner ->
+                val nodes = mutableListOf<SemanticsNode>()
+                fun collect(n: SemanticsNode) {
+                    if (!n.layoutInfo.isPlaced) return
+                    nodes += n
+                    for (c in n.children) collect(c)
+                }
+                collect(owner.unmergedRootSemanticsNode)
+                nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.joinToString("") == expectedTitle }
+            }
+            assertEquals("expected one confirmation dialog with title '$expectedTitle'", 1, dialogOwners.size)
+
+            val dialogNodes = mutableListOf<SemanticsNode>()
+            fun collectUnmerged(n: SemanticsNode) {
+                if (!n.layoutInfo.isPlaced) return
+                dialogNodes += n
+                for (c in n.children) collectUnmerged(c)
+            }
+            collectUnmerged(dialogOwners.single().unmergedRootSemanticsNode)
+
+            val textNodes = dialogNodes.mapNotNull { n ->
+                val t = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") ?: return@mapNotNull null
+                n to t
+            }
+            assertTrue("expected title + message + actions in dialog, got ${textNodes.map { it.second }}", textNodes.size >= 4)
+            // The message is the second text node right after the title.
+            val titleIdx = textNodes.indexOfFirst { it.second == expectedTitle }
+            assertTrue("title '$expectedTitle' missing", titleIdx >= 0 && titleIdx + 1 < textNodes.size)
+            val messageNode = textNodes[titleIdx + 1]
+
+            // Every text node stays inside the dialog window; title and message never clip or overflow vertically.
+            for ((node, text) in textNodes) {
+                val rect = node.boundsInWindow
+                assertTrue("dialog text '$text' clipped vertically ($rect)", rect.top >= 0f && rect.bottom <= sceneH.toFloat())
+                assertTrue("dialog text '$text' clipped horizontally ($rect)", rect.left >= 0f && rect.right <= sceneW.toFloat())
+            }
+            for ((node, text) in listOf(textNodes[titleIdx], messageNode)) {
+                val rect = node.boundsInWindow
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                assertTrue("expected text layout result for '$text'", layouts.isNotEmpty())
+                val layout = layouts.first()
+                assertFalse(
+                    "dialog text '$text' overflowed height (size=${layout.size}, rect=$rect, lines=${layout.lineCount})",
+                    layout.didOverflowHeight,
+                )
+                assertTrue(
+                    "dialog text '$text' clipped vertically by its node (layoutH=${layout.size.height}, nodeH=${rect.height})",
+                    layout.size.height <= rect.height + 1f,
+                )
+                assertTrue(
+                    "dialog text '$text' clipped horizontally by its node (layoutW=${layout.size.width}, nodeW=${rect.width})",
+                    layout.size.width <= rect.width + 1f,
+                )
+            }
+            messageNode.second
+        } finally {
+            scene.close()
+            scope.cancel()
+            Locale.setDefault(prev)
+        }
+    }
+
+    @Test
+    fun approveAllConfirmationInProjectCoordinatorMentionsTasksFollow() {
+        val state = sampleState().copy(
+            agents = listOf(
+                AgentInfo(id = "claude", label = "Claude Code", state = "ready", turbo = false),
+                AgentInfo(id = "agy", label = "Antigravity", state = "ready", turbo = true),
+            ),
+            projectsBoard = sampleProjectBoard(coordSessionId = "s-coord", taskSessionId = "s-task-1"),
+        )
+
+        val enFollow = "The project’s tasks follow, including those already running, except where you set a task’s mode yourself."
+        val zhFollow = "项目里的任务也会跟随，包括正在运行的；你自己设过权限模式的任务除外。"
+
+        val enBypass = approveAllConfirmMessage(
+            state = state,
+            store = modeStore("s-coord", "claude"),
+            choiceLabel = "Bypass permissions",
+            expectedTitle = "Turn on Bypass permissions?",
+            locale = Locale.US,
+        )
+        assertEquals(
+            "Claude Code will run every command and edit in this conversation without asking you first.\n\n$enFollow",
+            enBypass,
+        )
+
+        val enTurbo = approveAllConfirmMessage(
+            state = state,
+            store = modeStore("s-coord", "agy"),
+            choiceLabel = "Turbo · approve all",
+            expectedTitle = "Turn on Turbo?",
+            locale = Locale.US,
+        )
+        assertEquals(
+            "Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.\n\n$enFollow",
+            enTurbo,
+        )
+
+        val zhBypass = approveAllConfirmMessage(
+            state = state,
+            store = modeStore("s-coord", "claude"),
+            choiceLabel = "跳过权限确认",
+            expectedTitle = "开启跳过权限确认？",
+            locale = Locale.SIMPLIFIED_CHINESE,
+        )
+        assertEquals(
+            "这个对话里 Claude Code 会直接执行所有命令和编辑，不再先问你。\n\n$zhFollow",
+            zhBypass,
+        )
+
+        val zhTurbo = approveAllConfirmMessage(
+            state = state,
+            store = modeStore("s-coord", "agy"),
+            choiceLabel = "Turbo · 全部批准",
+            expectedTitle = "开启 Turbo？",
+            locale = Locale.SIMPLIFIED_CHINESE,
+        )
+        assertEquals(
+            "这个对话里 agent 请求的所有命令和编辑，都会在运行 Bridge 的电脑上被自动批准。\n\n$zhFollow",
+            zhTurbo,
+        )
+    }
+
+    @Test
+    fun approveAllConfirmationInTaskAndOrdinaryConversationUnchanged() {
+        val state = sampleState().copy(
+            agents = listOf(
+                AgentInfo(id = "claude", label = "Claude Code", state = "ready", turbo = false),
+                AgentInfo(id = "agy", label = "Antigravity", state = "ready", turbo = true),
+            ),
+            projectsBoard = sampleProjectBoard(coordSessionId = "s-coord", taskSessionId = "s-task-1"),
+        )
+        val enBypassBase = "Claude Code will run every command and edit in this conversation without asking you first."
+        val enTurboBase = "Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge."
+        val zhBypassBase = "这个对话里 Claude Code 会直接执行所有命令和编辑，不再先问你。"
+        val zhTurboBase = "这个对话里 agent 请求的所有命令和编辑，都会在运行 Bridge 的电脑上被自动批准。"
+
+        // Project task, earlier coordinator, and ordinary conversation must keep the original text.
+        for (sid in listOf("s-task-1", "s-coord-old", "s-ordinary")) {
+            assertEquals(
+                "en bypass for $sid",
+                enBypassBase,
+                approveAllConfirmMessage(state, modeStore(sid, "claude"), "Bypass permissions", "Turn on Bypass permissions?", Locale.US),
+            )
+            assertEquals(
+                "en turbo for $sid",
+                enTurboBase,
+                approveAllConfirmMessage(state, modeStore(sid, "agy"), "Turbo · approve all", "Turn on Turbo?", Locale.US),
+            )
+            assertEquals(
+                "zh bypass for $sid",
+                zhBypassBase,
+                approveAllConfirmMessage(state, modeStore(sid, "claude"), "跳过权限确认", "开启跳过权限确认？", Locale.SIMPLIFIED_CHINESE),
+            )
+            assertEquals(
+                "zh turbo for $sid",
+                zhTurboBase,
+                approveAllConfirmMessage(state, modeStore(sid, "agy"), "Turbo · 全部批准", "开启 Turbo？", Locale.SIMPLIFIED_CHINESE),
+            )
+        }
     }
 
     private companion object {

@@ -17,11 +17,24 @@ import dev.leash.personal.core.protocol.BoardSnapshot
 import dev.leash.personal.core.protocol.BridgeHost
 import dev.leash.personal.core.protocol.BridgeInfo
 import dev.leash.personal.core.protocol.OrchestratorResult
+import dev.leash.personal.core.protocol.Project
+import dev.leash.personal.core.protocol.ProjectContextInfo
+import dev.leash.personal.core.protocol.ProjectCoordinator
+import dev.leash.personal.core.protocol.ProjectCounts
+import dev.leash.personal.core.protocol.ProjectIsolation
+import dev.leash.personal.core.protocol.ProjectPastSession
+import dev.leash.personal.core.protocol.ProjectStats
+import dev.leash.personal.core.protocol.ProjectTask
+import dev.leash.personal.core.protocol.ProjectTaskStatus
+import dev.leash.personal.core.protocol.ProjectTint
+import dev.leash.personal.core.protocol.ProjectWakes
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.protocol.QuotaBucket
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.core.protocol.ProtocolFixturesTest
 import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.SessionProjectRef
 import dev.leash.personal.core.protocol.toProtocolJson
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1089,6 +1102,87 @@ class AppModelTest {
         assertTrue(r.model.needsApproveAllConfirmation("bypassPermissions"))
         assertTrue(r.settings.value.turboConfirmed)
         assertFalse(r.settings.value.bypassConfirmed)
+    }
+
+    @Test fun isProjectCoordinatorDistinguishesCoordinatorTaskAndOrdinary() {
+        val board = ProjectsBoard(
+            projects = listOf(
+                Project(
+                    id = "p1",
+                    name = "Leash",
+                    tint = ProjectTint.Indigo,
+                    agent = "claude",
+                    cwd = "/Users/me/Leash",
+                    workspace = null,
+                    coordinator = ProjectCoordinator(
+                        sessionId = "s-coord",
+                        since = 100L,
+                        running = false,
+                        pending = 0L,
+                        step = "",
+                        contextUsed = null,
+                        contextSize = null,
+                        crowded = false,
+                        earlier = listOf(ProjectPastSession("claude", "s-coord-old", 50L, 100L)),
+                        error = null,
+                    ),
+                    tasks = listOf(
+                        ProjectTask(
+                            id = "t1",
+                            title = "Task 1",
+                            agent = "claude",
+                            sessionId = "s-task",
+                            earlier = emptyList(),
+                            status = ProjectTaskStatus.Working,
+                            statusAt = 100L,
+                            wait = null,
+                            running = true,
+                            step = "",
+                            summary = null,
+                            isolation = ProjectIsolation.Shared,
+                            worktree = null,
+                            handoff = null,
+                            outputs = emptyList(),
+                            spans = emptyList(),
+                            stats = ProjectStats(0, 0, 0, 0, 0, 0, 0, 0, 0),
+                            createdAt = 100L,
+                            updatedAt = 100L,
+                        ),
+                    ),
+                    counts = ProjectCounts(1, 0, 0, 0),
+                    stats = ProjectStats(0, 0, 0, 0, 0, 0, 0, 0, 0),
+                    context = ProjectContextInfo(1, 0, "", null, null),
+                    reports = emptyList(),
+                    wakes = ProjectWakes(true, 0, 12, false),
+                    createdAt = 100L,
+                    updatedAt = 100L,
+                ),
+            ),
+            archived = emptyList(),
+            waiting = 0L,
+            updatedAt = 100L,
+        )
+        val fromBoard = AppState(projectsBoard = board)
+        assertTrue(fromBoard.isProjectCoordinator("s-coord"))
+        assertFalse(fromBoard.isProjectCoordinator("s-coord-old"))
+        assertFalse(fromBoard.isProjectCoordinator("s-task"))
+        assertFalse(fromBoard.isProjectCoordinator("s-ordinary"))
+        assertFalse(fromBoard.isProjectCoordinator(""))
+
+        val fromSessions = AppState(
+            sessions = listOf(
+                SessionSummary("s-coord", "claude", "/p", null, 0L, false, 0, project = SessionProjectRef("p1", "Leash", taskId = null, earlier = false, archived = false)),
+                SessionSummary("s-coord-old", "claude", "/p", null, 0L, false, 0, project = SessionProjectRef("p1", "Leash", taskId = null, earlier = true, archived = false)),
+                SessionSummary("s-archived", "claude", "/p", null, 0L, false, 0, project = SessionProjectRef("p2", "Old", taskId = null, earlier = false, archived = true)),
+                SessionSummary("s-task", "claude", "/p", null, 0L, false, 0, project = SessionProjectRef("p1", "Leash", taskId = "t1", earlier = false, archived = false)),
+                SessionSummary("s-ordinary", "claude", "/p", null, 0L, false, 0, project = null),
+            ),
+        )
+        assertTrue(fromSessions.isProjectCoordinator("s-coord"))
+        assertFalse(fromSessions.isProjectCoordinator("s-coord-old"))
+        assertFalse(fromSessions.isProjectCoordinator("s-archived"))
+        assertFalse(fromSessions.isProjectCoordinator("s-task"))
+        assertFalse(fromSessions.isProjectCoordinator("s-ordinary"))
     }
 
     @Test fun configModeAndAutoApproveCalls() = runTest {
