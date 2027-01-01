@@ -23,7 +23,8 @@ enum class SplitPane { Primary, Split }
 
 /** What the Inspector's preview shows: a file, or a turn's changes. */
 sealed interface InspectorTarget {
-    data class File(val path: String) : InspectorTarget
+    /** [sessionId]: the conversation that named it, when that is not the selected one (the second in Split View). */
+    data class File(val path: String, val sessionId: String? = null) : InspectorTarget
     data class Changes(val changes: TurnChanges) : InspectorTarget
 }
 
@@ -279,9 +280,10 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         teamNew = what
     }
 
-    fun inspectFile(path: String) {
+    /** [sessionId] as in [InspectorTarget.File]. */
+    fun inspectFile(path: String, sessionId: String? = null) {
         val fromChanges = inspectorTab == InspectorTab.Changes || changesUnderFile
-        inspectorTarget = InspectorTarget.File(path)
+        inspectorTarget = InspectorTarget.File(path, sessionId)
         inspectorTab = InspectorTab.Files
         changesUnderFile = fromChanges
         showInspector = true
