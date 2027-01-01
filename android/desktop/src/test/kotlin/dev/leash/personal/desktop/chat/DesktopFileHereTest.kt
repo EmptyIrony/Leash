@@ -2,6 +2,8 @@ package dev.leash.personal.desktop.chat
 
 import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.app.InspectorTab
+import dev.leash.personal.desktop.app.InspectorTarget
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.projects.ProjectFileDemo
 import dev.leash.personal.desktop.res.chatd_path_gone
@@ -108,6 +110,26 @@ class DesktopFileHereTest {
         DesktopToasts.current.value?.let { DesktopToasts.dismiss(it.id) }
         assertEquals(emptyList<List<String>>() to false, click(home.path + "\\gone.msi"))
         assertEquals(runBlocking { getString(Res.string.chatd_path_gone) }, DesktopToasts.current.value?.message)
+    }
+
+    /** With Changes open a file comes up on Files; what goes to Explorer leaves the panel as it is. */
+    @Test fun aClickMovesThePanelOnlyForWhatItShows() {
+        assumeTrue(onWindows)
+        for ((path, shown) in listOf("docs\\setup.exe" to false, "docs" to false, "docs\\plan.md" to true)) {
+            val start = DesktopOpener.start
+            DesktopOpener.start = {}
+            try {
+                shell {
+                    val nav = it.navigation
+                    nav.inspectorTab = InspectorTab.Changes
+                    openNamedFile(it, path, "claude", ProjectFileDemo.COORDINATOR) { nav.inspectFile(path) }
+                    assertEquals(path, if (shown) InspectorTab.Files else InspectorTab.Changes, nav.inspectorTab)
+                    assertEquals(path, if (shown) InspectorTarget.File(path) else null, nav.inspectorTarget)
+                }
+            } finally {
+                DesktopOpener.start = start
+            }
+        }
     }
 
     private fun click(path: String): Pair<List<List<String>>, Boolean> {
