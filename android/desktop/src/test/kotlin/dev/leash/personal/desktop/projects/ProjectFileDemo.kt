@@ -14,6 +14,7 @@ import dev.leash.personal.core.protocol.ProjectCounts
 import dev.leash.personal.core.protocol.ProjectIsolation
 import dev.leash.personal.core.protocol.ProjectOutput
 import dev.leash.personal.core.protocol.ProjectOutputKind
+import dev.leash.personal.core.protocol.ProjectReport
 import dev.leash.personal.core.protocol.ProjectStats
 import dev.leash.personal.core.protocol.ProjectTask
 import dev.leash.personal.core.protocol.ProjectTaskDetail
@@ -45,10 +46,16 @@ internal class ProjectFileDemo(
     private val result: String = "The capture is in `docs/big-shot.png`.",
     private val demo: DemoBridge = DemoBridge(scope),
     private val hasProjects: Boolean = true,
+    /** The coordinator's reports, newest first, whose tasks the project has as well. */
+    private val reports: List<ProjectReport> = emptyList(),
+    name: String = "Parser",
 ) : BridgeLink by demo {
     class Asked(val path: String, val agent: String, val sessionId: String?)
 
     val asked = mutableListOf<Asked>()
+
+    /** How a report is answered: as it is, unless a test holds it up or has it fail. */
+    var readReport: suspend (ProjectReport) -> ProjectReport = { it }
 
     val task = ProjectTask(
         id = "t1", title = "Draw the parser flow", agent = "agy", sessionId = TASK, earlier = emptyList(),
@@ -56,9 +63,11 @@ internal class ProjectFileDemo(
         outputs = listOf(ProjectOutput("o1", ProjectOutputKind.File, "spec.pdf", "docs/spec.pdf", AT)), spans = emptyList(), stats = STATS, createdAt = AT, updatedAt = AT,
     )
     val project = Project(
-        id = "p1", name = "Parser", tint = ProjectTint.entries.first(), agent = "claude", cwd = workspace?.root ?: "/work", workspace = workspace,
+        id = "p1", name = name, tint = ProjectTint.entries.first(), agent = "claude", cwd = workspace?.root ?: "/work", workspace = workspace,
         coordinator = ProjectCoordinator(COORDINATOR, AT, running = false, pending = 0, step = "", crowded = false, earlier = emptyList()),
-        tasks = listOf(task), counts = ProjectCounts(0, 0, 1, 0), stats = STATS, context = ProjectContextInfo(0, 0, ""), reports = emptyList(),
+        tasks = listOf(task) + reports.flatMap { it.lanes }.distinctBy { it.taskId }.map { lane ->
+            task.copy(id = lane.taskId, title = lane.title, agent = lane.agent, status = lane.status, sessionId = null, outputs = emptyList(), spans = lane.spans)
+        }, counts = ProjectCounts(0, 0, 1, 0), stats = STATS, context = ProjectContextInfo(0, 0, ""), reports = reports.map { it.head },
         wakes = ProjectWakes(enabled = true, used = 0, limit = 10, held = false), createdAt = AT, updatedAt = AT,
     )
 
@@ -79,6 +88,7 @@ internal class ProjectFileDemo(
     override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
         val p = params.jsonObject
         fun text(key: String) = (p[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (method == "projects/report") return readReport(reports.first { it.head.id == text("reportId") }).toProtocolJson()
         if (method == "projects/task") return ProjectTaskDetail(task, emptyList()).toProtocolJson()
         if (method == "bridge/readFileChunk") asked += Asked(text("path")!!, text("agent")!!, text("sessionId"))
         val r = demo.call(method, params, timeoutMs)

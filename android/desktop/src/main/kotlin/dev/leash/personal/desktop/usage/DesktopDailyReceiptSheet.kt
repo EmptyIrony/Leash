@@ -286,7 +286,7 @@ private fun ReceiptBody(onDismiss: () -> Unit) {
 }
 
 /** An image on the AWT clipboard. */
-private class ImageSelection(private val image: Image) : Transferable {
+internal class ImageSelection(private val image: Image) : Transferable {
     override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
     override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor
     override fun getTransferData(flavor: DataFlavor): Any = if (flavor == DataFlavor.imageFlavor) image else throw UnsupportedFlavorException(flavor)

@@ -168,6 +168,7 @@ import dev.leash.personal.ui.markdown.MarkdownView
 import dev.leash.personal.ui.projects.activeSeconds
 import dev.leash.personal.ui.projects.hasOpenWorktree
 import dev.leash.personal.ui.projects.needsYou
+import dev.leash.personal.ui.projects.reportOutputOrder
 import dev.leash.personal.ui.res.Res as SharedRes
 import dev.leash.personal.ui.res.copy
 import java.net.URI
@@ -694,14 +695,15 @@ private fun ProjectWorktreeStrip(worktree: ProjectWorktree) {
     }
 }
 
-private val OutputKindOrder = listOf(
-    ProjectOutputKind.Check,
-    ProjectOutputKind.Commit,
-    ProjectOutputKind.Branch,
-    ProjectOutputKind.File,
-    ProjectOutputKind.Doc,
-    ProjectOutputKind.Link,
-)
+@Composable
+internal fun outputKindTitle(kind: ProjectOutputKind): String = when (kind) {
+    ProjectOutputKind.File -> stringResource(Res.string.proj_out_files)
+    ProjectOutputKind.Commit -> stringResource(Res.string.proj_out_commits)
+    ProjectOutputKind.Branch -> stringResource(Res.string.proj_out_branches)
+    ProjectOutputKind.Doc -> stringResource(Res.string.proj_out_docs)
+    ProjectOutputKind.Check -> stringResource(Res.string.proj_out_checks)
+    ProjectOutputKind.Link -> stringResource(Res.string.proj_out_links)
+}
 
 @Composable
 private fun ProjectOutputsSection(
@@ -710,7 +712,7 @@ private fun ProjectOutputsSection(
     limit: Int = 6,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (kind in OutputKindOrder) {
+        for (kind in reportOutputOrder) {
             val items = outputs.filter { it.kind == kind }
             if (items.isNotEmpty()) {
                 ProjectOutputGroup(kind = kind, items = items, limit = limit, onOpenPath = onOpenPath)
@@ -728,14 +730,6 @@ private fun ProjectOutputGroup(
 ) {
     val c = Leash.colors
     var expanded by remember(kind) { mutableStateOf(false) }
-    val kindTitle = when (kind) {
-        ProjectOutputKind.File -> stringResource(Res.string.proj_out_files)
-        ProjectOutputKind.Commit -> stringResource(Res.string.proj_out_commits)
-        ProjectOutputKind.Branch -> stringResource(Res.string.proj_out_branches)
-        ProjectOutputKind.Doc -> stringResource(Res.string.proj_out_docs)
-        ProjectOutputKind.Check -> stringResource(Res.string.proj_out_checks)
-        ProjectOutputKind.Link -> stringResource(Res.string.proj_out_links)
-    }
 
     Column(Modifier.fillMaxWidth()) {
         Row(
@@ -743,7 +737,7 @@ private fun ProjectOutputGroup(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Text(kindTitle, style = DeskType.of(11.5f, FontWeight.SemiBold), color = c.textSecondary)
+            Text(outputKindTitle(kind), style = DeskType.of(11.5f, FontWeight.SemiBold), color = c.textSecondary)
             Text(items.size.toString(), style = DeskType.meta.tabular(), color = c.textTertiary)
         }
         val visible = if (expanded) items else items.take(limit)
@@ -771,7 +765,7 @@ private fun ProjectOutputGroup(
 }
 
 @Composable
-private fun ProjectOutputRow(
+internal fun ProjectOutputRow(
     output: ProjectOutput,
     onOpenPath: (String) -> Unit,
 ) {

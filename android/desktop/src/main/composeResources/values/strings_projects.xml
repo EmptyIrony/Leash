@@ -18,7 +18,6 @@
     <string name="proj_notes_empty">Shared notes given to the coordinator and every new task.</string>
     <string name="proj_notes_save">Save Notes</string>
     <string name="proj_notes_saved">Notes saved</string>
-    <string name="proj_reports_empty">Coordinator reports appear here after a round of tasks finishes.</string>
     <string name="proj_coordinator_starting">Starting coordinator…</string>
     <string name="proj_coordinator_retry">Retry</string>
     <string name="proj_status_working">Working</string>

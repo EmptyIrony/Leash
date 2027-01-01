@@ -43,9 +43,32 @@ class DesktopShell(
     val localWorkspace = dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceController(model, scope, workspaceConfig, autoBind = coldIgnition)
 
     private val projectDrafts = HashMap<String, dev.leash.personal.desktop.projects.ProjectDrafts>()
+    private val seenReports = dev.leash.personal.desktop.projects.SeenReports(prefs)
 
     /** The unsent replies and notes of a project. */
-    internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts() }
+    internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts(seenReports) }
+
+    private val projectShown get() = DesktopNavigation.projectId(navigation.selection)?.let { projectDrafts(it) }
+
+    /** The report open as a page over the project on screen. */
+    val openReport: String? get() = projectShown?.openReportId
+
+    /** Back to the project from its report; false when none is open. */
+    fun leaveReport(): Boolean {
+        val drafts = projectShown?.takeIf { it.openReportId != null } ?: return false
+        drafts.openReportId = null
+        return true
+    }
+
+    /** A file is shown over the project on screen. */
+    internal val fileOverProject: Boolean get() = projectShown?.file != null
+
+    /** One step back: out of a report first, then through the places visited. */
+    val canGoBack: Boolean get() = openReport != null || navigation.canGoBack
+
+    fun goBack() {
+        if (!leaveReport()) navigation.goBack()
+    }
 
     /**
      * Opens [sessionId]'s owning active project (at its task, when it is a task's), else the conversation itself
@@ -58,6 +81,8 @@ class DesktopShell(
             openTask = { projectId, taskId -> projectDrafts(projectId).openTask(taskId) },
             fallbackSplitId = fallbackSplitId,
         )
+        // the coordinator's conversation is on the project's own page
+        leaveReport()
     }
 
     /** How long a link to a conversation waits for the bridge to say whose it is. */

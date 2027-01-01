@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,6 +34,9 @@ class ScreenSpec(
     /** How long what the page asks the bridge for takes to arrive. */
     val waitMs: Long = 0,
     val drag: Pair<Offset, Offset>? = null,
+    /** The window in dp, and how many pixels a dp is. */
+    val size: IntSize = IntSize(1100, 860),
+    val scale: Float = 1f,
     val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
@@ -130,6 +134,7 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("project-file-task", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 1_200) { ProjectFileScreens.Page(it, "docs/spec.pdf", task = true) },
     // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
     ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
+) + ReportScreens.all + listOf(
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

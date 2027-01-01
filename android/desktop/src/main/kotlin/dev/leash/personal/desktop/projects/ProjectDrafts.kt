@@ -1,10 +1,12 @@
 package dev.leash.personal.desktop.projects
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.leash.personal.core.protocol.ProjectContextResult
+import dev.leash.personal.core.protocol.ProjectReport
 import dev.leash.personal.core.protocol.ProjectTaskDetail
 
 internal enum class ProjectSideTab { Tasks, Notes, Reports }
@@ -22,7 +24,10 @@ internal data class UndoDoneOffer(val id: String, val taskId: String, val title:
  * Per-project UI state and drafts kept on [dev.leash.personal.desktop.app.DesktopShell]: moving between tabs,
  * opening a task's conversation, or switching projects loses nothing (ios `ProjectsModel` + `MacProjectsState`).
  */
-internal class ProjectDrafts {
+internal class ProjectDrafts(
+    /** The reports opened on this device: one not among them has a dot on the Reports tab and in the list. */
+    val seenReports: SeenReports = SeenReports(),
+) {
     var tab by mutableStateOf(ProjectSideTab.Tasks)
     var openTaskId by mutableStateOf<String?>(null)
     var leftTaskId by mutableStateOf<String?>(null)
@@ -41,8 +46,14 @@ internal class ProjectDrafts {
     /** Folded state of the hero dispatch graph card. */
     var heroCollapsed by mutableStateOf(false)
 
-    /** Reports opened by the user on this device (clears the new-report dot on the Reports tab). */
-    var seenReports by mutableStateOf(emptySet<String>())
+    /** The report open as a page over the workspace. */
+    var openReportId by mutableStateOf<String?>(null)
+
+    /** The reports read last (`projects/report`); one never changes. */
+    val fullReports = mutableStateMapOf<String, ProjectReport>()
+
+    /** Where the list of reports was left. */
+    val reportsList = LazyListState()
 
     var notes by mutableStateOf(NotesDraft())
     var savingNotes by mutableStateOf(false)
@@ -78,6 +89,11 @@ internal class ProjectDrafts {
         }
     }
 
+    fun keepReport(reportId: String, report: ProjectReport) {
+        if (fullReports.size >= KEPT_REPORTS) fullReports.clear()
+        fullReports[reportId] = report
+    }
+
     fun openTab(next: ProjectSideTab) {
         tab = next
     }
@@ -89,16 +105,13 @@ internal class ProjectDrafts {
             replyOpenTasks = replyOpenTasks + taskId
         }
         openTaskId = taskId
+        openReportId = null
     }
 
     fun closeTask() {
         leftTaskId = openTaskId
         if (cursorTaskId != null && openTaskId != null) cursorTaskId = openTaskId
         openTaskId = null
-    }
-
-    fun markReportSeen(reportId: String) {
-        if (reportId !in seenReports) seenReports = seenReports + reportId
     }
 
     fun hasReplyDraft(taskId: String): Boolean = !replies[taskId].isNullOrBlank()
@@ -129,3 +142,6 @@ internal data class NotesDraft(val loaded: ProjectContextResult? = null, val tex
 
 /** How many tasks of a project keep their record while they are not looked at. */
 internal const val KEPT_DETAILS = 10
+
+/** How many of a project's reports are kept once read. */
+private const val KEPT_REPORTS = 10
