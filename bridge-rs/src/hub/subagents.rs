@@ -472,8 +472,9 @@ impl Hub {
     /// A child session's update goes into its root's log, tagged with the child id; it never touches the root's state.
     pub(crate) fn on_child_update(&self, st: &mut Locked<'_>, child_id: &str, root: &str, update: &Value) {
         if !st.sessions.has(root) { return; }
-        let plain = self.agy_workspace_call(st, child_id, root, update);
-        let u = self.ordinary_card(root, normalize_update(plain.as_ref().map_or(update, |p| &p.call)));
+        let resolved = self.resolve_agy_call(st, child_id, root, update);
+        let src = resolved.as_ref().map_or(update, |r| &r.call);
+        let u = self.ordinary_card(root, normalize_update(if src.is_null() { &Value::Null } else { src }));
         let u = if u.is_null() { Value::object() } else { u };
         if u.get("sessionUpdate").as_str().is_some_and(|k| CHILD_DROPPED.contains(&k)) { return; }
         if u.get("sessionUpdate").as_str() == Some("config_option_update") && u.get("configOptions").truthy() {

@@ -149,8 +149,9 @@ impl Hub {
         }
         self.session_mut(&mut st, &sid, None);
         let raw = params.get("update");
-        let plain = self.agy_workspace_call(&mut st, &sid, &sid, raw);
-        let u = self.ordinary_card(&sid, normalize_update(plain.as_ref().map_or(raw, |p| &p.call)));
+        let resolved = self.resolve_agy_call(&mut st, &sid, &sid, raw);
+        let src = resolved.as_ref().map_or(raw, |r| &r.call);
+        let u = self.ordinary_card(&sid, normalize_update(if src.is_null() { &Value::Null } else { src }));
         let mut u = if u.is_null() { Value::object() } else { u };
         let synth_u = if u.get("rawOutput").is_null() && !raw.get("rawOutput").is_null() && super::util::is_tool(&u) {
             let mut c = u.clone();
@@ -318,13 +319,19 @@ impl Hub {
             };
             let mut params = params;
             let is_agy = self.is_agy(&st);
-            if method == "session/request_permission" && subagent.is_none() && self.own_tool(is_agy, &sid, params.get("toolCall")) {
+            let resolved_agy = if method == "session/request_permission" && is_agy {
+                self.resolve_agy_call(&mut st, &asked_in, &sid, params.get("toolCall"))
+            } else {
+                None
+            };
+            let tc_ref = resolved_agy.as_ref().map_or_else(|| params.get("toolCall"), |r| &r.call);
+            if method == "session/request_permission" && subagent.is_none() && self.own_tool(is_agy, &sid, tc_ref) {
                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
             }
             // Tools of bridge-served `leash_workspace` and `local_mcp` servers (R1, PR6 R2):
-            // - Antigravity: `agy_workspace_call` is the sole recognizer for `leash_workspace` (handles `call_mcp_tool`,
-            //   `mcp_leash_workspace_<Tool>`, and `toolCallId` ties; rejects contradictions and titles). Only `allow_once`
-            //   is used so Antigravity never stores a permanent `call_mcp_tool` grant.
+            // - Antigravity: `workspace/agycall.rs` is the sole recognizer + `toolCallId` tracker, matching ONLY the
+            //   session's exact active wire name(s) from `ExtensionHost` (`serves_wire`, no prefix matching). Only
+            //   `allow_once` is used so Antigravity never stores a permanent `call_mcp_tool` grant.
             //   - Real agy reviewer escalations (`!agy_unjudged_auto_review`) keep agy's card (rewritten with the real
             //     command/diff). Approving that card once lets the matching bridge risk gate pass without a second card.
             //   - Read-only / background-control tools: allow without a card outside Deny modes (plan / dontAsk);
@@ -340,33 +347,27 @@ impl Hub {
             let mut agy_call_key: Option<String> = None;
             let bridge_tool = if method == "session/request_permission" {
                 if is_agy {
-                    match self.agy_workspace_call(&mut st, &asked_in, &sid, params.get("toolCall")) {
-                        Some(p) => {
-                            let shape = crate::workspace::agycall::shape(params.get("toolCall"));
-                            params.set("toolCall", p.call);
-                            let ws_srv = crate::workspace::WORKSPACE_SERVER;
-                            if auto {
-                                agy_first_log = Some((p.tool.clone(), shape));
-                                agy_call_key = Some(crate::workspace::risk::call_key(&p.tool, params.at(&["toolCall", "rawInput"])));
-                            }
-                            if crate::workspace::ext::needs_no_approval(&p.tool) {
-                                Some(BridgeTool::WorkspaceNoApproval)
-                            } else if crate::workspace::ext::is_known_mutating_tool(&p.tool) {
-                                let kind = if matches!(p.tool.as_str(), "Write" | "Edit") { "edit" } else { "execute" };
-                                Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, p.tool), kind, workspace: true })
-                            } else {
-                                None
-                            }
+                    let ws_srv = crate::workspace::WORKSPACE_SERVER;
+                    let matched = resolved_agy.as_ref().filter(|r| {
+                        self.extensions.as_ref().is_some_and(|e| e.serves_wire(&self.id, &sid, ws_srv, &r.server))
+                    });
+                    if let Some(r) = matched {
+                        let shape = crate::workspace::agycall::shape(params.get("toolCall"));
+                        if auto {
+                            agy_first_log = Some((r.tool.clone(), shape));
+                            let empty_args = Value::object();
+                            agy_call_key = Some(crate::workspace::risk::call_key(&r.tool, r.input.as_ref().unwrap_or(&empty_args)));
                         }
-                        None => {
-                            if auto && self.serves_workspace(&sid) {
-                                self.log(format!(
-                                    "Antigravity's request in Auto is not known to be for the workspace, its card stays: {}",
-                                    crate::workspace::agycall::shape(params.get("toolCall"))
-                                ));
-                            }
+                        if crate::workspace::ext::needs_no_approval(&r.tool) {
+                            Some(BridgeTool::WorkspaceNoApproval)
+                        } else if crate::workspace::ext::is_known_mutating_tool(&r.tool) {
+                            let kind = if matches!(r.tool.as_str(), "Write" | "Edit") { "edit" } else { "execute" };
+                            Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, r.tool), kind, workspace: true })
+                        } else {
                             None
                         }
+                    } else {
+                        None
                     }
                 } else {
                     self.bridge_tool(&sid, params.get("toolCall"))
@@ -442,9 +443,22 @@ impl Hub {
                     return;
                 }
             }
+            if method == "session/request_permission" && is_agy && bridge_tool.is_none() && self.serves_workspace(&sid) {
+                let should_log = st.sessions.get_mut(&sid).is_some_and(|s| {
+                    let in_auto = !s.auto_approve && in_auto(s);
+                    in_auto && !std::mem::replace(&mut s.logged_unrecognized_agy_auto, true)
+                });
+                if should_log {
+                    self.log(format!(
+                        "unrecognized permission request in Auto on workspace conversation, its card stays: {}",
+                        crate::workspace::agycall::shape(params.get("toolCall")),
+                    ));
+                }
+            }
             // the phone shows a permission's tool from the request alone: it gets the notes the log's events carry
             if method == "session/request_permission" && params.get("toolCall").is_object() {
-                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, params.get("toolCall").clone()));
+                let tc_in = resolved_agy.map(|r| r.call).unwrap_or_else(|| params.get("toolCall").clone());
+                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, tc_in));
                 params.set("toolCall", tc);
             }
             let key = self.next_key(&mut st, 'r');
@@ -494,8 +508,10 @@ impl Hub {
     /// A permission request for a tool of a server of the bridge's own that it serves to this conversation.
     fn own_tool(&self, is_agy: bool, sid: &str, tool_call: &Value) -> bool {
         if is_agy && let Some(c) = crate::workspace::agycall::mcp_call(tool_call) {
-            let matched = OWN_TOOLS.iter().any(|(s, tools)| *s == c.server && tools.contains(&c.tool.as_str()));
-            return matched && self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, &c.server));
+            let Some(ext) = &self.extensions else { return false };
+            return OWN_TOOLS.iter().any(|(s, tools)| {
+                tools.contains(&c.tool.as_str()) && ext.serves_wire(&self.id, sid, s, &c.server)
+            });
         }
         let cc = tool_call.get("_meta").get("claudeCode");
         let name = if tool_call.get("name").is_null() { cc.get("toolName") } else { tool_call.get("name") };
@@ -507,22 +523,34 @@ impl Hub {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, own))
     }
 
-    /// A tool event or an approval's `toolCall` as the phones get it: a call of the workspace's tools looks like a call of
-    /// the harness's own (workspace/cards.rs), in the conversations that have a workspace.
-    pub(super) fn ordinary_card(&self, sid: &str, u: Value) -> Value {
-        let Some(card) = crate::workspace::cards::ordinary(&u) else { return u };
-        if self.serves_workspace(sid) { card } else { u }
-    }
-
     fn serves_workspace(&self, sid: &str) -> bool {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, crate::workspace::WORKSPACE_SERVER))
     }
 
-    /// A tool event or an approval's `toolCall` of Antigravity when it is a call of one of the workspace's tools, named as
-    /// such (workspace/agycall.rs). `session` is the one that sent it: a subagent's, or `root` itself.
-    pub(super) fn agy_workspace_call(&self, st: &mut State, session: &str, root: &str, u: &Value) -> Option<crate::workspace::agycall::Plain> {
-        if !(super::util::is_tool(u) || u.get("sessionUpdate").is_null() && u.is_object()) || !self.is_agy(st) || !self.serves_workspace(root) { return None; }
-        st.agy_calls.plain(session, u)
+    fn workspace_wire_names(&self, sid: &str) -> Vec<String> {
+        self.extensions.as_ref()
+            .map(|e| e.wire_names(&self.id, sid, crate::workspace::WORKSPACE_SERVER))
+            .unwrap_or_default()
+    }
+
+    /// A tool event or an approval's `toolCall` as the phones get it: a call of the workspace's tools looks like a call of
+    /// the harness's own (workspace/cards.rs), in the conversations that have a workspace. Checks every active wire name
+    /// so cards agree with `serves_wire` during reload overlap.
+    pub(super) fn ordinary_card(&self, sid: &str, u: Value) -> Value {
+        for ws_wire in self.workspace_wire_names(sid) {
+            if let Some(card) = crate::workspace::cards::ordinary_for(&u, &ws_wire) {
+                return card;
+            }
+        }
+        u
+    }
+
+    /// Resolves an Antigravity tool event or permission `toolCall` through the single tracker in `workspace/agycall.rs`.
+    /// `session` is the session that sent it (a subagent's, or `root` itself).
+    pub(super) fn resolve_agy_call(&self, st: &mut State, session: &str, root: &str, u: &Value) -> Option<crate::workspace::agycall::Resolved> {
+        if !(super::util::is_tool(u) || u.get("sessionUpdate").is_null() && u.is_object()) || !self.is_agy(st) { return None; }
+        let ws_wires = self.workspace_wire_names(root);
+        st.agy_calls.resolve(session, u, &ws_wires)
     }
 
     /// Identifies a tool of a bridge-served `leash_workspace` or `local_mcp` server attached to `sid` for non-Antigravity
@@ -540,26 +568,27 @@ impl Hub {
         let server = mcp_server.get("name").as_str();
         let raw = tool_call.get("name").as_str().or_else(|| cc.get("toolName").as_str())?;
 
-        if server.is_none() || server == Some(ws_srv) {
-            let ws_double = format!("mcp__{}__", ws_srv);
-            let ws_single = format!("mcp_{}_", ws_srv);
-            if let Some(tool) = raw
-                .strip_prefix(ws_double.as_str())
-                .or_else(|| raw.strip_prefix(ws_single.as_str()))
-                .or_else(|| if server == Some(ws_srv) { Some(raw) } else { None })
-                && !tool.is_empty()
-                && ext.serves(&self.id, sid, ws_srv)
-            {
-                if crate::workspace::ext::needs_no_approval(tool) {
-                    return Some(BridgeTool::WorkspaceNoApproval);
+        for ws_wire in ext.wire_names(&self.id, sid, ws_srv) {
+            if server.is_none() || server == Some(ws_wire.as_str()) {
+                let ws_double = format!("mcp__{}__", ws_wire);
+                let ws_single = format!("mcp_{}_", ws_wire);
+                if let Some(tool) = raw
+                    .strip_prefix(ws_double.as_str())
+                    .or_else(|| raw.strip_prefix(ws_single.as_str()))
+                    .or_else(|| if server == Some(ws_wire.as_str()) { Some(raw) } else { None })
+                    && !tool.is_empty()
+                {
+                    if crate::workspace::ext::needs_no_approval(tool) {
+                        return Some(BridgeTool::WorkspaceNoApproval);
+                    }
+                    // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
+                    // named `<ws_srv>_x` cannot match via the single-underscore prefix.
+                    if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {
+                        return None;
+                    }
+                    let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
+                    return Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, tool), kind, workspace: true });
                 }
-                // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
-                // named `<ws_srv>_x` cannot match via the single-underscore prefix.
-                if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {
-                    return None;
-                }
-                let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
-                return Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, tool), kind, workspace: true });
             }
         }
 

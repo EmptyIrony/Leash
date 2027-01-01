@@ -340,8 +340,8 @@ impl Hub {
         workspace: Option<&crate::protocol::SessionWorkspaceRef>,
     ) -> RpcResult {
         let Some(ext) = &self.extensions else { return Ok(Value::Null) };
-        let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
-        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp };
+        let (transport, in_mcp, unique_names) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none(), self.is_agy(&st)) };
+        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "uniqueNames" => unique_names };
         match session_id {
             Some(sid) => { args.set("sessionId", sid); args.set("cached", self.is_cached(sid)); ext.declarations(args) }
             None => {
@@ -357,8 +357,8 @@ impl Hub {
     /// Like `extensions_for` for a forked conversation: passes `forkedFrom` so a project coordinator keeps the parent's system prompt.
     pub(crate) fn extensions_for_fork(&self, cwd: &str, from_sid: &str, project: Option<&str>, client_id: Option<&str>) -> RpcResult {
         let Some(ext) = &self.extensions else { return Ok(Value::Null) };
-        let (transport, in_mcp) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none()) };
-        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "thread" => false, "forkedFrom" => from_sid, "cached" => self.is_cached(from_sid) };
+        let (transport, in_mcp, unique_names) = { let st = self.lock(); (self.extension_transport(&st), self.prompt_route(&st).is_none(), self.is_agy(&st)) };
+        let mut args = obj! { "hubId" => self.id.as_str(), "agentLabel" => self.label.as_str(), "cwd" => cwd, "transport" => transport, "instructionsInMcp" => in_mcp, "uniqueNames" => unique_names, "thread" => false, "forkedFrom" => from_sid, "cached" => self.is_cached(from_sid) };
         if let Some(p) = project { args.set("project", p); }
         if let Some(cid) = client_id { args.set("clientId", cid); }
         if let Some(ws) = self.workspace_peers.as_ref().and_then(|p| p.session_workspace(from_sid)) {
