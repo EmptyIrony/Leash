@@ -46,6 +46,7 @@
     <string name="chatd_new_here">在此新建对话</string>
     <string name="chatd_orchestrator">编排模式</string>
     <string name="chatd_path_copied">已复制路径</string>
+    <string name="chatd_path_gone">这个路径已经不存在了</string>
     <string name="chatd_placeholder_agent">问 Antigravity…</string>
     <string name="chatd_placeholder_agent_down">%1$s 没有运行</string>
     <string name="chatd_placeholder_claude">问 Claude…</string>

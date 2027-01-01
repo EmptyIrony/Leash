@@ -112,9 +112,12 @@ internal abstract class PointerScene {
         val out = mutableListOf<TextLayoutResult>()
         if (!action(out)) return@firstNotNullOfOrNull null
         val layout = out.first()
-        val at = layout.layoutInput.text.text.indexOf(text).takeIf { it >= 0 } ?: return@firstNotNullOfOrNull null
-        val a = layout.getBoundingBox(at)
-        val b = layout.getBoundingBox(at + text.length - 1)
+        // a path is drawn with characters one does not see
+        val drawn = layout.layoutInput.text.text
+        val seen = drawn.indices.filter { drawn[it].category != CharCategory.FORMAT }
+        val at = seen.map { drawn[it] }.joinToString("").replace('\u00A0', ' ').indexOf(text).takeIf { it >= 0 } ?: return@firstNotNullOfOrNull null
+        val a = layout.getBoundingBox(seen[at])
+        val b = layout.getBoundingBox(seen[at + text.length - 1])
         // just inside the outer edges, so that the letters themselves are selected
         val o = n.positionInWindow
         o + Offset(a.left + 0.5f, a.center.y) to o + Offset(b.right - 0.5f, b.center.y)

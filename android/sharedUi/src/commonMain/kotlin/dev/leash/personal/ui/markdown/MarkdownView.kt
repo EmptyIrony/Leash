@@ -47,6 +47,8 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -147,13 +149,18 @@ fun InlineText(
     text: AnnotatedString, style: TextStyle, color: Color, modifier: Modifier = Modifier, textAlign: TextAlign? = null, index: Long = 0,
 ) {
     val codeBg = Leash.colors.codeBg
-    val ranges = remember(text) { text.getStringAnnotations(CODE_TAG, 0, text.length).map { it.start to it.end } }
+    val broken = if (isDesktopPlatform) remember(text) { text.withPathBreaks() } else null
+    val ranges = remember(text) { (broken?.text ?: text).let { t -> t.getStringAnnotations(CODE_TAG, 0, t.length) }.map { it.start to it.end } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val deco = if (ranges.isEmpty()) Modifier else Modifier.drawBehind {
         val l = layout ?: return@drawBehind
         val r = 4.dp.toPx()
         val vInset = 2.dp.toPx()
         val hPad = 2.dp.toPx()
+        // a line with Chinese in it is a little higher: beside the baseline the fill is the same on every line
+        val usual = (0 until l.lineCount).minBy { l.getLineBottom(it) - l.getLineTop(it) }
+        val above = l.getLineBaseline(usual) - l.getLineTop(usual) - vInset
+        val below = l.getLineBottom(usual) - l.getLineBaseline(usual) - vInset
         for ((start, end) in ranges) {
             if (start >= end || end > l.layoutInput.text.length) continue
             val first = l.getLineForOffset(start)
@@ -162,12 +169,13 @@ fun InlineText(
                 val s = maxOf(start, l.getLineStart(line))
                 val e = minOf(end, l.getLineEnd(line, visibleEnd = true))
                 if (s >= e) continue
-                val x1 = l.getHorizontalPosition(s, usePrimaryDirection = true)
-                val x2 = l.getHorizontalPosition(e, usePrimaryDirection = true)
-                val left = minOf(x1, x2) - hPad
-                val right = maxOf(x1, x2) + hPad
-                val top = l.getLineTop(line) + vInset
-                val bottom = l.getLineBottom(line) - vInset
+                // the letters themselves: where a word is broken, the place behind its last letter is on the next line
+                val a = l.getBoundingBox(s)
+                val b = l.getBoundingBox((e - 1 downTo s).firstOrNull { !isUnseen(l.layoutInput.text[it]) } ?: continue)
+                val left = minOf(a.left, b.left) - hPad
+                val right = maxOf(a.right, b.right) + hPad
+                val top = l.getLineBaseline(line) - above
+                val bottom = l.getLineBaseline(line) + below
                 drawRoundRect(codeBg, Offset(left, top), Size(right - left, bottom - top), CornerRadius(r, r))
             }
         }
@@ -178,7 +186,7 @@ fun InlineText(
     }
     val linkMenu = LocalLinkMenu.current
     if (linkMenu == null) {
-        PointerText(text, style, color, modifier.then(deco), textAlign, index = index, onTextLayout = { layout = it })
+        PointerText(text, style, color, modifier.then(deco), textAlign, index = index, broken = broken, onTextLayout = { layout = it })
         return
     }
     // a secondary click on a link opens the link menu there; anywhere else it goes on to the row's own menu
@@ -186,7 +194,7 @@ fun InlineText(
     val density = LocalDensity.current
     Box(modifier) {
         PointerText(
-            text, style, color, deco, textAlign, index = index, onTextLayout = { layout = it },
+            text, style, color, deco, textAlign, index = index, broken = broken, onTextLayout = { layout = it },
             onLinkMenu = { target, at -> menu = target to with(density) { DpOffset(at.x.toDp(), at.y.toDp()) } },
         )
         menu?.let { (target, at) -> linkMenu.Menu(target, at) { menu = null } }
@@ -199,7 +207,7 @@ internal val LINK_CLICK_SLOP = 4.dp
 /**
  * Text for a mouse. Compose's own link annotations take the press; here the links of [text] are only drawn, and a click (a press and
  * a release on the same link, not a drag) opens one. The pointer is a hand over them. In a message it is selectable as its block
- * [index].
+ * [index]. [broken] is how it is drawn when its lines end at chosen places; only the layout knows of that.
  */
 @Composable
 internal fun PointerText(
@@ -211,16 +219,18 @@ internal fun PointerText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     index: Long = 0,
+    broken: DrawnWords? = null,
     onTextLayout: (TextLayoutResult) -> Unit = {},
     onLinkMenu: ((LinkTarget, Offset) -> Unit)? = null,
 ) {
-    val drawn = remember(text) { text.withDrawnLinks() }
-    val hasLinks = drawn !== text
+    val shown = broken?.text ?: text
+    val drawn = remember(shown) { shown.withDrawnLinks() }
+    val hasLinks = drawn !== shown
     val uriHandler = LocalUriHandler.current
     val message = LocalSelectableMessage.current
     val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
     var overLink by remember { mutableStateOf(false) }
-    val currentText by rememberUpdatedState(text)
+    val currentText by rememberUpdatedState(shown)
     val currentMenu by rememberUpdatedState(onLinkMenu)
     val links = if (!hasLinks) Modifier else Modifier
         .pointerInput(uriHandler) {
@@ -261,8 +271,10 @@ internal fun PointerText(
             }
         }
         .then(if (overLink) Modifier.pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true) else Modifier)
+    // a screen reader gets the words without what is not seen
+    val spoken = if (broken == null) Modifier else Modifier.semantics { this.text = text }
     Text(
-        drawn, modifier.then(links).then(message?.text(index, text.text, layout) ?: Modifier),
+        drawn, modifier.then(links).then(message?.text(index, text.text, layout, broken) ?: Modifier).then(spoken),
         style = style, color = color, textAlign = textAlign, maxLines = maxLines, overflow = overflow,
         onTextLayout = { layout.value = it; onTextLayout(it) },
     )
@@ -281,10 +293,10 @@ private fun AnnotatedString.withDrawnLinks(): AnnotatedString {
 /** The character drawn at [position]; null beside the glyphs (the empty end of a line, below the last one). */
 internal fun TextLayoutResult.charAt(position: Offset): Int? {
     val offset = getOffsetForPosition(position)
-    for (at in offset downTo maxOf(offset - 1, 0)) {
-        if (at < layoutInput.text.length && getBoundingBox(at).contains(position)) return at
-    }
-    return null
+    val text = layoutInput.text
+    val after = (offset until text.length).firstOrNull { !isUnseen(text[it]) }
+    val before = (minOf(offset, text.length) - 1 downTo 0).firstOrNull { !isUnseen(text[it]) }
+    return listOfNotNull(after, before).firstOrNull { getBoundingBox(it).contains(position) }
 }
 
 private fun linkTarget(text: AnnotatedString, at: Int, link: LinkAnnotation): LinkTarget {

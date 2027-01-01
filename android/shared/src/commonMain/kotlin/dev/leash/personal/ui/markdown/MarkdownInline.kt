@@ -59,9 +59,9 @@ object MarkdownInline {
             if (c == '[') {
                 val close = matchingBracket(s, i)
                 if (close > 0 && close + 1 < s.length && s[close + 1] == '(') {
-                    val pEnd = s.indexOf(')', close + 2)
+                    val pEnd = targetEnd(s, close + 2)
                     if (pEnd > 0) {
-                        val target = s.substring(close + 2, pEnd).trim().removeSurrounding("<", ">").substringBefore(' ')
+                        val target = linkTarget(s.substring(close + 2, pEnd).trim())
                         flush()
                         val local = MarkdownImages.localPath(target)
                         val inner = base.copy(href = if (local == null) target else null, filePath = local)
@@ -112,6 +112,30 @@ object MarkdownInline {
             i++
         }
         flush()
+    }
+
+    /** The ")" that ends a link's target. A Windows path may have some of its own: C:\Program Files (x86)\a.md. */
+    private fun targetEnd(s: String, from: Int): Int {
+        val end = s.indexOf(')', from)
+        if (end < 0 || !WindowsPaths.startsAtDrive(s.substring(from, end).trimStart().removePrefix("<"))) return end
+        var depth = 0
+        for (i in from until s.length) {
+            if (s[i] == '(') depth++
+            if (s[i] == ')' && --depth < 0) return i
+        }
+        return end
+    }
+
+    private val title = Regex("""\s+("[^"]*"|'[^']*')$""")
+
+    /** A link's target without its title. A space ends it, except in <…> and in a path from a drive on. */
+    private fun linkTarget(written: String): String {
+        val t = title.replace(written, "")
+        return when {
+            t.length > 1 && t.startsWith("<") && t.endsWith(">") -> t.substring(1, t.length - 1)
+            WindowsPaths.startsAtDrive(t) -> t
+            else -> t.substringBefore(' ')
+        }
     }
 
     private fun matchingBracket(s: String, open: Int): Int {
