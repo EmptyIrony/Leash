@@ -496,7 +496,8 @@ internal fun ProjectDiffStat(files: Long? = null, adds: Long, dels: Long, modifi
     val c = Leash.colors
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (files != null && files > 0L) {
-            Text(stringResource(Res.string.proj_files_count, files.toInt()), style = DeskType.stats, color = c.textSecondary, maxLines = 1)
+            val count = files.toInt()
+            Text(pluralStringResource(Res.plurals.proj_files_count, count, count), style = DeskType.stats, color = c.textSecondary, maxLines = 1)
         }
         if (adds > 0L) {
             Text("+$adds", style = DeskType.stats, color = c.success, maxLines = 1)

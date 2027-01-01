@@ -57,12 +57,12 @@
     <string name="proj_more">更多</string>
     <string name="proj_back_esc">返回 (Esc)</string>
     <string name="proj_open_conversation">打开完整对话</string>
-    <string name="proj_copy_branch">拷贝 branch 名</string>
-    <string name="proj_copy_path">拷贝路径</string>
-    <string name="proj_copy_command">拷贝命令</string>
-    <string name="proj_copy_hash">拷贝 hash</string>
-    <string name="proj_copy_name">拷贝名称</string>
-    <string name="proj_copy_link">拷贝链接</string>
+    <string name="proj_copy_branch">复制 branch 名</string>
+    <string name="proj_copy_path">复制路径</string>
+    <string name="proj_copy_command">复制命令</string>
+    <string name="proj_copy_hash">复制 hash</string>
+    <string name="proj_copy_name">复制名称</string>
+    <string name="proj_copy_link">复制链接</string>
     <string name="proj_copied">已复制</string>
     <string name="proj_remove_worktree_menu">移除 worktree…</string>
     <string name="proj_remove_worktree_title">移除 worktree？</string>
@@ -126,13 +126,20 @@
     <string name="proj_agent_not_running_note">%1$s 没有运行。</string>
     <string name="proj_stopped_note">这一轮没跑完就被停了。</string>
     <string name="proj_restart_agent">重启 agent</string>
-    <string name="proj_coord_requests_waiting">大管家的对话里有 %1$d 个请求等你处理</string>
-    <string name="proj_files_count">%1$d 个文件</string>
+    <plurals name="proj_coord_requests_waiting">
+        <item quantity="other">大管家的对话里有 %1$d 个请求等你处理</item>
+    </plurals>
+    <plurals name="proj_files_count">
+        <item quantity="other">%1$d 个文件</item>
+    </plurals>
     <string name="proj_active_time">已工作 %1$s</string>
     <string name="proj_started_at">%1$s开始</string>
-    <string name="proj_turns_count">%1$d 轮</string>
-    <string name="proj_tools_count">%1$d 个工具</string>
-    <string name="proj_task_gone">这个任务已经不在了。</string>
+    <plurals name="proj_turns_count">
+        <item quantity="other">%1$d 轮</item>
+    </plurals>
+    <plurals name="proj_tools_count">
+        <item quantity="other">%1$d 个工具</item>
+    </plurals>
     <string name="proj_tasks_count">%1$d 个任务</string>
     <string name="proj_form_name">项目名称</string>
     <string name="proj_form_name_hint">例如：核心重构与测试</string>
