@@ -31,6 +31,7 @@ import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.KeepFieldWhileHidden
 import dev.leash.personal.desktop.app.LocalTitleBar
 import dev.leash.personal.desktop.app.RestWhileMinimized
+import dev.leash.personal.desktop.app.SurviveLostGpu
 import dev.leash.personal.desktop.app.TitleBar
 import dev.leash.personal.desktop.app.WindowChrome
 import dev.leash.personal.desktop.app.runShortcut
@@ -179,6 +180,7 @@ fun main(args: Array<String>) {
             DesktopTheme(dark = dark) {
                 WindowChrome(window, titleBar, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark)
                 RestWhileMinimized(window)
+                SurviveLostGpu(window)
                 KeepFieldWhileHidden(window)
                 CompositionLocalProvider(LocalTitleBar provides titleBar) { DesktopRoot(shell) }
             }
@@ -200,6 +202,7 @@ fun main(args: Array<String>) {
                 DesktopTheme(dark = dark) {
                     WindowChrome(window, titleBar, Desk.colors.canvas, Leash.colors.textPrimary, dark)
                     RestWhileMinimized(window)
+                    SurviveLostGpu(window)
                     CompositionLocalProvider(LocalTitleBar provides titleBar) {
                         Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) }
                     }

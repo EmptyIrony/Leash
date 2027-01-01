@@ -3,6 +3,7 @@ package dev.leash.personal.desktop
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.proj_coord_requests_waiting
 import dev.leash.personal.desktop.res.proj_files_count
+import dev.leash.personal.desktop.res.proj_tasks_count
 import dev.leash.personal.desktop.res.proj_tools_count
 import dev.leash.personal.desktop.res.proj_turns_count
 import java.io.File
@@ -59,6 +60,8 @@ class DesktopStringsTest {
         try {
             assertEquals("1 file", getPluralString(Res.plurals.proj_files_count, 1, 1))
             assertEquals("2 files", getPluralString(Res.plurals.proj_files_count, 2, 2))
+            assertEquals("1 task", getPluralString(Res.plurals.proj_tasks_count, 1, 1))
+            assertEquals("2 tasks", getPluralString(Res.plurals.proj_tasks_count, 2, 2))
             assertEquals("1 turn", getPluralString(Res.plurals.proj_turns_count, 1, 1))
             assertEquals("2 turns", getPluralString(Res.plurals.proj_turns_count, 2, 2))
             assertEquals("1 tool", getPluralString(Res.plurals.proj_tools_count, 1, 1))

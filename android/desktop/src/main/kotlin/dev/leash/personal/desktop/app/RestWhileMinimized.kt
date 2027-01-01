@@ -51,7 +51,7 @@ fun RestWhileMinimized(window: JFrame) {
     }
 }
 
-private fun skiaLayer(c: Component): SkiaLayer? =
+internal fun skiaLayer(c: Component): SkiaLayer? =
     c as? SkiaLayer ?: (c as? Container)?.components?.firstNotNullOfOrNull(::skiaLayer)
 
 /** Draws with [real], but while the window is [minimized] only the picture [real] drew last. */

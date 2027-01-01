@@ -19,8 +19,8 @@ import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,23 +80,11 @@ import org.jetbrains.compose.resources.stringResource
 fun DesktopChatHost(sessionId: String, openSession: (String) -> Unit) {
     val nav = LocalDesktopShell.current.navigation
     // a file or diff picked in one conversation does not follow to the next
-    var shown by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(sessionId) {
-        if (shown != null && shown != sessionId) nav.clearInspectorTarget()
-        shown = sessionId
+    DisposableEffect(sessionId) {
+        nav.panelShown(sessionId)
+        onDispose { nav.panelLeft(sessionId) }
     }
-    val shell = LocalDesktopShell.current
-    // rendered text keeps the opener it was drawn with, so it is one opener that reads what is current
-    val current by rememberUpdatedState(sessionId)
-    val openFile: (String) -> Unit = remember(shell) {
-        { path ->
-            val id = current
-            shell.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                openNamedFile(shell, path, shell.model.store(id).agent, id) { if (current == id) nav.inspectFile(path) }
-            }
-        }
-    }
-    CompositionLocalProvider(LocalSheetPresenter provides DesktopSheetPresenter, LocalOpenFile provides openFile) {
+    CompositionLocalProvider(LocalSheetPresenter provides DesktopSheetPresenter, LocalOpenFile provides rememberFileOpener(sessionId, primary = true)) {
         val primary: @Composable (Modifier) -> Unit = { m -> PrimaryPane(sessionId, openSession, m) }
         when {
             !nav.showInspector -> primary(Modifier.fillMaxSize())
@@ -135,6 +123,22 @@ fun DesktopChatHost(sessionId: String, openSession: (String) -> Unit) {
                     )
                     DesktopInspectorPanel(sessionId, Modifier.width(width.dp).fillMaxHeight())
                 }
+            }
+        }
+    }
+}
+
+/** Opens in the panel what the conversation [sessionId] names, read through that conversation; not [primary]: Split View's second. */
+@Composable
+internal fun rememberFileOpener(sessionId: String, primary: Boolean): (String) -> Unit {
+    val shell = LocalDesktopShell.current
+    // rendered text keeps the opener it was drawn with, so it is one opener that reads what is current
+    val current by rememberUpdatedState(sessionId)
+    return remember(shell, primary) {
+        { path ->
+            val id = current
+            shell.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                openNamedFile(shell, path, shell.model.store(id).agent, id) { if (current == id) shell.navigation.inspectFile(path, id.takeUnless { primary }) }
             }
         }
     }

@@ -143,6 +143,16 @@ registered, so with Leash not running a click starts nothing. Starting it from t
   Settings, which says so, whenever its window gets the keyboard.
 - `get_Setting` fails with "element not found" until the app has shown its first toast: that means enabled.
 
+## A lost graphics device
+
+A driver that is installed, updated or reset takes the Direct3D device away from every running app. skiko (0.150.2, and 0.158.0
+still) checks none of the calls that say so: the window stands still, and its next change of size ends the process
+(`makeDirectXSurface` reads a buffer that is not there; 2027-01-01, when a chipset driver restarted the card's PCIe port).
+`app/SurviveLostGpu.kt` asks the device before every frame (0.5 µs) and has skiko start its renderer anew; without a card it
+draws in software and tries Direct3D again after 1 s, 2 s, … 60 s. It reaches into skiko by reflection and by the place of two
+fields in a native object: after a change of skiko's version run `SurviveLostGpuTest` on a PC with a graphics card (elsewhere
+the part with the real window is skipped), and drop all of it once skiko handles this itself.
+
 ## Project reports
 
 `projects/DesktopProjectReport*.kt`, after the Mac's `ProjectReportPage`. What the charts draw (lanes, steps, ring arcs, the

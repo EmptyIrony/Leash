@@ -23,8 +23,11 @@ enum class SplitPane { Primary, Split }
 
 /** What the Inspector's preview shows: a file, or a turn's changes. */
 sealed interface InspectorTarget {
-    data class File(val path: String) : InspectorTarget
-    data class Changes(val changes: TurnChanges) : InspectorTarget
+    /** The conversation it is from, when that is not the one the panel belongs to (the second in Split View). */
+    val sessionId: String?
+
+    data class File(val path: String, override val sessionId: String? = null) : InspectorTarget
+    data class Changes(val changes: TurnChanges, override val sessionId: String? = null) : InspectorTarget
 }
 
 /** File > New Thread… / New Schedule…: the Team view opens that sheet. */
@@ -83,7 +86,10 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         get() = _showInspector
         set(value) {
             _showInspector = value
-            if (!value) focusedPane = SplitPane.Primary
+            if (value) return
+            focusedPane = SplitPane.Primary
+            // the second conversation is closed with the panel
+            if (inspectorTarget?.sessionId != null) clearInspectorTarget()
         }
 
     private var _inspectorTab by mutableStateOf(InspectorTab.Changes)
@@ -96,6 +102,14 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         }
 
     var inspectorTarget by mutableStateOf<InspectorTarget?>(null)
+        private set
+
+    /** The conversation whose panel is on screen, and the one whose panel [inspectorTarget] was opened in. */
+    private var panelSession: String? = null
+    private var targetPanelSession: String? = null
+
+    /** The conversations the bridge listed last. */
+    private var listed: Set<String> = emptySet()
 
     /** Changes was open when a file came up on Files: without the file it is Changes again (on the Mac a file covers either tab). */
     private var changesUnderFile = false
@@ -125,7 +139,15 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         }
 
     /** A second conversation pinned in the Split tab (null: the app picks one). */
-    var splitSessionId by mutableStateOf<String?>(null)
+    var splitSessionId: String?
+        get() = _splitSessionId
+        set(value) {
+            _splitSessionId = value
+            val from = inspectorTarget?.sessionId
+            if (from != null && from != value) clearInspectorTarget()
+        }
+    private var _splitSessionId by mutableStateOf<String?>(null)
+
     /** Which split pane a conversation click opens into while Dual Split is on. */
     var focusedPane by mutableStateOf(SplitPane.Primary)
     /** Ctrl+Shift+M: toggles voice input in the composer on screen. */
@@ -279,23 +301,50 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         teamNew = what
     }
 
-    fun inspectFile(path: String) {
+    /** [sessionId] as in [InspectorTarget.sessionId]. */
+    fun inspectFile(path: String, sessionId: String? = null) {
         val fromChanges = inspectorTab == InspectorTab.Changes || changesUnderFile
-        inspectorTarget = InspectorTarget.File(path)
+        inspect(InspectorTarget.File(path, sessionId))
         inspectorTab = InspectorTab.Files
         changesUnderFile = fromChanges
         showInspector = true
     }
 
-    fun inspectChanges(changes: TurnChanges) {
-        inspectorTarget = InspectorTarget.Changes(changes)
+    /** [sessionId] as in [InspectorTarget.sessionId]. */
+    fun inspectChanges(changes: TurnChanges, sessionId: String? = null) {
+        inspect(InspectorTarget.Changes(changes, sessionId))
         inspectorTab = InspectorTab.Changes
         showInspector = true
+    }
+
+    private fun inspect(target: InspectorTarget) {
+        inspectorTarget = target
+        targetPanelSession = panelSession
+        // the Split tab, which goes out of sight now, comes back with the same conversation, not with the latest then
+        if (target.sessionId != null && panelSession != null) splitSessionId = target.sessionId
     }
 
     fun clearInspectorTarget() {
         inspectorTarget = null
         if (changesUnderFile) inspectorTab = InspectorTab.Changes
+    }
+
+    /** [sessionId] is on screen with its panel: a file or changes opened anywhere else do not follow there. */
+    fun panelShown(sessionId: String) {
+        panelSession = sessionId
+        if (inspectorTarget != null && targetPanelSession != sessionId) clearInspectorTarget()
+    }
+
+    fun panelLeft(sessionId: String) {
+        if (panelSession == sessionId) panelSession = null
+    }
+
+    /** The bridge's list is [ids] now: what is shown of a second conversation that is no longer there goes with it. */
+    fun sessionsChanged(ids: Set<String>) {
+        if (ids.isEmpty()) return   // not read yet, or no bridge
+        val from = inspectorTarget?.sessionId
+        if (from != null && from in listed && from !in ids) clearInspectorTarget()
+        listed = ids
     }
 
     private var lastJump: String? = null

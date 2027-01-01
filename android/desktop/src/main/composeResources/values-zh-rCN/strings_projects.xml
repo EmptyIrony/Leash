@@ -139,7 +139,9 @@
     <plurals name="proj_tools_count">
         <item quantity="other">%1$d 个工具</item>
     </plurals>
-    <string name="proj_tasks_count">%1$d 个任务</string>
+    <plurals name="proj_tasks_count">
+        <item quantity="other">%1$d 个任务</item>
+    </plurals>
     <string name="proj_form_name">项目名称</string>
     <string name="proj_form_name_hint">例如：核心重构与测试</string>
     <string name="proj_form_color">颜色</string>

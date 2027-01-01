@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +51,7 @@ import dev.leash.personal.desktop.chat.DesktopChatView
 import dev.leash.personal.desktop.chat.FileHere
 import dev.leash.personal.desktop.chat.findFileHere
 import dev.leash.personal.desktop.chat.onAnyPress
+import dev.leash.personal.desktop.chat.rememberFileOpener
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.res.chatd_path_copied
 import dev.leash.personal.desktop.res.insp_back_to_list
@@ -74,6 +76,7 @@ import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.problemText
 import dev.leash.personal.desktop.ui.SheetHeader
 import dev.leash.personal.desktop.ui.ToolbarIconButton
+import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.design.components.EmptyState
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
@@ -119,8 +122,9 @@ internal fun InspectorFiles(sessionId: String) {
     when (val t = nav.inspectorTarget) {
         is InspectorTarget.File -> {
             val model = LocalDesktopShell.current.model
-            val store = remember(sessionId) { model.store(sessionId) }
-            FilePreview(t.path, store.agent, sessionId, onClose = { nav.clearInspectorTarget() })
+            val from = t.sessionId ?: sessionId
+            val store = remember(from) { model.store(from) }
+            FilePreview(t.path, store.agent, from, onClose = { nav.clearInspectorTarget() })
         }
         else -> FolderBrowser(sessionId)
     }
@@ -326,6 +330,8 @@ internal fun InspectorSplit(primaryId: String) {
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Desk.colors.hairline))
-        DesktopChatView(splitId, primary = false, openSession = { nav.openConversation(it) }, modifier = Modifier.weight(1f).fillMaxWidth())
+        CompositionLocalProvider(LocalOpenFile provides rememberFileOpener(splitId, primary = false)) {
+            DesktopChatView(splitId, primary = false, openSession = { nav.openConversation(it) }, modifier = Modifier.weight(1f).fillMaxWidth())
+        }
     }
 }

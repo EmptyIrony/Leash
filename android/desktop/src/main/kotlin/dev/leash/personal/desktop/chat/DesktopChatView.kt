@@ -369,7 +369,7 @@ internal fun DesktopChatView(
         LocalReturnFocus provides cs::requestFocus,
         LocalChatVersion provides version,
         LocalTranscript provides Transcript(agent, sessionId),
-        LocalOpenChanges provides { nav.inspectChanges(it) },
+        LocalOpenChanges provides { nav.inspectChanges(it, sessionId.takeUnless { primary }) },
         LocalLinkMenu provides linkMenu,
     ) {
         // Ctrl+. stops the running turn from anywhere in the conversation (ios ChatView's hidden ⌘. button)
