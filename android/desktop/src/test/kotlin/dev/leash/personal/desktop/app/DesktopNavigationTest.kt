@@ -141,6 +141,41 @@ class DesktopNavigationTest {
         assertTrue(nav.showInspector)
     }
 
+    @Test fun aFileOpensOnItsTabWhicheverWasOpen() {
+        for (tab in InspectorTab.entries) {
+            nav.inspectorTab = tab
+            nav.showInspector = false
+            nav.inspectFile("/src/Parser.kt")
+            assertTrue(nav.showInspector)
+            assertEquals("from $tab", InspectorTab.Files, nav.inspectorTab)
+            assertEquals(InspectorTarget.File("/src/Parser.kt"), nav.inspectorTarget)
+        }
+    }
+
+    /** ios: a file covers Changes and Files alike, so without it the tab is the one from before. */
+    @Test fun aClosedFileLeadsBackToTheTabItCovered() {
+        nav.inspectFile("/a.kt")
+        nav.inspectFile("/b.kt")
+        nav.clearInspectorTarget()
+        assertEquals(InspectorTab.Changes, nav.inspectorTab)
+        nav.inspectorTab = InspectorTab.Files
+        nav.inspectFile("/a.kt")
+        nav.clearInspectorTarget()
+        assertEquals(InspectorTab.Files, nav.inspectorTab)
+    }
+
+    @Test fun aTabPickedOverAFileStays() {
+        nav.inspectFile("/a.kt")
+        nav.inspectorTab = InspectorTab.Split
+        nav.clearInspectorTarget()
+        assertEquals(InspectorTab.Split, nav.inspectorTab)
+        nav.inspectorTab = InspectorTab.Changes
+        nav.inspectFile("/a.kt")
+        nav.browseFiles()
+        nav.clearInspectorTarget()
+        assertEquals(InspectorTab.Files, nav.inspectorTab)
+    }
+
     @Test fun anOpenRequestClosesTheOverlays() {
         nav.showQuickSwitcher = true
         nav.showNew = true

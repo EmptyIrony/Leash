@@ -17,6 +17,7 @@ import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.welcome.DesktopIgnitionOverlay
 import dev.leash.personal.ui.design.LeashIcons
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * A screen `:desktop:renderScreens` draws, on a [DesktopShell] whose model is connected to the demo bridge. [name] names the
@@ -89,6 +90,7 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("settings-connection", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.Connection) }),
     // what is below the window's fold on General and Connection
     ScreenSpec("settings-general-end", content = { SettingsScreen(it, SettingsTab.General, scrolledToEnd = true) }),
+    ScreenSpec("settings-notifications-off", prepare = { it.notificationsOff = MutableStateFlow(true) }, content = { SettingsScreen(it, SettingsTab.General, scrolledToEnd = true) }),
     ScreenSpec("settings-connection-end", content = { SettingsScreen(it, SettingsTab.Connection, scrolledToEnd = true) }),
     ScreenSpec("settings-shortcuts", content = { SettingsScreen(it, SettingsTab.Shortcuts) }),
     // on-device thought translation: the settings section off, downloading, after a failure and ready; then thoughts themselves

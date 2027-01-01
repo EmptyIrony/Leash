@@ -91,10 +91,14 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
         get() = _inspectorTab
         set(value) {
             _inspectorTab = value
+            changesUnderFile = false
             if (value != InspectorTab.Split) focusedPane = SplitPane.Primary
         }
 
     var inspectorTarget by mutableStateOf<InspectorTarget?>(null)
+
+    /** Changes was open when a file came up on Files: without the file it is Changes again (on the Mac a file covers either tab). */
+    private var changesUnderFile = false
 
     private var _placement by mutableStateOf(prefs.string(DesktopPrefs.INSPECTOR_PLACEMENT)?.let { k -> InspectorPlacement.entries.firstOrNull { it.key == k } } ?: InspectorPlacement.Auto)
 
@@ -276,8 +280,10 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
     }
 
     fun inspectFile(path: String) {
+        val fromChanges = inspectorTab == InspectorTab.Changes || changesUnderFile
         inspectorTarget = InspectorTarget.File(path)
-        if (inspectorTab == InspectorTab.Split) inspectorTab = InspectorTab.Files
+        inspectorTab = InspectorTab.Files
+        changesUnderFile = fromChanges
         showInspector = true
     }
 
@@ -289,6 +295,7 @@ class DesktopNavigation(private val prefs: DesktopPrefs = DesktopPrefs(null)) {
 
     fun clearInspectorTarget() {
         inspectorTarget = null
+        if (changesUnderFile) inspectorTab = InspectorTab.Changes
     }
 
     private var lastJump: String? = null
