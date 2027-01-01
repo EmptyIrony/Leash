@@ -62,7 +62,7 @@ struct Look {
 
 impl Look {
     /// `git status` also reads the `.git` of a submodule, and that of a folder it comes to in search of new files. An error when
-    /// one of them leads away. Where there are too many folders to know, new files are left out.
+    /// one of them leads away. None when there are too many folders to know or git fails.
     fn status(&self) -> Result<Option<String>, Unsafe> {
         // this one goes by the index alone
         let index = self.git(&["ls-files", "-s", "-z"]).ok_or(Unsafe)?;
@@ -71,8 +71,8 @@ impl Look {
             if Instant::now() > self.folders_until { return Err(Unsafe); }
             if go(&format!("{}/.git", name), &self.top, None)?.is_some() { self.runs_programs(&self.top.join(name))?; }
         }
-        let new_files = if self.knows_folders(&submodules)? { "--untracked-files=normal" } else { "--untracked-files=no" };
-        Ok(self.git(&["status", "--short", new_files, "--ignore-submodules=dirty"]))
+        if !self.knows_folders(&submodules)? { return Ok(None); }
+        Ok(self.git(&["status", "--short", "--untracked-files=normal", "--ignore-submodules=dirty"]))
     }
 
     /// Looks for a `.git` in every folder that is not ignored. False when there are too many.
@@ -380,7 +380,8 @@ mod tests {
         fs::create_dir_all(r.0.join("proj/new")).unwrap();
         r.put("proj/new/x.txt", "");
         assert_eq!(r.state().unwrap().status, new(), "an ordinary submodule costs nothing");
-        assert_eq!(few(), Some(vec![]), "too many folders to know them");
+        let limited = read_within(&r.0.join("proj"), &r.0.join("home"), 1).unwrap();
+        assert_eq!((limited.branch.as_deref(), limited.status, limited.commits.len()), (Some("trunk"), None, 1), "too many folders to know them");
 
         let away = "gitdir: //host.invalid/git";
         fs::create_dir_all(r.0.join("proj/ignored/x")).unwrap();

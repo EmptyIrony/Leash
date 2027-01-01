@@ -49,11 +49,7 @@ extension ChatView {
                     Button("Turbo — approve everything", role: .destructive) { enableApproveAll(mode) }
                 }
             } message: { mode in
-                if mode == "bypassPermissions" {
-                    Text("Claude Code will run every command and edit in this conversation without asking you first.")
-                } else {
-                    Text("Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.")
-                }
+                Text(verbatim: ModeNames.approveAllMessage(mode: mode, sessionId: store.sessionId, in: model))
             }
     }
 

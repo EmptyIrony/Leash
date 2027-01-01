@@ -12,6 +12,7 @@
 //! - tasks.rs: starting a task, prompts into it, stopping, marks
 //! - turns.rs: what the hubs report: turns, requests, an agent's exit; where that leaves a task
 //! - outputs.rs: files, commits and so on, read off a turn
+//! - approve.rs: the tasks follow the coordinator's approve-all (Turbo, Bypass permissions, Full access)
 //! - worktree.rs: git worktrees on the agent's computer (bridge/remote/helper.mjs)
 //! - handoff.rs: a task to another agent (with handoff/)
 //! - wakes.rs: news to the coordinator, and when a round is through
@@ -20,6 +21,7 @@
 //! The state sits behind one mutex that is never held across a call into a hub that can block or end a turn (those run on
 //! threads of their own). Reading a hub (is it busy, what waits) under it is fine: hubs call listeners with nothing held.
 
+mod approve;
 mod calls;
 mod coordinator;
 mod handoff;
@@ -182,6 +184,12 @@ impl Projects {
             h.on(Arc::new(move |e: &HubEvent| if let Some(p) = w.upgrade() { p.on_event(&hub, e); }));
             let (w, agent) = (p.downgrade(), h.id.clone());
             h.set_project_prompt(Arc::new(move |sid: &str| w.upgrade()?.prompt_addition(&agent, sid)));
+            // the hub holds this: no strong hub in it
+            let (w, agent) = (p.downgrade(), h.id.clone());
+            h.set_project_loaded(Arc::new(move |sid: &str| {
+                let Some(p) = w.upgrade() else { return };
+                if let Some(h) = p.hubs.get(&agent) { p.conversation_up(h, sid); }
+            }));
         }
         let ids: Vec<String> = p.lock().projects.iter().map(|x| x.id.clone()).collect();
         for id in ids { p.wake_soon(&mut p.lock(), &id); }

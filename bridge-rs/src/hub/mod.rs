@@ -13,6 +13,7 @@
 //! - sent.rs: what became of each prompt an app sent, so none runs twice
 //! - extras.rs: "!" shell, /btw, uploads, browsing and reading files
 //! - calls.rs: the phone's calls, dispatched
+//! - approve.rs: approve-all (Turbo, Bypass permissions, Full access), and a project's tasks put on it
 //!
 //! Concurrency: the state sits behind one mutex that is never held across a blocking call (the agent, the helper);
 //! work that waits runs on the caller's thread with the lock let go, and listeners run once it is.
@@ -34,9 +35,11 @@ mod undo;
 pub mod update;
 mod working;
 mod calls;
+mod approve;
 pub mod toolnotes;
 pub mod projectnotes;
 
+pub use approve::Followed;
 pub use locks::COORDINATOR_IDLE_CLOSE_MS;
 pub use state::SessionView;
 pub use update::{AgentUpdateOutcome, UpdateAgentFn};
@@ -250,6 +253,8 @@ pub enum HubEvent {
     Compacted { session_id: String },
     /// a conversation's history was rewound in place
     Rewound { session_id: String },
+    /// the mode or Turbo of a project's conversation was set; by_user: from an app (else by the agent or an extension)
+    Mode { session_id: String, by_user: bool },
 }
 
 /// Machine-only text the bridge appends to a conversation's next prompt (projects/ current notes), with a completion
@@ -275,6 +280,9 @@ impl Drop for PromptAddition {
 }
 
 pub type ProjectPromptFn = Arc<dyn Fn(&str) -> Option<PromptAddition> + Send + Sync>;
+
+/// Told that a project's conversation is loaded (no hub lock held).
+pub type ProjectLoadedFn = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub type Listener = Arc<dyn Fn(&HubEvent) + Send + Sync>;
 
@@ -319,6 +327,9 @@ pub struct Core {
     listeners: Mutex<Vec<Listener>>,
     timers: Mutex<Vec<TimerId>>,
     project_prompt: Mutex<Option<ProjectPromptFn>>,
+    project_loaded: Mutex<Option<ProjectLoadedFn>>,
+    /// by session: whoever changes the mode of a project's conversation (approve.rs)
+    mode_turns: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// this start of the hub: ends its request keys and queue ids, so an answer to an old one finds nothing
     boot: String,
     sent_write: Mutex<()>,
@@ -554,6 +565,8 @@ impl Hub {
                 listeners: Mutex::new(Vec::new()),
                 timers: Mutex::new(Vec::new()),
                 project_prompt: Mutex::new(None),
+                project_loaded: Mutex::new(None),
+                mode_turns: Mutex::new(HashMap::new()),
                 boot: crate::crypto::random_hex(3),
                 sent_write: Mutex::new(()),
             }
@@ -696,6 +709,8 @@ impl Hub {
     pub fn set_project_key(&self, key: &str) { self.lock().project_key = key.to_string(); }
     /// Hook supplying machine-only notes to append to a coordinator's next prompt (called with no hub lock held).
     pub fn set_project_prompt(&self, f: ProjectPromptFn) { *self.project_prompt.lock().unwrap() = Some(f); }
+    /// Hook run when a project's conversation is loaded or made by an undo, before any prompt goes to it.
+    pub fn set_project_loaded(&self, f: ProjectLoadedFn) { *self.project_loaded.lock().unwrap() = Some(f); }
     pub(crate) fn take_project_prompt(&self, sid: &str) -> Option<PromptAddition> {
         let f = self.project_prompt.lock().unwrap().clone()?;
         f(sid)

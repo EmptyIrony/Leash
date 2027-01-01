@@ -35,8 +35,24 @@ struct NewProjectForm: View {
     private var busy: Bool { projects.busy.contains(Self.card) }
     private var agents: [String] { projects.isSample ? ["claude", "codex", "agy"] : projects.app.agents.map(\.id) }
     private var peers: [WorkspacePeerSummary] { projects.isSample ? [] : projects.app.workspacePeers }
+    #if os(macOS)
+    private var macLocation: WorkspacePick.MacLocation {
+        WorkspacePick.macLocation(
+            selectedPeerId: selectedPeerId,
+            peers: peers,
+            lastPeer: lastPeer,
+            localPeerId: MacLocalWorkspaceController.shared.config.peerId,
+            hostContext: MacAttachmentMapper.context(for: agent, in: projects.app)
+        )
+    }
+    private var pick: WorkspacePick { macLocation.pick }
+    private var peerChoices: [WorkspacePeerSummary] { macLocation.choices }
+    private var bridgeIsThisMac: Bool { macLocation.bridgeIsThisMac }
+    #else
     private var pick: WorkspacePick { WorkspacePick(id: selectedPeerId, peers: peers, last: lastPeer) }
     private var peerChoices: [WorkspacePeerSummary] { pick.choices(from: peers) }
+    private var bridgeIsThisMac: Bool { false }
+    #endif
     private var activePeer: WorkspacePeerSummary? { pick.peer }
     /// The computer that would refuse the folder in the field: it is none of those its user allowed there.
     private var refusingPeer: WorkspacePeerSummary? {
@@ -64,7 +80,7 @@ struct NewProjectForm: View {
         .task { @MainActor in nameFocused = true }
         .onChange(of: agent) { _, _ in if activePeer == nil { folder = nil } }   // another agent may be on another computer
         .onChange(of: activePeer, initial: true) { _, peer in if let peer, peer.online { lastPeer = peer } }
-        .onChange(of: selectedPeerId) { _, _ in syncPeerDefaults() }
+        .onChange(of: pick.id) { _, _ in syncPeerDefaults() }
         .onDisappear { projects.cardErrors[Self.card] = nil }
     }
 
@@ -88,7 +104,18 @@ struct NewProjectForm: View {
                 localFolderSection(peer)
             } else {
                 Section {
+                    #if os(macOS)
+                    NewProjectFolderRow(
+                        agent: agent,
+                        folder: folder,
+                        fallback: "Agent's home folder",
+                        browsing: $browsing,
+                        clear: { folder = nil },
+                        onPick: bridgeIsThisMac ? { pickMacFolderForBridge() } : nil
+                    )
+                    #else
                     NewProjectFolderRow(agent: agent, folder: folder, fallback: "Agent's home folder", browsing: $browsing, clear: { folder = nil })
+                    #endif
                 }
             }
             Section("First Message") {
@@ -118,10 +145,10 @@ struct NewProjectForm: View {
     private var locationSection: some View {
         Section {
             ForEach(peerChoices, id: \.peerId) { peer in
-                Button { selectedPeerId = peer.peerId; Haptics.selection() } label: {
+                Button { selectPeer(peer.peerId); Haptics.selection() } label: {
                     HStack(spacing: 10) {
                         Image(systemName: peer.platform == .macos ? "laptopcomputer" : "desktopcomputer")
-                            .foregroundStyle(selectedPeerId == peer.peerId ? Theme.accent : Theme.textSecondary)
+                            .foregroundStyle(pick.id == peer.peerId ? Theme.accent : Theme.textSecondary)
                             .frame(width: 18)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: peerTitle(peer)).foregroundStyle(Theme.textPrimary)
@@ -132,7 +159,7 @@ struct NewProjectForm: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        if selectedPeerId == peer.peerId {
+                        if pick.id == peer.peerId {
                             Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.accent)
                         }
                     }
@@ -140,18 +167,19 @@ struct NewProjectForm: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button { selectedPeerId = nil; Haptics.selection() } label: {
+            Button { selectPeer(nil); Haptics.selection() } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "cloud")
-                        .foregroundStyle(selectedPeerId == nil ? Theme.accent : Theme.textSecondary)
+                    Image(systemName: bridgeIsThisMac ? "laptopcomputer" : "cloud")
+                        .foregroundStyle(pick.id == nil ? Theme.accent : Theme.textSecondary)
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Cloud").foregroundStyle(Theme.textPrimary)
+                        Text(verbatim: bridgeIsThisMac ? String(localized: "This Computer") : String(localized: "Cloud"))
+                            .foregroundStyle(Theme.textPrimary)
                         Text(verbatim: projects.app.bridgeHostname ?? String(localized: "Bridge"))
                             .font(.caption).foregroundStyle(Theme.textTertiary)
                     }
                     Spacer(minLength: 8)
-                    if selectedPeerId == nil {
+                    if pick.id == nil {
                         Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.accent)
                     }
                 }
@@ -165,6 +193,10 @@ struct NewProjectForm: View {
                 Text("\(peer.name) is offline").foregroundStyle(Theme.attention)
             }
         }
+    }
+
+    private func selectPeer(_ id: String?) {
+        if id != pick.id { selectedPeerId = id }
     }
 
     private func localFolderSection(_ peer: WorkspacePeerSummary) -> some View {
@@ -247,17 +279,27 @@ struct NewProjectForm: View {
     }
 
     private func pickMacFolder() {
+        if let path = chooseMacFolder(initial: localFolder) {
+            localFolder = path
+        }
+    }
+
+    private func pickMacFolderForBridge() {
+        if let path = chooseMacFolder(initial: folder) {
+            folder = path
+        }
+    }
+
+    private func chooseMacFolder(initial: String?) -> String? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "Choose Folder")
-        if !localFolder.trimmed.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: MacLocalWorkspaceConfig.expandTilde(localFolder.trimmed))
+        if let current = initial?.trimmed, !current.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: MacLocalWorkspaceConfig.expandTilde(current))
         }
-        if panel.runModal() == .OK, let url = panel.url {
-            localFolder = url.path
-        }
+        return panel.runModal() == .OK ? panel.url?.path : nil
     }
     #endif
 

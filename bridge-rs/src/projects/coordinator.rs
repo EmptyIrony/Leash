@@ -156,6 +156,7 @@ impl Projects {
                     let goal = if archived { None } else { c.goal.take() };
                     c.goal_sent = goal.is_some();
                     me.adopt(&mut st, &h, &sid, &pid, None);
+                    me.new_approve_all(&mut st, &pid, &h, &sid);
                     if let Some(g) = goal {
                         let back = pid.clone();
                         // the user's own words, so nothing is put around them
@@ -222,6 +223,7 @@ impl Projects {
         p.touch();
         h.mark_project(&old, None);
         self.adopt(&mut st, &h, &sid, pid, None);
+        self.new_approve_all(&mut st, pid, &h, &sid);
         self.send_coordinator(&mut st, pid, h, &sid, &cwd, vec![prompt_of(&key, ProjectNoteKind::Start, None, &machine, &said)], |_, _| {});
         self.changed(&mut st);
         self.project_result(&st, pid)

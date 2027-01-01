@@ -67,7 +67,7 @@ pub(crate) fn flat_options(opt: &Value) -> Vec<Value> {
     opt.get("options").items().iter().flat_map(|o| if o.get("options").is_array() { o.get("options").items().to_vec() } else { vec![o.clone()] }).collect()
 }
 
-fn with_current_mode(modes: &Value, id: impl Into<Value>) -> Value {
+pub(super) fn with_current_mode(modes: &Value, id: impl Into<Value>) -> Value {
     if modes.is_null() { return Value::Null; }
     let mut m = spread(&Value::object(), modes);
     m.set("currentModeId", id);
@@ -518,6 +518,7 @@ impl Hub {
             }
         }
         self.apply_default_mode(agent, sid);
+        self.project_up(sid);
         let mut st = self.lock();
         if !Self::same_agent(&st, agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during load")); }
         self.restore_cache(&mut st, sid);

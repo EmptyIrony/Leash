@@ -238,7 +238,9 @@ final class MacWorkspaceContextTests: MacWorkspaceTestCase {
             MacGitState.read([root], roots: MacWorkspaceRoots(home: own, config: config(picked: [root])), path: path, until: MacProcessRunner.now() + 10, cancel: MacCancelToken(), maxFolders: 1)
         }
         XCTAssertEqual(try gather().git?.status, ["?? new/", "?? trees/"], "ordinary submodules and worktrees cost nothing")
-        XCTAssertEqual(short()?.status, [], "too many folders to know them")
+        let limited = try XCTUnwrap(short())
+        XCTAssertEqual([limited.branch, limited.commits.first.map { String($0.suffix(5)) }], ["trunk", "first"])
+        XCTAssertNil(limited.status, "too many folders to know them")
 
         let away = "gitdir: /net/host.invalid/git"
         try put(["up/proj/ignored/x/.git": away])

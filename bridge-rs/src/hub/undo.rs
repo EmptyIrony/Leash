@@ -898,6 +898,7 @@ impl Hub {
         }
         let display_cwd = inherited_ws.as_ref().map(|w| w.root.clone()).unwrap_or(agent_cwd);
         self.sync_session_options(agent, &new_sid, &parent_config_options, &parent_modes);
+        if undo { self.project_up(&new_sid); }
         self.broadcast(protocol::push("session_created", &SessionCreatedPush {
             agent_id: self.id.clone(),
             session_id: new_sid.clone(),
@@ -948,6 +949,7 @@ impl Hub {
             }
         }
         self.sync_session_options(agent, &new_sid, &parent_cfg, &parent_modes);
+        self.project_up(&new_sid);
         // from its first prompt on: the new conversation knows nothing of it
         self.abandoned(sid, None, None);
 
@@ -976,6 +978,7 @@ impl Hub {
         let p = st.project_sessions.get(from).filter(|_| undo).cloned().unwrap_or_default();
         if undo && !p.is_empty() { st.project_sessions.insert(from.to_string(), String::new()); }
         st.project_sessions.insert(to.to_string(), p);
+        if undo && let Some(s) = st.sessions.get_mut(to) { s.mode_settling = true; }
         st.outbox.push(HubEvent::Forked { from: from.to_string(), to: to.to_string(), undo });
     }
 

@@ -129,6 +129,21 @@ enum ModeNames {
 
     /// Modes that run everything without asking: agy's Turbo, Claude Code's Bypass permissions.
     static func approvesAll(_ id: String) -> Bool { id == "turbo" || id == "bypassPermissions" }
+
+    /// Confirmation body before turning on an approve-all mode; a project's coordinator also notes that its tasks follow.
+    @MainActor
+    static func approveAllMessage(mode: String, sessionId: String, in model: AppModel) -> String {
+        approveAllMessage(mode: mode, isProjectCoordinator: model.isProjectCoordinator(sessionId))
+    }
+
+    static func approveAllMessage(mode: String, isProjectCoordinator: Bool) -> String {
+        let base = mode == "bypassPermissions"
+            ? String(localized: "Claude Code will run every command and edit in this conversation without asking you first.")
+            : String(localized: "Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.")
+        guard isProjectCoordinator else { return base }
+        let note = String(localized: "The project’s tasks follow, including those already running, except where you set a task’s mode yourself.")
+        return base + (base.hasSuffix("。") ? "" : " ") + note
+    }
 }
 
 enum EffortNames {

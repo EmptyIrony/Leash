@@ -8,8 +8,15 @@ struct CarriedStep {
     let step: ChatEntry
     /// The user's own message is taken up once this step ends, for certain (see `surelyWaits(for:)`).
     let messageNext: Bool
+    /// Taken when created so a row fading out after the step ends keeps the step's name instead of saying "Thinking…".
+    let action: String
 
-    var action: String { ActivityGroup(id: step.id, steps: [step]).liveAction }
+    init(step: ChatEntry, messageNext: Bool) {
+        self.step = step
+        self.messageNext = messageNext
+        self.action = ActivityGroup(id: step.id, steps: [step]).liveAction
+    }
+
     /// When it began; nil when this device did not see it begin.
     var startedAt: Date? {
         switch step {
@@ -22,8 +29,10 @@ struct CarriedStep {
 
 extension ChatStore {
     /// The step carried over the message(s) at the end of the transcript, the latest begun of several; nil once the agent has gone on.
-    var carriedStep: CarriedStep? {
-        guard running, endsWithUserMessage, let step = openSteps().first else { return nil }
+    var carriedStep: CarriedStep? { carriedStep(open: openSteps()) }
+
+    func carriedStep(open: [ChatEntry]) -> CarriedStep? {
+        guard running, endsWithUserMessage, let step = open.first else { return nil }
         let own = entries.reversed().prefix { $0.id != step.id }.contains {
             if case .message(let m) = $0 { return m.isUsersOwnWords }
             return false
@@ -40,8 +49,10 @@ extension ChatStore {
 
     /// The unfinished steps of the running turn that the agent waits for, latest first. Work it left in the background is not
     /// among them: it has thought or written since, or, where an unfinished step may be either, it has gone on to another one.
+    /// Claude Code ends the call of whatever it does not wait for, so its unfinished tool calls stay open even after text.
     func openSteps() -> [ChatEntry] {
         guard running else { return [] }
+        let endsEveryCall = self.endsEveryCall
         var open: [ChatEntry] = []
         var wentOn = false
         var laterTool = false
@@ -56,7 +67,7 @@ extension ChatStore {
                     wentOn = true
                 }
             case .tool(let t) where !t.isStepsTool:
-                if !wentOn, t.isUnfinished, surelyWaits(for: t) || !laterStep { open.append(e) }
+                if t.isUnfinished && (endsEveryCall || (!wentOn && (surelyWaits(for: t) || !laterStep))) { open.append(e) }
                 laterTool = true
                 laterStep = true
             case .subagent(let s):
@@ -69,14 +80,17 @@ extension ChatStore {
             case .tool, .plan:
                 break
             }
-            if wentOn && open.isEmpty { return open }
+            if wentOn && open.isEmpty && !endsEveryCall { return open }
         }
         return open
     }
 
+    /// Claude Code ends the call of whatever it does not wait for (including background commands).
+    private var endsEveryCall: Bool { agent == "claude" }
+
     /// An unfinished call of this tool always holds the agent up. Claude Code ends the call of a command it moves to the
     /// background; the others may leave it unfinished and go on.
-    private func surelyWaits(for t: ToolItem) -> Bool { agent == "claude" || t.kind != "execute" }
+    private func surelyWaits(for t: ToolItem) -> Bool { endsEveryCall || t.kind != "execute" }
 }
 
 extension DisplayItem {

@@ -38,7 +38,11 @@ final class CarriedStepTests: XCTestCase {
     private func groups(_ s: ChatStore) -> [ActivityGroup] {
         s.displayItems().compactMap { if case .activity(let g) = $0 { return g }; return nil }
     }
+    private func segments(_ s: ChatStore) -> [StepSegment] {
+        s.displayItems().compactMap { if case .segment(let seg) = $0 { return seg }; return nil }
+    }
     private func live(_ s: ChatStore) throws -> ActivityGroup { try XCTUnwrap(groups(s).last { $0.live }) }
+    private func runLine(_ cmd: String) -> String { String(localized: "Running \(cmd)…") }
 
     private func assertCarried(_ s: ChatStore, _ id: String, messageNext: Bool = true, line: UInt = #line) throws {
         let g = try live(s)
@@ -169,5 +173,50 @@ final class CarriedStepTests: XCTestCase {
         let s = LiveTelemetryFormat.shortened("Running git clone https://example.com/engine.git…", to: 24)
         XCTAssertEqual(s.count, 24)
         XCTAssertTrue(s.hasPrefix("Running git") && s.hasSuffix("engine.git…"))
+    }
+
+    func testClaudeToolStaysLiveAndCarriedAfterThoughtOrAgentMessage() throws {
+        for after in [chunk("agent_thought_chunk", "hm"), chunk("agent_message_chunk", "Working on it.")] {
+            let s = running("claude", user("go"), tool("make"), after)
+            XCTAssertEqual(s.liveTelemetrySnapshot(at: Date().addingTimeInterval(5)).phase, .tools)
+            let seg = try XCTUnwrap(segments(s).first)
+            XCTAssertEqual(seg.liveLine, runLine("make"))
+            feed(s, user("a"))
+            try assertCarried(s, "make")
+            feed(s, toolIs("make", "completed"))
+            try assertWaits(s)
+        }
+    }
+
+    func testClaudeCompletedToolOrSubagentAfterThoughtIsNotCarried() throws {
+        try assertWaits(running("claude", user("go"), tool("make", status: "completed"), chunk("agent_thought_chunk", "hm"), user("a")))
+        try assertWaits(running("claude", user("go"), subagent("Explore", "running"), chunk("agent_thought_chunk", "hm"), user("a")))
+    }
+
+    func testClaudeEarlierUnfinishedToolStaysLiveWhenLaterOneFinishes() throws {
+        let s = running("claude", user("go"), tool("one"), tool("two"), toolIs("two", "completed"))
+        let seg = try XCTUnwrap(segments(s).first)
+        XCTAssertEqual(seg.liveLine, runLine("one"))
+        feed(s, user("a"))
+        try assertCarried(s, "one")
+    }
+
+    func testCarriedStepKeepsItsActionAfterTheStepEnds() throws {
+        let s = running("claude", user("go"), tool("make"), user("a"))
+        let carried = try XCTUnwrap(try live(s).carried)
+        XCTAssertEqual(carried.action, runLine("make"))
+        feed(s, toolIs("make", "completed"))
+        XCTAssertEqual(carried.action, runLine("make"))
+        try assertWaits(s)
+    }
+
+    func testOtherAgentsKeepBackgroundCommandBehaviourAfterText() throws {
+        for agent in ["codex", "agy"] {
+            let afterMessage = running(agent, user("go"), tool("npm run dev"), chunk("agent_message_chunk", "It runs."))
+            XCTAssertNil(try XCTUnwrap(segments(afterMessage).first).liveLine)
+            feed(afterMessage, user("a"))
+            try assertWaits(afterMessage)
+            try assertWaits(running(agent, user("go"), tool("npm run dev"), chunk("agent_thought_chunk", "next"), user("a")))
+        }
     }
 }

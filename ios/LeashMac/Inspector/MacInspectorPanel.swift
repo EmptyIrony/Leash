@@ -24,16 +24,29 @@ enum MacInspectorTab: String, CaseIterable, Hashable {
     }
 }
 
-/// Content currently inspected in the Preview tab (either a file or a turn's diffs).
+/// Content currently inspected in the Preview tab (either a file or a turn's diffs), tied to the conversation it came from.
 enum MacInspectorTarget: Identifiable {
-    case file(String)
-    case changes(TurnChanges)
+    case file(String, sessionId: String)
+    case changes(TurnChanges, sessionId: String)
+
+    var sessionId: String {
+        switch self {
+        case .file(_, let sessionId): sessionId
+        case .changes(_, let sessionId): sessionId
+        }
+    }
 
     var id: String {
         switch self {
-        case .file(let p): "file:\(p)"
-        case .changes(let c): "changes:\(c.id.uuidString)"
+        case .file(let p, let sessionId): "file:\(sessionId):\(p)"
+        case .changes(let c, let sessionId): "changes:\(sessionId):\(c.id.uuidString)"
         }
+    }
+
+    /// Resolves the `ChatStore` that owns this target without retaining a store on `MacNavigation`.
+    @MainActor
+    func resolveStore(primary: ChatStore, in model: AppModel) -> ChatStore {
+        sessionId == primary.sessionId ? primary : model.store(for: sessionId)
     }
 }
 
@@ -47,9 +60,14 @@ struct MacInspectorPanel: View {
 
     let store: ChatStore
     let isBottomDocked: Bool
-    var onCommitChanges: ((TurnChanges) -> Void)?
+    var onCommitChanges: ((ChatStore, TurnChanges) -> Void)?
     var onOpenQuota: () -> Void
     var onSwapSession: ((String) -> Void)?
+
+    static func commitPrompt(for changes: TurnChanges, cwd: String?) -> String {
+        let paths = changes.files.map { $0.relative(to: cwd) }.joined(separator: ", ")
+        return String(localized: "Commit the changes from your last turn: \(paths)")
+    }
 
     @Namespace private var tabNS
 
@@ -156,30 +174,32 @@ struct MacInspectorPanel: View {
                         isBottomDocked: isBottomDocked,
                         onSwapToPrimary: onSwapSession
                     )
-                } else if let target = navigation.inspectorTarget {
+                } else if let target = navigation.activeInspectorTarget(primary: store.sessionId) {
+                    let targetStore = target.resolveStore(primary: store, in: model)
                     MacInspectorPreviewTab(
-                        store: store,
+                        store: targetStore,
                         target: target,
                         onBack: { withAnimation(Motion.quick) { navigation.inspectorTarget = nil } },
-                        onInspectFile: { path in navigation.inspectFile(path) },
-                        onCommitChanges: onCommitChanges
+                        onInspectFile: { path in navigation.inspectFile(path, sessionId: target.sessionId) },
+                        onCommitChanges: onCommitChanges.map { commit in { changes in commit(targetStore, changes) } }
                     )
+                    .id(target.id)
                 } else {
                     switch navigation.inspectorTab {
                     case .changes:
                         MacInspectorChangesTab(
                             store: store,
                             isWide: isBottomDocked,
-                            onInspectChanges: { changes in navigation.inspectChanges(changes) },
+                            onInspectChanges: { changes in navigation.inspectChanges(changes, sessionId: store.sessionId) },
                             onOpenFiles: { withAnimation(Motion.quick) { navigation.inspectorTab = .files } },
-                            onCommitChanges: onCommitChanges
+                            onCommitChanges: onCommitChanges.map { commit in { changes in commit(store, changes) } }
                         )
                     case .files:
                         MacInspectorFilesTab(
                             rootPath: store.cwd,
                             agent: store.agent,
                             sessionId: store.sessionId,
-                            onSelectFile: { path in navigation.inspectFile(path) }
+                            onSelectFile: { path in navigation.inspectFile(path, sessionId: store.sessionId) }
                         )
                     case .split:
                         EmptyView()

@@ -32,10 +32,20 @@ struct MacNewSessionSheet: View {
     private enum Field: Hashable { case folder, list }
 
     private var localController: MacLocalWorkspaceController { MacLocalWorkspaceController.shared }
-    private var pick: WorkspacePick { WorkspacePick(id: selectedPeerId, peers: model.workspacePeers, last: lastPeer) }
-    private var peerChoices: [WorkspacePeerSummary] { pick.choices(from: model.workspacePeers) }
-    private var activePeer: WorkspacePeerSummary? { pick.peer }
+    private var location: WorkspacePick.MacLocation {
+        WorkspacePick.macLocation(
+            selectedPeerId: selectedPeerId,
+            peers: model.workspacePeers,
+            lastPeer: lastPeer,
+            localPeerId: localController.config.peerId,
+            hostContext: MacAttachmentMapper.context(for: agent, in: model)
+        )
+    }
+    private var pick: WorkspacePick { location.pick }
+    private var peerChoices: [WorkspacePeerSummary] { location.choices }
+    private var activePeer: WorkspacePeerSummary? { location.activePeer }
     private var isLocalPeerThisMac: Bool { activePeer?.peerId == localController.config.peerId }
+    private var usesNativeFolderPicker: Bool { location.usesNativeFolderPicker(localPeerId: localController.config.peerId) }
     private var agentIds: [String] { model.agents.isEmpty ? ["agy"] : model.agents.map(\.id) }
     private var recent: [String] {
         if let peer = activePeer {
@@ -47,7 +57,8 @@ struct MacNewSessionSheet: View {
     }
     private var ready: Bool { model.isReady(agent) }
     private var canBrowse: Bool {
-        if activePeer != nil { return isLocalPeerThisMac && creating == nil }
+        if usesNativeFolderPicker { return creating == nil }
+        if activePeer != nil { return false }
         return model.isConnected && ready && creating == nil
     }
     private var canStart: Bool { !resolvedPath.isEmpty && ready && creating == nil && !pick.isOffline }
@@ -79,12 +90,16 @@ struct MacNewSessionSheet: View {
             MacSheetHeader("New Conversation", subtitle: "Pick an agent and a working folder to start a standalone session") { dismiss() }
             VStack(alignment: .leading, spacing: 14) {
                 if agentIds.count > 1 || !ready { agentSection }
-                if !peerChoices.isEmpty {
+                if location.showsPicker {
                     MacNewSessionWorkspacePicker(
                         peers: peerChoices,
                         localPeerId: localController.config.peerId,
                         bridgeHostname: model.bridgeHostname,
-                        selectedPeerId: $selectedPeerId,
+                        bridgeIsThisMac: location.bridgeIsThisMac,
+                        selectedPeerId: Binding(
+                            get: { location.effectivePeerId },
+                            set: { if $0 != location.effectivePeerId { selectedPeerId = $0 } }
+                        ),
                         selectedMcpIds: $selectedMcpIds,
                         selectedSkillNames: $selectedSkillNames,
                         onOpenLocalSettings: { openSettings() }
@@ -127,7 +142,8 @@ struct MacNewSessionSheet: View {
         .background { agentShortcuts }
         .asksForBroadFolder($broadAsk)
         .animation(Motion.quick, value: agent)
-        .animation(Motion.quick, value: selectedPeerId)
+        .animation(Motion.quick, value: location.effectivePeerId)
+        .animation(Motion.quick, value: location.bridgeIsThisMac)
         .animation(Motion.layout, value: pick.isOffline)
         .animation(Motion.layout, value: refusingPeer?.peerId)
         .animation(Motion.layout, value: ready)
@@ -150,7 +166,7 @@ struct MacNewSessionSheet: View {
         .onChange(of: activePeer, initial: true) { _, peer in
             if let peer, peer.online { lastPeer = peer }
         }
-        .onChange(of: selectedPeerId) { _, _ in
+        .onChange(of: location.effectivePeerId) { _, _ in
             syncCapabilitiesForActivePeer()
             resetFolder()
             error = nil
@@ -261,7 +277,7 @@ struct MacNewSessionSheet: View {
 
     private func browseButton(_ title: LocalizedStringKey) -> some View {
         Button {
-            if isLocalPeerThisMac {
+            if usesNativeFolderPicker {
                 pickLocalMacFolder()
             } else {
                 browsing = true
@@ -387,7 +403,7 @@ struct MacNewSessionSheet: View {
         panel.allowsMultipleSelection = false
         panel.prompt = String(localized: "Choose Folder")
         if !resolvedPath.isEmpty {
-            panel.directoryURL = URL(fileURLWithPath: resolvedPath)
+            panel.directoryURL = URL(fileURLWithPath: MacLocalWorkspaceConfig.expandTilde(resolvedPath))
         }
         if panel.runModal() == .OK, let url = panel.url {
             choose(url.path)

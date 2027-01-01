@@ -37,7 +37,7 @@ fn selected(option_id: Value) -> Value { obj! { "outcome" => obj! { "outcome" =>
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PermissionModeRule { Allow, Ask, Deny }
 
-fn normalized_mode(mode: &str) -> String {
+pub(super) fn normalized_mode(mode: &str) -> String {
     mode.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
 }
 
@@ -63,7 +63,7 @@ pub(super) fn permission_mode_rule(mode: Option<&str>, kind: &str) -> Permission
 
 /// The session's current permission mode: the mode config option's current value, else `modes.currentModeId`, else the
 /// last mode chosen on this bridge.
-fn session_mode(s: &Session) -> Option<String> {
+pub(super) fn session_mode(s: &Session) -> Option<String> {
     let opt = super::sessions::mode_option(&s.config_options);
     let from_opt = opt.get("currentValue").as_str().filter(|m| !m.is_empty());
     let from_modes = s.modes.get("currentModeId").as_str().filter(|m| !m.is_empty());
@@ -173,11 +173,13 @@ impl Hub {
                     let before = super::session_model_key(s);
                     s.config_options = u.get("configOptions").clone();
                     if s.cache.is_some() && super::session_model_key(s) != before { self.broadcast_cache(s); }
+                    self.mode_said(&mut st, &sid, super::sessions::mode_option(u.get("configOptions")).get("currentValue"));
                 }
             }
             "current_mode_update" => {
                 let s = st.sessions.get_mut(&sid).unwrap();
                 if s.modes.truthy() && u.get("currentModeId").truthy() { s.modes.set("currentModeId", u.get("currentModeId").clone()); }
+                self.mode_said(&mut st, &sid, u.get("currentModeId"));
             }
             "session_info_update" => {
                 let mut changed = false;
