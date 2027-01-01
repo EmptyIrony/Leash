@@ -150,7 +150,8 @@ fun InlineText(
     text: AnnotatedString, style: TextStyle, color: Color, modifier: Modifier = Modifier, textAlign: TextAlign? = null, index: Long = 0,
 ) {
     val codeBg = Leash.colors.codeBg
-    val broken = if (isDesktopPlatform) remember(text) { text.withPathBreaks() } else null
+    val pathEnds = remember { PathEnds() }
+    val broken = if (isDesktopPlatform) remember(text) { text.withPathBreaks(pathEnds) } else null
     val ranges = remember(text) { (broken?.text ?: text).let { t -> t.getStringAnnotations(CODE_TAG, 0, t.length) }.map { it.start to it.end } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val deco = if (ranges.isEmpty()) Modifier else Modifier.drawBehind {

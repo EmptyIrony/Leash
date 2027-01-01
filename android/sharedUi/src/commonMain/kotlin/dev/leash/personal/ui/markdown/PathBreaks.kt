@@ -34,8 +34,25 @@ class DrawnWords internal constructor(val text: AnnotatedString, private val wor
     }
 }
 
+/**
+ * Where the paths end in the inline code of one text, kept for the next state of it: while it is written all of it comes again with
+ * every few letters, and in a long command the end takes about a millisecond to find.
+ */
+internal class PathEnds {
+    private var last = emptyMap<String, Int>()
+    private var now = HashMap<String, Int>()
+
+    fun of(code: String, find: (String) -> Int): Int = now.getOrPut(code) { last[code] ?: find(code) }
+
+    /** The text is through: what is no longer in it is let go. */
+    fun turn() {
+        last = now
+        now = HashMap()
+    }
+}
+
 /** The text with its inline code broken at the separators of a path and nowhere else; null when none of it has any. */
-internal fun AnnotatedString.withPathBreaks(): DrawnWords? {
+internal fun AnnotatedString.withPathBreaks(ends: PathEnds = PathEnds()): DrawnWords? {
     val code = getStringAnnotations(CODE_TAG, 0, length)
     if (code.isEmpty()) return null
     val chars = StringBuilder()
@@ -45,7 +62,7 @@ internal fun AnnotatedString.withPathBreaks(): DrawnWords? {
         if (c.start < at) continue
         chars.append(text, at, c.start)
         val span = text.substring(c.start, c.end)
-        val breaks = PathBreaks.of(span, behindSpace = c.start > 0 && text[c.start - 1].isWhitespace())
+        val breaks = PathBreaks.of(span, behindSpace = c.start > 0 && text[c.start - 1].isWhitespace(), ends)
         for (i in span.indices) {
             breaks?.before(i)?.let {
                 marks += c.start + i
@@ -55,6 +72,7 @@ internal fun AnnotatedString.withPathBreaks(): DrawnWords? {
         }
         at = c.end
     }
+    ends.turn()
     if (marks.isEmpty()) return null
     chars.append(text, at, length)
     val places = DrawnWords(AnnotatedString(chars.toString()), length, marks.toIntArray())
@@ -88,11 +106,11 @@ private class PathBreaks(private val marks: CharArray, val pathEnd: Int) {
         private val optionBegins = Regex("\\s--?$")
 
         /** [behindSpace]: whether a space stands in front of the code. */
-        fun of(code: String, behindSpace: Boolean): PathBreaks? {
+        fun of(code: String, behindSpace: Boolean, ends: PathEnds): PathBreaks? {
             if ('/' !in code && '\\' !in code) return null
             val marks = CharArray(code.length) { NONE }
             val from = code.length - code.trimStart().length
-            val pathEnd = pathEnd(code)
+            val pathEnd = ends.of(code, ::pathEnd)
             var at = from
             for (gap in space.findAll(code, maxOf(from, pathEnd))) {
                 word(code, at, gap.range.first, marks, behindSpace)

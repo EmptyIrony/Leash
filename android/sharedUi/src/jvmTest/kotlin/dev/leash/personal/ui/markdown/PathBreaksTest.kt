@@ -133,6 +133,26 @@ class PathBreaksTest {
         }
     }
 
+    /** With every letter the whole text comes again, and only code that is new in it is looked at. */
+    @Test fun whereAPathEndsIsKeptWhileTheTextIsWritten() {
+        var looked = 0
+        val ends = PathEnds()
+        fun state(vararg codes: String) { codes.forEach { c -> ends.of(c) { looked++; c.length } }; ends.turn() }
+        repeat(3) { state("a", "b") }
+        assertEquals(2, looked)
+        state("a", "b2")
+        assertEquals(3, looked)
+        state("b")
+        assertEquals("what is gone is let go", 4, looked)
+
+        val kept = PathEnds()
+        val code = """C:\Program Files\Some Long Name\a.v2 of today.exe --some-flag in.txt"""
+        for (n in 1..code.length) for (after in listOf("", " and", " and more")) {
+            val text = message("Run ", code.take(n), after)
+            assertEquals(text.withPathBreaks()?.text, text.withPathBreaks(kept)?.text)
+        }
+    }
+
     @Test fun aPathInACommand() {
         val drawn = message("", "cat /home/some-one/a-b.md", "").withPathBreaks()!!.text.text
         assertTrue(drawn, drawn.startsWith("cat \u200B/"))
