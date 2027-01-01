@@ -145,7 +145,7 @@ internal fun RowScope.DesktopComposerBar(
             }
         }
     }
-    if (kind == DraftKind.Message) DesktopVoiceButton("chat." + store.sessionId, { cs.draft.text }, cs::setText, enabled, onFocus = cs::requestFocus)
+    if (kind == DraftKind.Message) DesktopVoiceButton("chat." + store.sessionId, { cs.draft.text }, cs.unsent::dictate, enabled, onFocus = cs::requestFocus)
 }
 
 @Composable

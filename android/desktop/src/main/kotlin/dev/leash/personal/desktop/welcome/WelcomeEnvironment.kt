@@ -5,11 +5,13 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Structure
 import dev.leash.personal.desktop.app.DesktopPrefs
+import dev.leash.personal.desktop.chat.DesktopAttachmentLoader
 import dev.leash.personal.ui.welcome.BatteryState
 import dev.leash.personal.ui.welcome.CatalogStorage
 import dev.leash.personal.ui.welcome.ModelCatalog
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
+import java.io.File
 import java.time.LocalDateTime
 import java.util.WeakHashMap
 
@@ -23,6 +25,8 @@ class WelcomeEnvironment(
     val battery: () -> BatteryState?,
     val userName: () -> String?,
     val now: () -> LocalDateTime,
+    /** The system's Open dialog; blocks until it closes. */
+    val pickFiles: (title: String) -> List<File> = DesktopAttachmentLoader::pickFiles,
 ) {
     companion object {
         val Windows = WelcomeEnvironment(

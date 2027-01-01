@@ -24,10 +24,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +46,9 @@ import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.PendingFile
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.DeskAttachment
+import dev.leash.personal.desktop.chat.HOME_MESSAGE
+import dev.leash.personal.desktop.chat.UnsentMessage
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.shell_close
 import dev.leash.personal.desktop.res.welcome_agent_not_ready
@@ -103,22 +104,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.compose.resources.stringResource
-import java.awt.FileDialog
-import java.awt.Frame
-import java.io.File
 
-/** What the home composer holds: the draft, the files, the picked agent / model / effort / mode / workspace (ios MacWelcomeView @State). */
-internal class WelcomeComposerState {
-    var draft by mutableStateOf("")
-    val files = mutableStateListOf<PendingFile>()
+/** What the home composer holds: the [unsent] message, the picked agent / model / effort / mode / workspace (ios MacWelcomeView @State). */
+internal class WelcomeComposerState(val unsent: UnsentMessage, val starts: HomeStarts) {
+    var draft: String
+        get() = unsent.draft.text
+        set(value) = unsent.setText(value)
+    val files: List<PendingFile> get() = unsent.files.mapNotNull { (it as? DeskAttachment.Upload)?.file }
     var agent by mutableStateOf("agy")
     var modelValue by mutableStateOf("")
     var modelName by mutableStateOf("")
     var effort by mutableStateOf<String?>(null)
     var mode by mutableStateOf<String?>(null)
     var workspace by mutableStateOf("~")
-    var launching by mutableStateOf(false)
-    var launchError by mutableStateOf<String?>(null)
+    val launching: Boolean get() = starts.launching
+    var launchError by starts::error
     var browsing by mutableStateOf(false)
     private var initialized = false
     private var catalog: ModelCatalog? = null
@@ -173,30 +173,24 @@ internal class WelcomeComposerState {
 }
 
 /** Starts the conversation: a session in the mapped folder, the picked model / effort / mode, the files, then the prompt. */
-private suspend fun AppModel.launchFromHome(s: WelcomeComposerState, cwd: String, catalog: ModelCatalog, onStarted: (String) -> Unit) {
+private fun AppModel.launchFromHome(s: WelcomeComposerState, cwd: String, catalog: ModelCatalog) {
     val text = s.draft.trim()
-    val files = s.files.toList()
+    val files = s.files
+    val agent = s.agent
     val modelVal = s.modelValue
     val effortVal = s.effort
     val modeVal = s.mode
     s.persist()
-    s.launching = true
-    s.launchError = null
-    try {
-        val sid = newSession(cwd, s.agent)
+    // one that is still being read does not go with it
+    s.starts.launch(text, s.unsent.files.filter { it is DeskAttachment.Upload }) {
+        val sid = newSession(cwd, agent)
         val st = store(sid)
         catalog.learn(st)
         st.modelOption?.let { opt -> if (modelVal.isNotEmpty() && opt.choices.any { it.value == modelVal } && (opt.current as? JsonPrimitive)?.content != modelVal) setConfig(st, opt, JsonPrimitive(modelVal)) }
         st.effortOption?.let { opt -> if (!effortVal.isNullOrEmpty() && opt.choices.any { it.value == effortVal } && (opt.current as? JsonPrimitive)?.content != effortVal) setConfig(st, opt, JsonPrimitive(effortVal)) }
         if (!modeVal.isNullOrEmpty()) choose(modeVal, st)
         send(st, text, files = files)
-        s.draft = ""
-        s.files.clear()
-        onStarted(sid)
-    } catch (e: Exception) {
-        s.launchError = desktopErrorText(e)
-    } finally {
-        s.launching = false
+        sid
     }
 }
 
@@ -207,7 +201,6 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
     val nav = shell.navigation
     val state by model.state.collectAsState()
     val c = Leash.colors
-    val scope = rememberCoroutineScope()
     val catalog = remember(shell.prefs) { modelCatalog(shell.prefs) }
     val mapper = WorkspaceMapper(state)
     val aura = c.agentTint(s.agent)
@@ -223,19 +216,21 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
     var showModes by remember { mutableStateOf(false) }
     val conciseModel = if (s.modelName.isNotEmpty()) shortModel(s.modelName) else state.agentLabel(s.agent)
     val chooseTitle = stringResource(Res.string.welcome_attach_files)
+    val env = LocalWelcomeEnvironment.current
 
     fun send() {
         if (!canSend) return
         shell.voice.stopIfRecording(HOME_VOICE_OWNER, skipFinalDecode = true)
         val cwd = (resolution as? WorkspaceResolution.Mapped)?.agentPath ?: return
-        scope.launch { model.launchFromHome(s, cwd, catalog) { nav.select(it) } }
+        model.launchFromHome(s, cwd, catalog)
     }
-    fun chooseFiles() = scope.launch {
+    // not the page's scope: what is still being read when it is left belongs to the message all the same
+    fun chooseFiles() = shell.scope.launch {
         val picked = withContext(Dispatchers.IO) {
-            val dialog = FileDialog(null as Frame?, chooseTitle, FileDialog.LOAD).apply { isMultipleMode = true; isVisible = true }
-            dialog.files.orEmpty().map { f: File -> runCatching { PendingFile(f.name, f.readBytes()) } }
+            env.pickFiles(chooseTitle).map { f -> runCatching { PendingFile(f.name, f.readBytes()) } }
         }
-        picked.forEach { r -> r.onSuccess { s.files += it }.onFailure { e -> s.launchError = desktopErrorText(e as? Exception ?: RuntimeException(e)) } }
+        shell.unsent.attach(HOME_MESSAGE, emptyList(), picked.mapNotNull { it.getOrNull() }.map { DeskAttachment.Upload(it) })
+        picked.forEach { r -> r.onFailure { e -> s.launchError = desktopErrorText(e as? Exception ?: RuntimeException(e)) } }
     }
     LaunchedEffect(Unit) { runCatching { s.focus.requestFocus() } }
     // Ctrl+Shift+M dictates here while no conversation is selected (ios MacWelcomeView onChange(voiceToggleTick))
@@ -248,7 +243,7 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
         seenTick[0] = voiceTick
         if (nav.selection != null || !model.state.value.isConfigured) return@LaunchedEffect
         runCatching { s.focus.requestFocus() }
-        shell.voice.toggle(model, HOME_VOICE_OWNER, s.draft) { s.draft = it }
+        shell.voice.toggle(model, HOME_VOICE_OWNER, s.draft, s.unsent::dictate)
     }
     DisposableEffect(Unit) { onDispose { shell.voice.stopIfRecording(HOME_VOICE_OWNER) } }
 
@@ -287,7 +282,7 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
                         LeashButton(stringResource(Res.string.welcome_switch_workspace), { s.pickWorkspace("~/workspace") }, style = ButtonStyle.Tinted, size = ButtonSize.Small)
                     }
                 }
-                if (s.files.isNotEmpty()) ComposerAttachments(emptyList(), s.files, s.launching, onRemoveImage = {}, onRemoveFile = { f -> s.files.remove(f) })
+                if (s.files.isNotEmpty()) ComposerAttachments(emptyList(), s.files, s.launching, onRemoveImage = {}, onRemoveFile = { f -> s.unsent.files = s.unsent.files.filter { it.id != f.id } })
             }
         }
 
@@ -432,7 +427,7 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
 
             Spacer(Modifier.weight(1f))
 
-            DesktopVoiceButton(HOME_VOICE_OWNER, { s.draft }, { s.draft = it }, enabled = !s.launching, onFocus = { runCatching { s.focus.requestFocus() } })
+            DesktopVoiceButton(HOME_VOICE_OWNER, { s.draft }, s.unsent::dictate, enabled = !s.launching, onFocus = { runCatching { s.focus.requestFocus() } })
 
             val sendHelp = stringResource(Res.string.welcome_send_help)
             DeskTooltip(sendHelp) {
@@ -450,7 +445,7 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
 }
 
 /** The home composer's dictation owner (ios MacWelcomeView.voiceOwnerID). */
-private const val HOME_VOICE_OWNER = "home.composer"
+private const val HOME_VOICE_OWNER = HOME_MESSAGE
 
 /** One-click starters (ios quickStarterRow): each fills the draft. */
 @Composable

@@ -20,6 +20,8 @@ import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.screens.ProjectScreens
 import dev.leash.personal.desktop.soak.SoakBridge
 import dev.leash.personal.desktop.ui.DesktopTheme
+import dev.leash.personal.desktop.welcome.LocalWelcomeEnvironment
+import dev.leash.personal.desktop.welcome.WelcomeEnvironment
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
 import java.awt.dnd.DnDConstants
@@ -46,9 +48,11 @@ import org.junit.rules.TemporaryFolder
 class DroppedFilesTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private class Root(private val shell: DesktopShell) : PointerScene() {
+    internal open class Root(private val shell: DesktopShell, welcome: WelcomeEnvironment = WelcomeEnvironment.Windows) : PointerScene() {
         override val scene = ImageComposeScene(1100, 900, Density(1f), coroutineContext = Dispatchers.Swing) {
-            DesktopTheme(false) { CompositionLocalProvider(LocalClipboard provides clipboard) { DesktopRoot(shell) } }
+            DesktopTheme(false) {
+                CompositionLocalProvider(LocalClipboard provides clipboard, LocalWelcomeEnvironment provides welcome) { DesktopRoot(shell) }
+            }
         }
 
         suspend fun open(id: String) {

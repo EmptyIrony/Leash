@@ -28,6 +28,7 @@ import dev.leash.personal.desktop.app.AppIcon
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
+import dev.leash.personal.desktop.app.KeepFieldWhileHidden
 import dev.leash.personal.desktop.app.LocalTitleBar
 import dev.leash.personal.desktop.app.RestWhileMinimized
 import dev.leash.personal.desktop.app.TitleBar
@@ -178,6 +179,7 @@ fun main(args: Array<String>) {
             DesktopTheme(dark = dark) {
                 WindowChrome(window, titleBar, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark)
                 RestWhileMinimized(window)
+                KeepFieldWhileHidden(window)
                 CompositionLocalProvider(LocalTitleBar provides titleBar) { DesktopRoot(shell) }
             }
         }

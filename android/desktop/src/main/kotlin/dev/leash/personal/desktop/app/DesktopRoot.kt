@@ -173,6 +173,8 @@ fun DesktopRoot(shell: DesktopShell) {
             if (state.ignitionEnabled) showIgnition = true
         }
     }
+    LaunchedEffect(state.sessions) { shell.unsent.sessionsChanged() }
+    LaunchedEffect(state.teamBoard) { shell.unsent.teamBoardChanged() }
     LaunchedEffect(nav.ignitionReplayTick) { if (nav.ignitionReplayTick > 0) showIgnition = true }
     // a trailing inspector in a narrow window takes the sidebar's room; a bottom deck sits with it
     LaunchedEffect(nav.showInspector) {
