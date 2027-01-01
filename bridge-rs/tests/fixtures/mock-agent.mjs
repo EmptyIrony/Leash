@@ -245,21 +245,23 @@ async function handle(m) {
       await connectMcp(s, p.mcpServers);
       const hist = s.history.slice(); s.history = [];
       for (const u of hist) update(p.sessionId, u);
-      return r({ configOptions: configOptions(s.model, s.mode), ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
+      const loadedOpts = process.env.MOCK_EMPTY_CONFIG_REPLY === '1' ? [] : configOptions(s.model, s.mode);
+      return r({ configOptions: loadedOpts, ...(MOCK_MODES ? { modes: modesObj(s.mode) } : {}) });
     }
     case 'session/set_config_option': {
       const s = sessions.get(p.sessionId);
+      const emptyReply = process.env.MOCK_EMPTY_CONFIG_REPLY === '1';
       if (p.configId === 'mode') {
         if (p.value === process.env.MOCK_REFUSE_MODE) return e(-32603, 'cannot switch to ' + p.value);
         if (s) s.mode = p.value;
         const opts = configOptions(s?.model, p.value);
         update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.value });
-        update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts });
+        if (!emptyReply) update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts });
         if (process.env.MOCK_SLOW_MODE === '1') await sleep(300);
-        return r({ configOptions: opts });
+        return r({ configOptions: emptyReply ? [] : opts });
       }
       if (s && p.configId === 'model') s.model = p.value;
-      return r({ configOptions: configOptions(p.value, s?.mode) });
+      return r({ configOptions: emptyReply ? [] : configOptions(p.value, s?.mode) });
     }
     case 'session/set_mode': {
       const s = sessions.get(p.sessionId);

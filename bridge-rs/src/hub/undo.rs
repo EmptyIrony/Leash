@@ -854,7 +854,7 @@ impl Hub {
             s.media = copied_media;
             s.seq = copied_seq;
             s.trimmed = copied_trimmed;
-            s.config_options = if forked.get("configOptions").truthy() {
+            s.config_options = if !forked.get("configOptions").items().is_empty() {
                 forked.get("configOptions").clone()
             } else {
                 parent_cfg.clone()
@@ -1001,7 +1001,7 @@ impl Hub {
             if let Ok(res) = agent.call("session/set_config_option", set, 10000) {
                 let mut st = self.lock();
                 if let Some(s) = st.sessions.get_mut(new_sid) {
-                    if res.get("configOptions").truthy() {
+                    if !res.get("configOptions").items().is_empty() {
                         s.config_options = res.get("configOptions").clone();
                     }
                 }

@@ -31,9 +31,9 @@ enum TestFixtures {
 /// Bridge messages built from the generated protocol types, as the bridge sends them.
 enum BridgeFrames {
     static func agent(_ id: String, label: String? = nil, state: AgentState = .ready, error: AgentProblem? = nil,
-                      canUpdate: Bool = false, update: AgentUpdate? = nil) -> AgentSummary {
+                      turbo: Bool = false, canUpdate: Bool = false, update: AgentUpdate? = nil) -> AgentSummary {
         AgentSummary(id: id, label: label ?? id, state: state, error: error, name: nil, imageInput: false, home: "/tmp",
-                     steering: false, turbo: false, btw: false, phoneUse: false, undo: nil, fork: false, canUpdate: canUpdate,
+                     steering: false, turbo: turbo, btw: false, phoneUse: false, undo: nil, fork: false, canUpdate: canUpdate,
                      update: update, quota: nil, orchestrator: nil)
     }
 

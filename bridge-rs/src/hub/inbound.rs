@@ -168,17 +168,23 @@ impl Hub {
                 self.track_subagent(&mut st, &sid, &u, None);
             }
             "config_option_update" => {
-                if u.get("configOptions").truthy() {
-                    let s = st.sessions.get_mut(&sid).unwrap();
-                    let before = super::session_model_key(s);
-                    s.config_options = u.get("configOptions").clone();
-                    if s.cache.is_some() && super::session_model_key(s) != before { self.broadcast_cache(s); }
-                    self.mode_said(&mut st, &sid, super::sessions::mode_option(u.get("configOptions")).get("currentValue"));
+                let opts = u.get("configOptions");
+                if opts.items().is_empty() { return; }
+                let mode_val = super::sessions::mode_option(opts).get("currentValue").clone();
+                let s = st.sessions.get_mut(&sid).unwrap();
+                let before = super::session_model_key(s);
+                s.config_options = opts.clone();
+                if let Some(m) = mode_val.as_str().filter(|m| !m.is_empty()) {
+                    s.modes = super::sessions::with_current_mode(&s.modes, m);
                 }
+                if s.cache.is_some() && super::session_model_key(s) != before { self.broadcast_cache(s); }
+                self.mode_said(&mut st, &sid, &mode_val);
             }
             "current_mode_update" => {
-                let s = st.sessions.get_mut(&sid).unwrap();
-                if s.modes.truthy() && u.get("currentModeId").truthy() { s.modes.set("currentModeId", u.get("currentModeId").clone()); }
+                if let Some(mode) = u.get("currentModeId").as_str().filter(|m| !m.is_empty()) {
+                    let s = st.sessions.get_mut(&sid).unwrap();
+                    super::approve::set_mode_in(s, mode);
+                }
                 self.mode_said(&mut st, &sid, u.get("currentModeId"));
             }
             "session_info_update" => {

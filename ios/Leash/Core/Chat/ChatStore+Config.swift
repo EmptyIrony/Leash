@@ -9,7 +9,10 @@ extension ChatStore {
 
     func setConfigOptions(_ j: JSON?) {
         guard let arr = j?.array else { return }
-        configOptions = arr.compactMap(ConfigOption.init)
+        let parsed = arr.compactMap(ConfigOption.init)
+        guard !parsed.isEmpty else { return }
+        configOptions = parsed
+        if let m = modeOption?.current.string, !m.isEmpty { currentMode = m }
         #if os(macOS)
         MacModelCatalog.shared.learn(from: self)
         #endif
@@ -29,11 +32,12 @@ extension ChatStore {
 
     func setModes(_ j: JSON?) {
         guard let j, !j.isNull else { return }
-        modes = (j["availableModes"]?.array ?? []).compactMap { m in
+        let parsed = (j["availableModes"]?.array ?? []).compactMap { m -> SessionMode? in
             guard let id = m["id"]?.string else { return nil }
             return SessionMode(id: id, name: m["name"]?.string ?? id)
         }
-        currentMode = j["currentModeId"]?.string
+        if !parsed.isEmpty { modes = parsed }
+        if let id = j["currentModeId"]?.string, !id.isEmpty { currentMode = id }
         #if os(macOS)
         MacModelCatalog.shared.learn(from: self)
         #endif

@@ -210,14 +210,29 @@ extension AppModel {
     }
 
     func setConfig(_ s: ChatStore, option: ConfigOption, value: JSON) {
+        let prev = option.current
         s.setLocalConfigValue(option.id, value)
-        Task {
-            var params: [String: JSON] = ["sessionId": .string(s.sessionId), "configId": .string(option.id), "value": value, "agent": .string(s.agent)]
-            if option.type == "boolean" { params["type"] = "boolean" }
-            do {
-                let r = try await link.call("session/set_config_option", .object(params))
-                s.setConfigOptions(r["configOptions"])
-            } catch { s.composerError = error.localizedDescription }
+        Task { await finishSetConfig(s, option: option, value: value, prev: prev) }
+    }
+
+    /// Awaits applying a config option (model / effort / mode) so callers can wait for the agent's answer.
+    func setConfigAsync(_ s: ChatStore, option: ConfigOption, value: JSON) async {
+        let prev = option.current
+        s.setLocalConfigValue(option.id, value)
+        await finishSetConfig(s, option: option, value: value, prev: prev)
+    }
+
+    private func finishSetConfig(_ s: ChatStore, option: ConfigOption, value: JSON, prev: JSON) async {
+        var params: [String: JSON] = ["sessionId": .string(s.sessionId), "configId": .string(option.id), "value": value, "agent": .string(s.agent)]
+        if option.type == "boolean" { params["type"] = "boolean" }
+        do {
+            let r = try await link.call("session/set_config_option", .object(params))
+            s.setConfigOptions(r["configOptions"])
+        } catch {
+            if s.configOptions.first(where: { $0.id == option.id })?.current == value {
+                s.setLocalConfigValue(option.id, prev)
+            }
+            s.composerError = error.localizedDescription
         }
     }
 
@@ -225,25 +240,53 @@ extension AppModel {
     /// auto-approval of every permission prompt.
     func choose(mode: String, for s: ChatStore) {
         let turbo = mode == "turbo" && hasTurbo(s.agent)
-        if turbo != s.autoApprove {
-            s.autoApprove = turbo
+        let prevTurbo = s.autoApprove
+        if turbo != prevTurbo { s.autoApprove = turbo }
+        if turbo || ModeNames.approvesAll(mode) { Haptics.impact(.heavy) } else { Haptics.selection() }
+        Task { await finishChooseMode(mode, for: s, turbo: turbo, prevTurbo: prevTurbo) }
+    }
+
+    /// Awaits applying a permission mode on a newly created session before sending the initial prompt.
+    func chooseModeAsync(_ mode: String, for s: ChatStore) async {
+        let turbo = mode == "turbo" && hasTurbo(s.agent)
+        let prevTurbo = s.autoApprove
+        if turbo != prevTurbo { s.autoApprove = turbo }
+        await finishChooseMode(mode, for: s, turbo: turbo, prevTurbo: prevTurbo)
+    }
+
+    private func finishChooseMode(_ mode: String, for s: ChatStore, turbo: Bool, prevTurbo: Bool) async {
+        if turbo != prevTurbo {
             let p = AutoApproveParams(sessionId: s.sessionId, enabled: turbo, agent: s.agent)
-            Task { _ = try? await link.call("bridge/setAutoApprove", JSON(encoding: p)) }
+            do {
+                let r = try await link.call("bridge/setAutoApprove", JSON(encoding: p))
+                let actual = try r.decoded(as: AutoApproveResult.self, what: "bridge/setAutoApprove result").autoApprove
+                s.autoApprove = actual
+                if actual != turbo { return }
+            } catch {
+                if s.autoApprove == turbo { s.autoApprove = prevTurbo }
+                s.composerError = error.localizedDescription
+                return
+            }
         }
         let target = turbo ? "auto" : mode
         if let opt = s.modeOption {
-            if opt.current.string != target, opt.choices.contains(where: { $0.value == target }) { setConfig(s, option: opt, value: .string(target)) }
+            if opt.current.string != target, opt.choices.contains(where: { $0.value == target }) {
+                await setConfigAsync(s, option: opt, value: .string(target))
+            }
         } else if s.currentMode != target, s.modes.contains(where: { $0.id == target }) {
-            setMode(s, mode: target)
+            await setModeAsync(s, mode: target)
         }
-        if turbo || ModeNames.approvesAll(mode) { Haptics.impact(.heavy) } else { Haptics.selection() }
     }
 
     func setMode(_ s: ChatStore, mode: String) {
-        Task {
-            do { _ = try await link.call("session/set_mode", ["sessionId": .string(s.sessionId), "modeId": .string(mode), "agent": .string(s.agent)]); s.currentMode = mode }
-            catch { s.composerError = error.localizedDescription }
-        }
+        Task { await setModeAsync(s, mode: mode) }
+    }
+
+    private func setModeAsync(_ s: ChatStore, mode: String) async {
+        do {
+            _ = try await link.call("session/set_mode", ["sessionId": .string(s.sessionId), "modeId": .string(mode), "agent": .string(s.agent)])
+            s.currentMode = mode
+        } catch { s.composerError = error.localizedDescription }
     }
 
     func setOrchestrator(_ enabled: Bool, agent agentId: String = "agy") {

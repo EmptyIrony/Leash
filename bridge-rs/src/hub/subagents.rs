@@ -477,7 +477,7 @@ impl Hub {
         let u = self.ordinary_card(root, normalize_update(if src.is_null() { &Value::Null } else { src }));
         let u = if u.is_null() { Value::object() } else { u };
         if u.get("sessionUpdate").as_str().is_some_and(|k| CHILD_DROPPED.contains(&k)) { return; }
-        if u.get("sessionUpdate").as_str() == Some("config_option_update") && u.get("configOptions").truthy() {
+        if u.get("sessionUpdate").as_str() == Some("config_option_update") && !u.get("configOptions").items().is_empty() {
             if let Some(c) = st.children.get_mut(child_id) { c.model_config = u.get("configOptions").clone(); }
         }
         self.track_subagent(st, child_id, &u, None);
@@ -499,7 +499,7 @@ pub(crate) fn carry_forward_subagents(st: &State, sid: &str, events: &mut Vec<Ev
         let u = &ev.update;
         if let Some(sub) = super::util::subagent_of(u).as_str() {
             referenced.insert(sub.to_string());
-            if u.get("sessionUpdate").as_str() == Some("config_option_update") && u.get("configOptions").truthy() {
+            if u.get("sessionUpdate").as_str() == Some("config_option_update") && !u.get("configOptions").items().is_empty() {
                 has_model.insert(sub.to_string());
             }
         }

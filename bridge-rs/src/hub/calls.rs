@@ -149,7 +149,8 @@ impl Hub {
         let mut st = self.lock();
         let (is_model, val_str, opt_for_model, mode) = {
             let Some(s) = st.sessions.get_mut(sid) else { return Ok(r) };
-            let opts = if r.get("configOptions").is_null() { &s.config_options } else { r.get("configOptions") };
+            let has_opts = !r.get("configOptions").items().is_empty();
+            let opts = if has_opts { r.get("configOptions") } else { &s.config_options };
             let opt = opts.items().iter().find(|o| o.get("id") == params.get("configId")).cloned().unwrap_or(Value::Null);
             let mode = ((opt.get("category").as_str() == Some("mode") || params.get("configId").as_str() == Some("mode")) && params.get("value").is_string()).then(|| params.get("value").to_js_string());
             if let Some(v) = mode.clone() {
@@ -158,16 +159,21 @@ impl Hub {
             }
             let is_model = (opt.get("category").as_str() == Some("model") || params.get("configId").as_str() == Some("model")) && params.get("value").is_string();
             let val_str = if is_model { params.get("value").to_js_string() } else { String::new() };
-            if r.get("configOptions").truthy() {
+            if has_opts {
                 s.config_options = r.get("configOptions").clone();
                 // another model has no cache of the conversation
                 if is_model && s.cache.is_some() { self.broadcast_cache(s); }
                 self.record(&mut st, sid, obj! { "sessionUpdate" => "config_option_update", "configOptions" => r.get("configOptions").clone(), "_meta" => synthetic() });
+            } else if !s.config_options.is_null() && !params.get("value").is_null() {
+                let id = params.get("configId");
+                let val = params.get("value");
+                s.config_options = Value::Array(s.config_options.items().iter().map(|o| if o.get("id") == id { let mut o = spread(&Value::object(), o); o.set("currentValue", val.clone()); o } else { o.clone() }).collect());
+                if is_model && s.cache.is_some() { self.broadcast_cache(s); }
             }
             (is_model, val_str, opt, mode)
         };
         if let Some(m) = mode {
-            if !r.get("configOptions").truthy() && let Some(s) = st.sessions.get_mut(sid) { set_mode_in(s, &m); }
+            if r.get("configOptions").items().is_empty() && let Some(s) = st.sessions.get_mut(sid) { set_mode_in(s, &m); }
             self.mode_chosen(&mut st, sid, by_user);
         }
         if is_model && !super::sessions::is_orchestrator_model(&val_str, &opt_for_model) {
