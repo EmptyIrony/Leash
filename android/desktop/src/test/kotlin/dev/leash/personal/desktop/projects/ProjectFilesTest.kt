@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.Density
 import dev.leash.personal.core.LeashLink
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
-import dev.leash.personal.desktop.app.InspectorTab
 import dev.leash.personal.desktop.app.InspectorTarget
 import dev.leash.personal.desktop.notify.ToastContent
 import dev.leash.personal.desktop.ui.DesktopTheme
@@ -235,7 +234,6 @@ class ProjectFilesTest {
     }
 
     @Test fun inAConversationOfItsOwnAFileStillOpensInTheInspector() = page {
-        shell.navigation.inspectorTab = InspectorTab.Files
         shell.navigation.openConversation(ProjectFileDemo.COORDINATOR)
         until("the chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
         frames(60)
