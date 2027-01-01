@@ -1,9 +1,9 @@
-package dev.leash.personal.desktop.chat
+package dev.leash.personal.ui.chat
 
 /**
  * Snapshot of the transcript list's scroll and layout state fed into [TranscriptPinController.onSnapshot].
  */
-internal data class TranscriptSnapshot(
+data class TranscriptSnapshot(
     val totalItems: Int,
     val isScrollInProgress: Boolean,
     val nearEnd: Boolean,
@@ -14,7 +14,7 @@ internal data class TranscriptSnapshot(
 /**
  * Decision produced by [TranscriptPinController.onSnapshot].
  */
-internal data class TranscriptPinAction(
+data class TranscriptPinAction(
     val pinned: Boolean,
     val pinnedChanged: Boolean,
     val followEnd: Boolean,
@@ -26,7 +26,7 @@ internal data class TranscriptPinAction(
  * Only a person's scroll (wheel, touchpad, scrollbar drag, touch, keyboard) can change pinning: rows arriving, rows growing,
  * window or composer resizing, the history loader appearing or disappearing, and programmatic jumps never unpin.
  */
-internal class TranscriptPinController(initialPinned: Boolean = true) {
+class TranscriptPinController(initialPinned: Boolean = true) {
     var pinned: Boolean = initialPinned
         private set
 

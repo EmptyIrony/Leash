@@ -1,4 +1,4 @@
-package dev.leash.personal.desktop.chat
+package dev.leash.personal.ui.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

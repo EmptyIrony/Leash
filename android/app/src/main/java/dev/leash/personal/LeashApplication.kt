@@ -21,6 +21,7 @@ import dev.leash.personal.core.NetworkChange
 import dev.leash.personal.core.OkHttpTransport
 import dev.leash.personal.notify.BackgroundController
 import dev.leash.personal.notify.LeashNotifier
+import dev.leash.personal.ui.chat.TranscriptPlaces
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,9 @@ class LeashApplication : Application() {
 
     lateinit var model: AppModel
         private set
+
+    /** Where the conversations left last were scrolled to. */
+    val transcriptPlaces = TranscriptPlaces()
 
     val hooks = AndroidHooks(this)
     val notifier by lazy { LeashNotifier(this) }

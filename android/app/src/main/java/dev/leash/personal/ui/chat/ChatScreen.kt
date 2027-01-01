@@ -7,9 +7,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import dev.leash.personal.core.FileLimits
 import dev.leash.personal.core.Haptic
 import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.Problem
+import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.team.TeamController
 import dev.leash.personal.core.voice.AndroidVoiceInput
 import dev.leash.personal.core.workspaceOf
@@ -82,6 +84,7 @@ import kotlinx.coroutines.launch
 fun ChatScreen(
     model: AppModel,
     sessionId: String,
+    places: TranscriptPlaces,
     onBack: () -> Unit,
     onOpenSubagent: (root: String, child: String) -> Unit,
     onBrowseFiles: (agent: String, cwd: String) -> Unit,
@@ -128,11 +131,15 @@ fun ChatScreen(
     val composerEnabled = ComposerLogic.enabled(agentReady, attached)
     val canWrite = ComposerLogic.canWrite(agentReady, state.isConnected, attached, lockedBy != null, store.loadError != null)
 
-    val listState = rememberLazyListState()
-    var pinned by remember { mutableStateOf(true) }
-    var scrollBottomTick by remember { mutableIntStateOf(0) }
-    var growTick by remember { mutableIntStateOf(0) }
-    val onGrew = remember<() -> Unit> { { growTick++ } }
+    // it opens at its end, or where it was left further up
+    val follower = remember(sessionId) {
+        val before = if (!store.loading && (store.hasMoreHistory || store.loadingMoreHistory)) 1 else 0
+        TranscriptFollower.open(places[sessionId], items.map { it.id }, before)
+    }
+    DisposableEffect(follower) {
+        onDispose { follower.place { it is PlatformUuid }?.let { places[sessionId] = it } }
+    }
+    val onGrew = remember<() -> Unit>(follower) { { follower.contentGrew() } }
 
     var changesId by rememberSaveable { mutableStateOf<String?>(null) }
     val changesShown = items.firstNotNullOfOrNull { (it as? DisplayItem.Changes)?.changes?.takeIf { c -> c.id.toString() == changesId } }
@@ -244,7 +251,7 @@ fun ChatScreen(
         draft = TextFieldValue("")
         images = emptyList()
         files = emptyList()
-        pinned = true
+        follower.pinToEnd()
         launchTick++
         buzz(Haptic.Light)
     }
@@ -264,7 +271,7 @@ fun ChatScreen(
                 clearComposerError()
                 model.runShell(store, ComposerLogic.shellCommand(draft.text))
                 draft = TextFieldValue("")
-                pinned = true
+                follower.pinToEnd()
                 launchTick++
                 buzz(Haptic.Light)
             }
@@ -272,7 +279,7 @@ fun ChatScreen(
         }
     }
     fun stopTurn() { model.cancel(store); buzz(Haptic.Heavy) }
-    fun sendQueuedNow() { store.composerError = null; model.sendQueued(store); pinned = true; buzz(Haptic.Light) }
+    fun sendQueuedNow() { store.composerError = null; model.sendQueued(store); follower.pinToEnd(); buzz(Haptic.Light) }
 
     LaunchedEffect(running, store.turnStartedAtMs) { store.forgetRemovedQueued() }
     var lastPending by remember { mutableIntStateOf(pending.size) }
@@ -339,11 +346,13 @@ fun ChatScreen(
         }
     }
 
-    var dockPx by remember { mutableIntStateOf(0) }
-    val dockHeight = with(LocalDensity.current) { dockPx.toDp() }
+    var dockPx by remember { mutableIntStateOf(places.dockPx) }
+    val density = LocalDensity.current
+    val dockHeight = with(density) { dockPx.toDp() }
+    val keyboard = WindowInsets.ime
     val reduced = LocalReduceMotion.current
     val others = state.pending.values.filter { it.sessionId != sessionId }.sortedBy { it.key }.mapNotNull { it.sessionId }.distinct()
-    val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 } }
+    val scrolled by remember { derivedStateOf { follower.list.firstVisibleItemIndex > 0 || follower.list.firstVisibleItemScrollOffset > 0 } }
 
     CompositionLocalProvider(LocalChatVersion provides version, LocalContentGrew provides onGrew, LocalOpenChanges provides { changesId = it.id.toString() }) {
         ProvideFiles(model, agent, sessionId) {
@@ -352,9 +361,7 @@ fun ChatScreen(
                     SpaceBackground()
                     ChatTranscriptList(
                         model = model, state = state, store = store, sessionId = sessionId, agent = agent, cwd = cwd,
-                        version = version, items = items, listState = listState, pinned = pinned,
-                        scrollBottomTick = scrollBottomTick,
-                        onPinnedChange = { pinned = it }, growTick = growTick, dockPx = dockPx, dockHeight = dockHeight,
+                        version = version, items = items, follower = follower, dockPx = dockPx, dockHeight = dockHeight,
                         hasOtherAttention = others.isNotEmpty(), blocked = blocked, agentReady = agentReady,
                         composerEnabled = composerEnabled, canUndoBase = canUndoBase, onUndoTarget = { undoTarget = it },
                         canForkBase = canFork, onForkAnswer = { seq, messageId -> forkConversation(seq, messageId) },
@@ -423,15 +430,19 @@ fun ChatScreen(
                     onVoiceStartCapture = { focusManager.clearFocus(); clearComposerError() },
                     onVoiceError = { msg -> ToastCenter.show(msg, icon = LeashIcons.warning, isError = true) },
                     onVoiceMissingApiKey = { voiceSettingsOpen = true },
-                    onHeightChanged = { dockPx = it }, buzz = buzz,
+                    onHeightChanged = {
+                        dockPx = it
+                        if (keyboard.getBottom(density) == 0) places.dockPx = it   // the next conversation opens without a keyboard
+                    },
+                    buzz = buzz,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
 
                 AnimatedVisibility(
-                    !pinned && listState.canScrollForward,
+                    !follower.pinned && follower.list.canScrollForward,
                     Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = dockHeight + 8.dp),
                     enter = Motion.popEnter(reduced), exit = Motion.popExit(reduced),
-                ) { ScrollToBottomButton(stringResource(R.string.scroll_to_bottom), { pinned = true; scrollBottomTick++; buzz(Haptic.Light) }, running = running) }
+                ) { ScrollToBottomButton(stringResource(R.string.scroll_to_bottom), { scope.launch { follower.glideToEnd() }; buzz(Haptic.Light) }, running = running) }
                 if (startingNew) StartingCapsule(Modifier.align(Alignment.Center))
                 if (telemetrySheet) TelemetryDetailsSheet(store) { telemetrySheet = false }
                 if (secondOpinionOpen) {
@@ -458,7 +469,7 @@ fun ChatScreen(
                     val commitText = stringResource(R.string.commit_message, ch.files.joinToString(", ") { it.relative(cwd) })
                     ChangesSheet(
                         ch, cwd, onDismiss = { changesId = null },
-                        onCommit = if (ch.canCommit) ({ changesId = null; store.composerError = null; model.send(store, commitText); pinned = true; buzz(Haptic.Light) }) else null,
+                        onCommit = if (ch.canCommit) ({ changesId = null; store.composerError = null; model.send(store, commitText); follower.pinToEnd(); buzz(Haptic.Light) }) else null,
                         commitEnabled = composerEnabled && !running && pending.isEmpty(),
                     )
                 }
