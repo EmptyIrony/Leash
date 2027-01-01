@@ -45,13 +45,13 @@ internal fun AnnotatedString.withPathBreaks(): DrawnWords? {
         if (c.start < at) continue
         chars.append(text, at, c.start)
         val span = text.substring(c.start, c.end)
-        val breaks = PathBreaks.of(span)
+        val breaks = PathBreaks.of(span, behindSpace = c.start > 0 && text[c.start - 1].isWhitespace())
         for (i in span.indices) {
             breaks?.before(i)?.let {
                 marks += c.start + i
                 chars.append(it)
             }
-            chars.append(if (breaks != null && breaks.isOnePath && span[i] == ' ') FIXED_SPACE else span[i])
+            chars.append(if (breaks != null && i < breaks.pathEnd && span[i] == ' ') FIXED_SPACE else span[i])
         }
         at = c.end
     }
@@ -73,38 +73,56 @@ internal fun AnnotatedString.withPathBreaks(): DrawnWords? {
     return DrawnWords(drawn, length, marks.toIntArray())
 }
 
-/** Where a line may end in inline code that holds a path: behind its separators, but not in a name and not behind the root. */
-private class PathBreaks(private val marks: CharArray, val isOnePath: Boolean) {
+/**
+ * Where a line may end in inline code that holds a path: behind its separators, but not in a name and not behind the root. The
+ * spaces before [pathEnd] are in names.
+ */
+private class PathBreaks(private val marks: CharArray, val pathEnd: Int) {
     /** The unseen character in front of the letter at [index]. */
     fun before(index: Int): Char? = marks[index].takeIf { it != NONE }
 
     companion object {
         private const val NONE = '\u0000'
+        private const val LONGEST_PATH = 300   // of MarkdownImages.filePath
         private val space = Regex("\\s+")
+        private val optionBegins = Regex("\\s--?$")
 
-        fun of(code: String): PathBreaks? {
+        /** [behindSpace]: whether a space stands in front of the code. */
+        fun of(code: String, behindSpace: Boolean): PathBreaks? {
             if ('/' !in code && '\\' !in code) return null
             val marks = CharArray(code.length) { NONE }
-            val onePath = MarkdownImages.filePath(code) != null
             val from = code.length - code.trimStart().length
-            if (onePath) word(code, from, code.trimEnd().length, marks)
-            else {
-                var at = from
-                for (gap in space.findAll(code, from)) {
-                    word(code, at, gap.range.first, marks)
-                    at = gap.range.last + 1
-                }
-                word(code, at, code.length, marks)
+            val pathEnd = pathEnd(code)
+            var at = from
+            for (gap in space.findAll(code, maxOf(from, pathEnd))) {
+                word(code, at, gap.range.first, marks, behindSpace)
+                at = gap.range.last + 1
             }
-            return PathBreaks(marks, onePath)
+            word(code, at, code.length, marks, behindSpace)
+            return PathBreaks(marks, pathEnd)
         }
 
-        private fun word(code: String, start: Int, end: Int, marks: CharArray) {
+        /**
+         * Where the path that [code] starts with ends, when its names may have spaces. While it is written it is no path for a letter
+         * or two ("C:\My Files\a." on the way to "a.md"): what was one before stays one, or its spaces would let lines end there
+         * again and words would jump back up.
+         */
+        private fun pathEnd(code: String): Int {
+            // only a path on Windows has spaces
+            if (code.none { it.isWhitespace() } || '\\' !in code && !drive.containsMatchIn(code)) return 0
+            return (minOf(code.length, LONGEST_PATH) downTo 1).firstOrNull { end ->
+                !code[end - 1].isWhitespace() && !optionBegins.containsMatchIn(code.substring(0, end)) && MarkdownImages.filePath(code.substring(0, end)) != null
+            } ?: 0
+        }
+
+        private fun word(code: String, start: Int, end: Int, marks: CharArray, behindSpace: Boolean) {
             val word = code.substring(start, end)
             val backslash = separatesWithBackslash(word)
             fun separates(c: Char) = c == '/' || c == '\\' && backslash
             // a fraction or a date
             if (word.none(::separates) || word.all { it.isDigit() || it == '/' }) return
+            // by itself no line ends between a space and "/" or ".": the path would hang on the word before it
+            if (word[0] in "/." && (start > 0 || behindSpace)) marks[start] = MAY_BREAK
             var name = 0   // where the last name began
             for (i in 1 until word.length) {
                 val before = word[i - 1]

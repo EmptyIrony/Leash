@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import dev.leash.personal.ui.design.LeashTypography
 import kotlin.math.ceil
 import org.junit.Assert.assertEquals
@@ -21,7 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Where the lines of a path in inline code end, laid out with the fonts here. */
+/** Where the lines of a path in inline code end, laid out with the fonts here, in several sizes and kinds: each computer has others. */
 class PathBreaksTest {
     private val measurer = TextMeasurer(createFontFamilyResolver(), Density(1f), LayoutDirection.Ltr)
 
@@ -33,7 +34,16 @@ class PathBreaksTest {
         append(after)
     }
 
-    private fun layout(text: AnnotatedString, width: Int) = measurer.measure(text, LeashTypography.Default.reading, constraints = Constraints(maxWidth = width))
+    private var style = LeashTypography.Default.reading
+
+    private fun inEveryFont(test: () -> Unit) {
+        for (family in listOf(FontFamily.Default, FontFamily.Serif, FontFamily.Monospace)) for (size in listOf(12, 14, 16, 19, 23)) {
+            style = LeashTypography.Default.reading.copy(fontFamily = family, fontSize = size.sp, lineHeight = (size * 1.5).sp)
+            test()
+        }
+    }
+
+    private fun layout(text: AnnotatedString, width: Int) = measurer.measure(text, style, constraints = Constraints(maxWidth = width))
 
     /** The lines as they were written. */
     private fun lines(text: AnnotatedString, width: Int): List<String> {
@@ -48,14 +58,15 @@ class PathBreaksTest {
 
     private fun width(text: AnnotatedString): Float = layout(text, 100_000).let { it.getLineRight(0) }
 
-    @Test fun aPathEndsItsLinesOnlyBehindASeparator() {
-        for (code in listOf(SHOWN, SHOWN.replace('\\', '/'), """C:\Program Files (x86)\Some-Long Name\发布 说明 2027-01-01.md:12""", """\\file-server\my-share\a-b-c\d-e-f.md""", """android\desktop\src\main\kotlin\dev-leash\PLAN.md""", "https://github.com/some-one/some-repo/blob/main/a-b.md", "/home/some-one/my-project/a-b.md")) {
+    @Test fun aPathEndsItsLinesOnlyBehindASeparator() = inEveryFont {
+        for (code in listOf(SHOWN, SHOWN.replace('\\', '/'), """C:\Program Files (x86)\Some-Long Name\发布 说明 2027-01-01.md:12""", """\\file-server\my-share\a-b-c\d-e-f.md""", """android\desktop\src\main\kotlin\dev-leash\PLAN.md""", "https://github.com/some-one/some-repo/blob/main/a-b.md", "/home/some-one/my-project/a-b.md", "../some-one/my-project/a-b.md", ".github/some-one/a-b.yml")) {
             val text = message("The installer: ", code, ", ready.")
             val from = text.text.indexOf(code)
             // what stays together: a name with its separator, the first one with the root, the last one with the comma
             val pieces = text.withPathBreaks()!!.text.text.substringAfter("installer: ").substringBefore(", ").split(Char(0x200B))
             val widest = ceil(maxOf(pieces.maxOf { width(message("", it, "")) }, width(message("", pieces.last(), ",")))).toInt() + 1
-            for (w in (widest..1100 step 20) + widest) {
+            // every width around those at which the words before the path and its first name just fit, or just do not
+            for (w in (widest..widest + 120) + (widest..1100 step 20)) {
                 val lines = lines(text, w)
                 assertEquals(text.text, lines.joinToString(""))
                 var at = 0
@@ -64,7 +75,7 @@ class PathBreaksTest {
                     // its root and its first folder are on one line, so they count as one name
                     if (at <= from || at >= from + code.length ) continue
                     assertTrue("$w: $lines", text.text[at - 1] in "\\/")
-                    assertTrue("$w: $lines", !text.text.substring(from, at).let { it.endsWith(":\\") || it.endsWith(":/") || it == "\\\\" || it == "/" })
+                    assertTrue("$w: $lines", !text.text.substring(from, at).let { it.endsWith(":\\") || it.endsWith(":/") || it == "\\\\" || it == "/" || it == "../" })
                 }
             }
         }
@@ -103,16 +114,32 @@ class PathBreaksTest {
     }
 
     /** While an answer is written, a longer path never ends a line elsewhere than the shorter one did. */
-    @Test fun aGrowingPathKeepsItsLines() {
-        for (code in listOf(SHOWN, """C:\Program Files\Some Long Name\notes of today.md""", """android\desktop\src\main\kotlin\dev\leash\PLAN.md""")) {
-            var before = emptyList<String>()
-            for (n in 1..code.length) {
-                val now = lines(message("Installed: ", code.take(n), ""), 420)
-                // the lines above the last one stand; the name being written may still move down to a line of its own
-                for (i in 0 until before.size - 1) assertEquals("$n: $before $now", before[i], now[i])
-                before = now
+    @Test fun aGrowingPathKeepsItsLines() = inEveryFont {
+        for (code in listOf(
+            SHOWN, """C:\Program Files\Some Long Name\notes of today.md""", """C:\Program Files\Some Long Name\data.v2 of today.json:12""", "C:/Program Files/Some Long Name/notes of today.md",
+            """C:\Program Files\Some Long Name\a-b.exe --some-flag in.txt""", """android\desktop\src\main\kotlin\dev\leash\PLAN.md""", "/home/some-one/my-project/a-b.md", "../some-one/my-project/a-b.md",
+        )) {
+            // a name that is longer than a line breaks anywhere, so the widths start where every name fits
+            val widest = ceil(code.split('\\', '/').maxOf { width(message("", "C:\\$it\\", "")) }).toInt() + 1
+            for (w in widest..widest + 420 step 20) {
+                var before = emptyList<String>()
+                for (n in 1..code.length) {
+                    val now = lines(message("Installed: ", code.take(n), ""), w)
+                    // the lines above the last one stand; the name being written may still move down to a line of its own
+                    for (i in 0 until before.size - 1) assertEquals("$style $w, $n: $before $now", before[i], now.getOrNull(i))
+                    before = now
+                }
             }
         }
+    }
+
+    @Test fun aPathInACommand() {
+        val drawn = message("", "cat /home/some-one/a-b.md", "").withPathBreaks()!!.text.text
+        assertTrue(drawn, drawn.startsWith("cat \u200B/"))
+        assertTrue("a slash between spaces is no path", message("x ", "a / b/c", "").withPathBreaks()!!.text.text.startsWith("x a / "))
+        // the folder's name holds together, what the program is called with breaks as any words
+        val call = message("", """C:\My Tools\a.exe --all in.txt""", "").withPathBreaks()!!.text.text.filterNot(::isUnseen)
+        assertEquals("C:\\My\u00A0Tools\\a.exe --all in.txt", call)
     }
 
     @Test fun placesInTheWordsAndInWhatIsDrawnCorrespond() {
