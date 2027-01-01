@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -205,6 +206,8 @@ internal fun DesktopComposer(
         isBtw -> c.accent.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
+    // one pane shows one conversation after the other: a drop goes to the one that is open
+    val currentOnDropFiles by rememberUpdatedState(onDropFiles)
     val dropTarget = remember(enabled, kind) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) { dropTargeted = true }
@@ -215,7 +218,7 @@ internal fun DesktopComposer(
                 val data = event.dragData() as? DragData.FilesList ?: return false
                 val files = data.readFiles().mapNotNull { runCatching { File(URI(it)) }.getOrNull() }
                 if (files.isEmpty()) return false
-                onDropFiles(files)
+                currentOnDropFiles(files)
                 return true
             }
         }

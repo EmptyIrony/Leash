@@ -439,7 +439,7 @@ internal fun DesktopChatView(
                     canSteer = state.steers(agent), trayVisible = trayVisible, error = composerError, modeStatus = modeStatus,
                     pickedCommand = pickedCommand, promptSuggestion = promptSuggestion, hostContext = ctx,
                     onSend = ::send, onStop = { model.cancel(store) }, onSendNext = { sendDraft(true) },
-                    onDismissError = ::clearComposerError, onDropFiles = ::takeFiles, onPaste = ::paste,
+                    onDismissError = ::clearComposerError, onDropFiles = { takeFiles(it) }, onPaste = ::paste,
                 ) {
                     DesktopComposerBar(
                         model = model, state = state, store = store, cs = cs, kind = kind, enabled = composerEnabled, canWrite = canWrite,
