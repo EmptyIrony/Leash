@@ -2,7 +2,6 @@ package dev.leash.personal.ui.design.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -81,21 +80,24 @@ fun DiffBlock(
         }
         BoxWithConstraints {
             val boxWidth = maxWidth
-            Column(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp).widthIn(min = boxWidth).width(IntrinsicSize.Max)) {
-                lines.forEach { l ->
-                    when (l) {
-                        is DiffLineModel.Gap -> Text(l.label, style = Leash.type.caption2, color = c.textTertiary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
-                        else -> {
-                            val (sign, text, bg) = when (l) {
-                                is DiffLineModel.Add -> Triple("+", l.text, c.diffAddBg)
-                                is DiffLineModel.Del -> Triple("−", l.text, c.diffDelBg)
-                                is DiffLineModel.Same -> Triple(" ", l.text, Color.Transparent)
-                                else -> Triple("", "", Color.Transparent)
+            val scroll = rememberScrollState()
+            HorizontalScrollBox(scroll) { scrollModifier ->
+                Column(scrollModifier.padding(vertical = 4.dp).widthIn(min = boxWidth).width(IntrinsicSize.Max)) {
+                    lines.forEach { l ->
+                        when (l) {
+                            is DiffLineModel.Gap -> Text(l.label, style = Leash.type.caption2, color = c.textTertiary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            else -> {
+                                val (sign, text, bg) = when (l) {
+                                    is DiffLineModel.Add -> Triple("+", l.text, c.diffAddBg)
+                                    is DiffLineModel.Del -> Triple("−", l.text, c.diffDelBg)
+                                    is DiffLineModel.Same -> Triple(" ", l.text, Color.Transparent)
+                                    else -> Triple("", "", Color.Transparent)
+                                }
+                                Text(
+                                    "$sign $text", style = Leash.type.monoSmall, color = c.textPrimary, softWrap = false,
+                                    modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp, vertical = 1.dp),
+                                )
                             }
-                            Text(
-                                "$sign $text", style = Leash.type.monoSmall, color = c.textPrimary, softWrap = false,
-                                modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp, vertical = 1.dp),
-                            )
                         }
                     }
                 }
@@ -153,50 +155,52 @@ fun CodeBlock(
                 if (copied) Text(copiedLabel, style = Leash.type.caption2, color = c.success)
             }
         }
-        val canBack = scroll.canScrollBackward
-        val canFwd = scroll.goesOn
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .then(
-                    if (canBack || canFwd) Modifier
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            val leadW = 18.dp.toPx()
-                            val trailW = 24.dp.toPx()
-                            if (canBack && size.width > leadW) {
-                                drawRect(
-                                    Brush.horizontalGradient(
-                                        0f to Color.Transparent,
-                                        1f to Color.Black,
-                                        startX = 0f,
-                                        endX = leadW,
-                                    ),
-                                    size = Size(leadW, size.height),
-                                    blendMode = BlendMode.DstIn,
-                                )
-                            }
-                            if (canFwd && size.width > trailW) {
-                                drawRect(
-                                    Brush.horizontalGradient(
-                                        0f to Color.Black,
-                                        1f to Color.Transparent,
-                                        startX = size.width - trailW,
-                                        endX = size.width,
-                                    ),
-                                    topLeft = Offset(size.width - trailW, 0f),
-                                    size = Size(trailW, size.height),
-                                    blendMode = BlendMode.DstIn,
-                                )
-                            }
-                        } else Modifier,
-                ),
-        ) {
-            BlockText(
-                code, style = Leash.type.mono.copy(lineHeight = Leash.type.mono.lineHeight), color = c.textPrimary, softWrap = false,
-                modifier = Modifier.horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 10.dp), index = index,
-            )
+        HorizontalScrollBox(scroll) { scrollModifier ->
+            val canBack = scroll.canScrollBackward
+            val canFwd = scroll.goesOn
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (canBack || canFwd) Modifier
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                val leadW = 18.dp.toPx()
+                                val trailW = 24.dp.toPx()
+                                if (canBack && size.width > leadW) {
+                                    drawRect(
+                                        Brush.horizontalGradient(
+                                            0f to Color.Transparent,
+                                            1f to Color.Black,
+                                            startX = 0f,
+                                            endX = leadW,
+                                        ),
+                                        size = Size(leadW, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                if (canFwd && size.width > trailW) {
+                                    drawRect(
+                                        Brush.horizontalGradient(
+                                            0f to Color.Black,
+                                            1f to Color.Transparent,
+                                            startX = size.width - trailW,
+                                            endX = size.width,
+                                        ),
+                                        topLeft = Offset(size.width - trailW, 0f),
+                                        size = Size(trailW, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            } else Modifier,
+                    ),
+            ) {
+                BlockText(
+                    code, style = Leash.type.mono.copy(lineHeight = Leash.type.mono.lineHeight), color = c.textPrimary, softWrap = false,
+                    modifier = scrollModifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp), index = index,
+                )
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.leash.personal.ui.markdown
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -16,6 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -69,9 +71,19 @@ import kotlinx.coroutines.launch
 /** How far from a text a press may be to start a selection there: beside a line, or in the gap between two blocks. */
 private val START_DISTANCE = 24.dp
 
+/** How close to a horizontal scroller's left or right edge a drag must reach to scroll it sideways. */
+private val HORIZONTAL_EDGE_ZONE = 8.dp
+
 /** How fast a drag beyond the list's edge scrolls it, in dp per second: for each dp beyond it, at least and at most. */
 private const val EDGE_SPEED = 20f
 private val EDGE_SPEED_RANGE = 200f..6000f
+
+/** A horizontally scrollable card (table, code block) registered with its enclosing [TranscriptSelection]. */
+internal class HorizontalScrollHost(val scroll: ScrollState) {
+    var coordinates: LayoutCoordinates? = null
+}
+
+internal val LocalTranscriptSelection = staticCompositionLocalOf<TranscriptSelection?> { null }
 
 /** The mouse's selection in a list of messages: [modifier] is the list's, and each row goes in a [SelectableRow]. */
 class TranscriptSelection internal constructor(internal val texts: TextSelection) {
@@ -80,6 +92,7 @@ class TranscriptSelection internal constructor(internal val texts: TextSelection
 
     internal var area: LayoutCoordinates? = null
     internal var bottomInset = 0f
+    internal val horizontalScrollers = LinkedHashSet<HorizontalScrollHost>()
 
     internal var pressed by mutableStateOf(false)
     internal var dragging by mutableStateOf(false)
@@ -115,12 +128,13 @@ class TranscriptSelection internal constructor(internal val texts: TextSelection
             val node = (text as SelectableTextNode).takeIf { it.isAttached } ?: continue
             val layout = node.layout.value ?: continue
             val coordinates = node.requireLayoutCoordinates().takeIf { it.isAttached } ?: continue
-            val bounds = Rect(area.localPositionOf(coordinates), coordinates.size.toSize())
-            if (bounds.bottom <= 0 || bounds.top >= bottom) continue
-            val distance = Offset(maxOf(bounds.left - at.x, at.x - bounds.right, 0f), maxOf(bounds.top - y, y - bounds.bottom, 0f))
+            val raw = Rect(area.localPositionOf(coordinates), coordinates.size.toSize())
+            val clipped = area.localBoundingBoxOf(coordinates, clipBounds = true)
+            if (clipped.width <= 0f || clipped.height <= 0f || clipped.bottom <= 0 || clipped.top >= bottom) continue
+            val distance = Offset(maxOf(clipped.left - at.x, at.x - clipped.right, 0f), maxOf(clipped.top - y, y - clipped.bottom, 0f))
             val b = best?.distance
             if (b == null || distance.y < b.y || (distance.y == b.y && distance.x < b.x)) {
-                best = Hit(node, layout, Offset(at.x, y) - bounds.topLeft, bounds, distance)
+                best = Hit(node, layout, Offset(at.x.coerceIn(clipped.left, clipped.right), y) - raw.topLeft, raw, distance)
             }
         }
         return best
@@ -149,6 +163,31 @@ class TranscriptSelection internal constructor(internal val texts: TextSelection
     internal fun beyondEdge(): Float {
         val bottom = (area?.takeIf { it.isAttached } ?: return 0f).size.height - bottomInset
         return if (pointer.y < 0) pointer.y else maxOf(pointer.y - bottom, 0f)
+    }
+
+    /** Scrolls a horizontal scroller (table, code block) under the drag when the pointer reaches its left or right edge. */
+    internal fun scrollHorizontally(dt: Float, density: Density) {
+        if (dt <= 0f) return
+        val area = area?.takeIf { it.isAttached } ?: return
+        val edge = with(density) { HORIZONTAL_EDGE_ZONE.toPx() }
+        for (host in horizontalScrollers) {
+            val scroll = host.scroll
+            if (scroll.maxValue == Int.MAX_VALUE || scroll.maxValue <= 0) continue
+            val coords = host.coordinates?.takeIf { it.isAttached } ?: continue
+            val bounds = Rect(area.localPositionOf(coords), coords.size.toSize())
+            if (pointer.y !in bounds.top..bounds.bottom) continue
+            val beyond = when {
+                pointer.x >= bounds.right - edge && scroll.canScrollForward ->
+                    (pointer.x - (bounds.right - edge)).coerceAtLeast(1f)
+                pointer.x <= bounds.left + edge && scroll.canScrollBackward ->
+                    (pointer.x - (bounds.left + edge)).coerceAtMost(-1f)
+                else -> 0f
+            }
+            if (beyond != 0f) {
+                scroll.dispatchRawDelta(edgeSpeed(beyond, density) * dt)
+                break
+            }
+        }
     }
 
     private fun end() {
@@ -286,9 +325,11 @@ fun rememberTranscriptSelection(
             if (!dragging) return@collectLatest
             var last = withFrameNanos { it }
             while (true) withFrameNanos { now ->
+                val dt = (now - last) / 1_000_000_000f
                 s.follow()
                 val beyond = s.beyondEdge()
-                if (beyond != 0f) currentScrollBy(edgeSpeed(beyond, density) * (now - last) / 1_000_000_000f)
+                if (beyond != 0f) currentScrollBy(edgeSpeed(beyond, density) * dt)
+                s.scrollHorizontally(dt, density)
                 last = now
             }
         }
@@ -329,7 +370,7 @@ private fun edgeSpeed(beyond: Float, density: Density): Float = with(density) {
 @Composable
 fun SelectableRow(selection: TranscriptSelection, key: Any, content: @Composable () -> Unit) {
     val row = remember(selection, key) { Row(selection, key) }
-    CompositionLocalProvider(LocalSelectionRow provides row, content = content)
+    CompositionLocalProvider(LocalSelectionRow provides row, LocalTranscriptSelection provides selection, content = content)
 }
 
 private class Row(private val selection: TranscriptSelection, private val key: Any) : SelectionRow {
