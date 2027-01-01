@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,7 +76,10 @@ import dev.leash.personal.ui.res.working
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-/** The conversation list (ios SessionListView): Needs you and Working promoted first, then one collapsible section per folder. */
+/**
+ * The conversation list (ios SessionListView): Needs you and Working promoted first, then one collapsible section per folder.
+ * There are no project pages here, so the conversations of projects are a folded section at the end.
+ */
 @Composable
 fun SessionListScreen(
     model: AppModel,
@@ -107,6 +112,9 @@ fun SessionListScreen(
     val needsYou = remember(filtered) { SessionGrouping.needsYou(filtered) }
     val working = remember(filtered, state.running) { SessionGrouping.working(filtered, state.running) }
     val groups = remember(filtered, state.running) { SessionGrouping.groups(filtered, state.running) }
+    val ofProjects = remember(state.sessions, searching, state.showThreadSessions, agentFilter, multiAgent, search) {
+        SessionGrouping.filter(SessionGrouping.ofProjects(state.sessions, searching, state.showThreadSessions), agentFilter, multiAgent, search)
+    }
     LaunchedEffect(state.settingsLoaded, groups.firstOrNull()?.id) {
         if (state.settingsLoaded && expandedRaw == null && groups.isNotEmpty()) {
             model.setExpandedFolders(SessionGrouping.initialExpansion(groups).joinToString("\n"))
@@ -175,18 +183,18 @@ fun SessionListScreen(
                         }
                         conversationItems(working, "w:", state, model, showAgent, onOpenChat, showFolder = true)
                     }
-                    val ids = groups.map { it.id }.toSet()
+                    val ids = groups.map { it.id }.toSet() + SessionGrouping.PROJECTS_SECTION
+                    fun toggle(id: String) {
+                        if (searching) return
+                        haptics.touch(dev.leash.personal.core.Haptic.Selection)
+                        setExpanded(if (id in expanded) expanded - id else expanded + id)
+                    }
                     groups.forEach { g ->
                         val open = searching || g.id in expanded
                         item("h:" + g.id) {
                             FolderHeader(
                                 g, state, model, showAgent, open, searching,
-                                onToggle = {
-                                    if (!searching) {
-                                        haptics.touch(dev.leash.personal.core.Haptic.Selection)
-                                        setExpanded(if (g.id in expanded) expanded - g.id else expanded + g.id)
-                                    }
-                                },
+                                onToggle = { toggle(g.id) },
                                 onCollapseAll = { setExpanded(expanded - ids) }, onExpandAll = { setExpanded(expanded + ids) },
                             )
                         }
@@ -198,7 +206,18 @@ fun SessionListScreen(
                             }
                         }
                     }
-                    val empty = state.isConfigured && filtered.isEmpty()
+                    if (ofProjects.isNotEmpty()) {
+                        val open = searching || SessionGrouping.PROJECTS_SECTION in expanded
+                        item("projects-header") {
+                            FoldHeader(
+                                stringResource(R.string.projects), Icons.Outlined.Workspaces, ofProjects, state, model, open, searching,
+                                onToggle = { toggle(SessionGrouping.PROJECTS_SECTION) },
+                                onCollapseAll = { setExpanded(expanded - ids) }, onExpandAll = { setExpanded(expanded + ids) },
+                            )
+                        }
+                        if (open) conversationItems(ofProjects, "p:", state, model, showAgent, onOpenChat, showFolder = true)
+                    }
+                    val empty = state.isConfigured && filtered.isEmpty() && ofProjects.isEmpty()
                     if (empty && searching) item("no-match") {
                         EmptyState(LeashIcons.search, stringResource(R.string.no_matches), Modifier.padding(top = 48.dp), message = stringResource(R.string.no_matches_detail, search))
                     } else if (empty && state.sessions.isNotEmpty()) item("no-agent-rows") {

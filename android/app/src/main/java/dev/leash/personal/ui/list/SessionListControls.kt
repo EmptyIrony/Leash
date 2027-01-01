@@ -223,7 +223,7 @@ private fun Notice(icon: ImageVector, text: String, tint: Color) {
     }
 }
 
-/** The collapsed header also says how many conversations the folder holds and whether one is working. Long-press: collapse or expand all. */
+/** The header of a folder's section, see [FoldHeader]. */
 @Composable
 internal fun FolderHeader(
     g: FolderGroup,
@@ -236,16 +236,39 @@ internal fun FolderHeader(
     onCollapseAll: () -> Unit,
     onExpandAll: () -> Unit,
 ) {
-    val c = Leash.colors
     val (title, general) = SessionGrouping.folderTitle(g.folder, if (g.workspace != null) null else state.home(g.agent))
-    val running = g.items.count { it.running || it.id in state.running }
-    val unread = g.items.count { model.isUnread(it) }
+    FoldHeader(
+        if (general) stringResource(R.string.general) else title,
+        if (general) LeashIcons.general else LeashIcons.folder,
+        g.items, state, model, open, searching, onToggle, onCollapseAll, onExpandAll,
+        leading = if (showAgent) ({ AgentIcon(g.agent, 14.dp) }) else null,
+    )
+}
+
+/** The collapsed header also says how many conversations the section holds and whether one is working. Long-press: collapse or expand all. */
+@Composable
+internal fun FoldHeader(
+    title: String,
+    icon: ImageVector,
+    rows: List<SessionSummary>,
+    state: AppState,
+    model: AppModel,
+    open: Boolean,
+    searching: Boolean,
+    onToggle: () -> Unit,
+    onCollapseAll: () -> Unit,
+    onExpandAll: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val c = Leash.colors
+    val running = rows.count { it.running || it.id in state.running }
+    val unread = rows.count { model.isUnread(it) }
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.padding(top = 12.dp)) {
         SectionHeader(
-            if (general) stringResource(R.string.general) else title,
-            icon = if (general) LeashIcons.general else LeashIcons.folder,
-            leading = if (showAgent) ({ AgentIcon(g.agent, 14.dp) }) else null,
+            title,
+            icon = icon,
+            leading = leading,
             expanded = open,
             onClick = onToggle,
             onLongClick = { if (!searching) menu = true },
@@ -253,7 +276,7 @@ internal fun FolderHeader(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (running > 0) Spinner(size = 12.dp)
                     if (unread > 0) UnreadDot(true, Modifier.semantics { contentDescription = "$unread" }, size = 7.dp)
-                    Text(g.items.size.toString(), style = Leash.type.subheadline.tabular(), color = c.textTertiary)
+                    Text(rows.size.toString(), style = Leash.type.subheadline.tabular(), color = c.textTertiary)
                 }
             }),
         )
@@ -281,8 +304,12 @@ internal fun ConversationItem(
     val unread = model.isUnread(s)
     val running = s.running || s.id in state.running
     var menu by remember { mutableStateOf(false) }
-    val folderLabel = remember(showFolder, s.cwd, s.agent, state.bridgeHome, state.agents) {
+    val coordinator = stringResource(R.string.coordinator)
+    val folderLabel = remember(showFolder, s.project, coordinator, s.cwd, s.agent, state.bridgeHome, state.agents) {
+        val project = s.project
         if (!showFolder) null
+        // a task's folder is a worktree with a number for a name: its project says more
+        else if (project != null && s.isOfProject) { if (project.taskId == null) project.name + " · " + coordinator else project.name }
         else {
             val (title, general) = SessionGrouping.folderTitle(s.cwd, if (s.isLocalWorkspace) null else state.home(s.agent))
             if (general) null else title
