@@ -241,11 +241,24 @@ class DesktopHorizontalScrollTest {
         width = NARROW_WIDTH,
         height = 700,
     ) {
-        // Locate the table card's scrollbar from the last cell's position.
-        val lastCellY = end("手机端保持触摸滑动不受桌面改动影响并且不增加额外占位").y
+        // Locate the table card's scrollbar below the tallest cell of its last row (columns may wrap to different line counts)
+        // and above the paragraph that follows the card.
+        val lastRowBottom = maxOf(
+            bounds("代码块差异对比与命令输出展示卡片").bottom,
+            bounds("统一通过共享组件接入桌面端横向滚动条支持避免各处重复实现").bottom,
+            bounds("手机端保持触摸滑动不受桌面改动影响并且不增加额外占位").bottom,
+        )
+        val afterTop = bounds("表格之后的结尾段落。").top
         val bmp = Bitmap.makeFromImage(scene.render(t))
-        val cardBg = bmp.getColor(CARD_LEFT + 4, lastCellY.toInt())
-        val barY = findScrollbarY(bmp, (lastCellY + 12f).toInt(), (lastCellY + 60f).toInt(), CARD_LEFT + 6, NARROW_WIDTH - CARD_LEFT - 6, cardBg)
+        val cardBg = bmp.getColor(CARD_LEFT + 4, (lastRowBottom + 2f).toInt())
+        val barY = findScrollbarY(
+            bmp,
+            (lastRowBottom + 1f).toInt(),
+            (afterTop - 2f).toInt(),
+            CARD_LEFT + 6,
+            NARROW_WIDTH - CARD_LEFT - 6,
+            cardBg,
+        )
         assertTrue("must find the table's horizontal scrollbar below its last row", barY != null)
         val thumb = thumbPixelRange(bmp, barY!!, CARD_LEFT + 6, NARROW_WIDTH - CARD_LEFT - 6, cardBg)!!
 

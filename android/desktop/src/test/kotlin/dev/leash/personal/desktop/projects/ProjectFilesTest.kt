@@ -13,9 +13,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import dev.leash.personal.core.LeashLink
 import dev.leash.personal.desktop.app.DesktopRoot
@@ -251,7 +253,9 @@ class ProjectFilesTest {
         shell.navigation.openSplitView(ProjectFileDemo.COORDINATOR)
         until("the second chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
         frames(60)
-        for (x in 740..1060 step 20) if (shell.navigation.inspectorTarget == null) click(x, 100..260 step 4) { shell.navigation.inspectorTarget != null }
+        // Click the laid-out link directly rather than sweeping across Split View's session-picker header.
+        val link = checkNotNull(placeText(FILE)) { "no file link for " + FILE }
+        click(link.x.toInt(), listOf(link.y.toInt())) { shell.navigation.inspectorTarget != null }
         assertEquals(InspectorTarget.File(FILE, ProjectFileDemo.COORDINATOR), shell.navigation.inspectorTarget)
         // the first conversation reads its pictures
         fun asked() = demo.asked.firstOrNull { it.path == "src/Parser.kt" }
@@ -313,6 +317,19 @@ class ProjectFilesTest {
             fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
             return scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
                 .firstOrNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }?.boundsInWindow?.center
+        }
+
+        /** The middle of the first visible character of [text] (stays on the link even if it wraps), or its node's centre. */
+        fun placeText(text: String): Offset? {
+            fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+            val node = scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
+                .firstOrNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true } ?: return null
+            val out = mutableListOf<TextLayoutResult>()
+            val layout = out.takeIf { node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(it) == true }?.firstOrNull()
+                ?: return node.boundsInWindow.center
+            val first = layout.layoutInput.text.text.indexOfFirst { it.category != CharCategory.FORMAT }.takeIf { it >= 0 }
+                ?: return node.boundsInWindow.center
+            return node.positionInWindow + layout.getBoundingBox(first).center
         }
 
         /** Clicks down the lines [ys] at [x] until [done]: where the line is exactly depends on the fonts here. */

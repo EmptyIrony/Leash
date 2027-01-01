@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -135,6 +136,16 @@ internal abstract class PointerScene {
     fun start(text: String): Offset = assertNotNull("not on screen: $text", place(text)).let { place(text)!!.first }
     fun end(text: String): Offset = assertNotNull("not on screen: $text", place(text)).let { place(text)!!.second }
     fun middle(text: String): Offset = (start(text) + end(text)) / 2f
+
+    /** The window bounds of the text node displaying [text]. */
+    fun bounds(text: String): Rect = checkNotNull(nodes().firstNotNullOfOrNull { n ->
+        val action = n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return@firstNotNullOfOrNull null
+        val out = mutableListOf<TextLayoutResult>()
+        if (!action(out)) return@firstNotNullOfOrNull null
+        val drawn = out.first().layoutInput.text.text
+        val seen = drawn.filter { it.category != CharCategory.FORMAT }.replace('\u00A0', ' ')
+        if (text in seen) n.boundsInWindow else null
+    }) { "not on screen: $text" }
 
     fun event(type: PointerEventType, at: Offset, button: PointerButton? = null, primary: Boolean = false, secondary: Boolean = false, shift: Boolean = false) =
         scene.sendPointerEvent(
