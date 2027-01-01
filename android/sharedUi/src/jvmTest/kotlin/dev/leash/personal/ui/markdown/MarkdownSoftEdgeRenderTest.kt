@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +23,8 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.ui.design.components.ChipRow
+import dev.leash.personal.ui.design.components.CodeBlock
 import dev.leash.personal.ui.design.LeashDesignTheme
 import dev.leash.personal.ui.design.LocalReduceMotion
 import org.jetbrains.skia.Bitmap
@@ -205,6 +209,35 @@ class MarkdownSoftEdgeRenderTest {
             assertFalse(scene.hasInvalidations())
         } finally {
             scene.close()
+        }
+    }
+
+    /** Before it is measured a scroll state says that it can go on without end. */
+    @Test
+    fun onlyWhatGoesOnFadesAtItsEdgeAndNotForOneFrameWhatFits() {
+        fun frames(content: @Composable () -> Unit): Pair<Bitmap, Bitmap> {
+            val scene = ImageComposeScene(width = WIDTH, height = HEIGHT, density = Density(1f)) {
+                LeashDesignTheme(dark = false) { Box(Modifier.fillMaxSize().background(Color.White).padding(16.dp)) { content() } }
+            }
+            try {
+                val first = Bitmap.makeFromImage(scene.render(0L))
+                scene.render(16_666_667L)
+                return first to Bitmap.makeFromImage(scene.render(33_333_334L))
+            } finally {
+                scene.close()
+            }
+        }
+        // filled to the right edge, where the fade would be
+        val chip = @Composable { width: Int -> Box(Modifier.size(width.dp, 32.dp).background(Color.Black)) }
+        val blocks = mapOf<String, @Composable (Boolean) -> Unit>(
+            "code" to { long -> CodeBlock("M".repeat(if (long) 400 else 72), language = "kotlin") },
+            "chips" to { long -> ChipRow { chip(if (long) 2_000 else WIDTH - 2 * 16 - 2 * 12) } },
+        )
+        for ((name, block) in blocks) {
+            val (first, then) = frames { block(false) }
+            assertEquals("$name that fit", 0, diffPixels(first, then))
+            val (unmeasured, measured) = frames { block(true) }
+            assertTrue("$name that go on", diffPixels(unmeasured, measured) > 0)
         }
     }
 

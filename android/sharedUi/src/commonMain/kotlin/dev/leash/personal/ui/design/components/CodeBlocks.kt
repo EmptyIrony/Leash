@@ -154,7 +154,7 @@ fun CodeBlock(
             }
         }
         val canBack = scroll.canScrollBackward
-        val canFwd = scroll.canScrollForward
+        val canFwd = scroll.goesOn
         Box(
             Modifier
                 .fillMaxWidth()
