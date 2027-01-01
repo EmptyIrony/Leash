@@ -74,7 +74,7 @@ final class MacGitState {
     // MARK: status
 
     /// `git status` also reads the `.git` of a submodule, and that of a folder it comes to in search of new files. Nil when one
-    /// of them leads away. Where there are too many folders to know, new files are left out.
+    /// of them leads away, or when there are too many folders to know.
     private func status() -> String? {
         // this one goes by the index alone
         guard let index = look(["ls-files", "-s", "-z"]) else { return nil }
@@ -87,8 +87,8 @@ final class MacGitState {
                 guard hasTime else { return nil }
                 try checkNested(name)
             }
-            let newFiles = try knowsFolders(besides: submodules) ? "normal" : "no"
-            return text(look(["status", "--short", "--untracked-files=\(newFiles)", "--ignore-submodules=dirty"]))
+            guard try knowsFolders(besides: submodules) else { return nil }
+            return text(look(["status", "--short", "--untracked-files=normal", "--ignore-submodules=dirty"]))
         } catch {
             return nil
         }

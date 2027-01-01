@@ -33,7 +33,7 @@ pub fn text(c: &WorkspaceContext, set: WorkspaceInstructionSet) -> String {
         Some(g) => {
             let _ = writeln!(out, "- Git branch: {}", g.branch.as_deref().map(one_line).unwrap_or_else(|| "none (detached HEAD)".into()));
             match &g.status {
-                None => out.push_str("- Git status: left out. The repository's own configuration names a program that git status would run, or git took too long.\n"),
+                None => out.push_str("- Git status: left out. The repository's own configuration names a program that git status would run, it has too many folders to check, or git took too long.\n"),
                 Some(s) if s.is_empty() => out.push_str("- Git status: clean\n"),
                 Some(s) => {
                     let _ = writeln!(out, "- Git status, from the top of the repository:\n```\n{}\n```", s.join("\n").replace("```", "'''"));
