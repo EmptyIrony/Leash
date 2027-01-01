@@ -68,6 +68,7 @@ import dev.leash.personal.ui.design.components.ChangesRow as ChangesRowView
 import dev.leash.personal.ui.design.components.StatsLine as StatsLineView
 import dev.leash.personal.ui.design.components.UserBubble as UserBubbleView
 import dev.leash.personal.ui.markdown.MarkdownView
+import dev.leash.personal.ui.markdown.ownsPresses
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copied
@@ -122,12 +123,12 @@ fun UserBubble(item: MessageItem, modifier: Modifier = Modifier, onUndo: (() -> 
         if (files.isNotEmpty()) Column(Modifier.padding(start = 48.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             files.forEach { FileChip(it) }
         }
-        segments.forEach { s ->
+        segments.forEachIndexed { i, s ->
             when (s) {
-                is UserSegment.Text -> MessageMenu(s.text, markdown = false, onUndo = onUndo) { UserBubbleView(s.text) }
+                is UserSegment.Text -> MessageMenu(s.text, markdown = false, onUndo = onUndo, number = i) { UserBubbleView(s.text) }
                 is UserSegment.ShellInput -> {
                     val desc = stringResource(Res.string.shell_command_desc, s.command)
-                    MessageMenu(s.command, markdown = false) {
+                    MessageMenu(s.command, markdown = false, number = i) {
                         ShellBubble(s.command, Modifier.semantics { contentDescription = desc })
                     }
                 }
@@ -238,7 +239,7 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
         }
         if (out.isEmpty() && err.isEmpty()) Text(stringResource(Res.string.no_output), style = Leash.type.mono, color = c.textTertiary)
         else {
-            SelectionContainer {
+            SelectionContainer(Modifier.ownsPresses()) {
                 Column(Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp)) {
                     val mono = Leash.type.mono
                     if (out.isNotEmpty()) Text(clip(out, budget), style = mono, color = c.textPrimary, softWrap = false)
@@ -255,6 +256,11 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
 
 @Composable
 fun NoticeView(item: NoticeItem) {
+    val compaction = item.compaction
+    if (compaction != null) {
+        CompactionDivider(compaction = compaction)
+        return
+    }
     val c = Leash.colors
     val color = when (item.severity) { "error" -> c.danger; "warning" -> c.attention; else -> c.textSecondary }
     val title = stringResource(
@@ -285,7 +291,7 @@ fun CodeText(text: String, maxLines: Int = 200) {
     val shown = if (expanded) text else lines.take(maxLines).joinToString("\n")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().clip(LeashShapes.inset).background(c.bgSunken).border(1.dp, c.hairline, LeashShapes.inset)) {
-            SelectionContainer {
+            SelectionContainer(Modifier.ownsPresses()) {
                 Text(shown, Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), style = Leash.type.monoSmall, color = c.textSecondary, softWrap = false)
             }
         }

@@ -15,6 +15,7 @@ import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamScheduleEditor
 import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.projects.ProjectFile
 import dev.leash.personal.ui.design.LeashDesignColors
 import dev.leash.personal.ui.team.OrbitPreview
 import dev.leash.personal.ui.team.TeamApprovalFolderRequest
@@ -53,6 +54,8 @@ class TeamDeskUi {
     var problem by mutableStateOf<String?>(null)
     /** An approval to a remote agent that needs the folder on its computer. */
     var approvalFolder by mutableStateOf<TeamApprovalFolderRequest?>(null)
+    /** A file named in a thread or on a card, shown over the view. */
+    internal var file by mutableStateOf<ProjectFile?>(null)
     val drag = TeamDragState()
 
     fun openNewThread(agent: String?) {

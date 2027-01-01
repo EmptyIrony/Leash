@@ -11,6 +11,7 @@ import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.protocol.QuotaInfo
 import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.core.protocol.SessionEntry
+import dev.leash.personal.core.protocol.SessionProjectRef
 import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.core.protocol.UndoMode
 import dev.leash.personal.core.protocol.UsagePeriod
@@ -85,6 +86,8 @@ data class SessionSummary(
     val markedUnread: Boolean = false,
     /** Team thread title when this conversation is one agent's part of a thread. */
     val thread: String? = null,
+    /** The project whose coordinator or task this conversation is. */
+    val project: SessionProjectRef? = null,
     /** Desktop local workspace binding when this conversation works on a desktop client's local folder. */
     val workspace: SessionWorkspaceRef? = null,
 ) {
@@ -94,7 +97,7 @@ data class SessionSummary(
             id = e.sessionId, agent = e.agent, cwd = e.workspace?.root ?: e.cwd ?: "", title = e.title, updatedAtMs = parseIsoMillis(e.updatedAt),
             running = e.running || e.subagents > 0, pendingCount = e.pending.toInt(), lockedBy = e.lockedBy, lastStopReason = e.stopReason,
             turnEndedAtMs = e.turnEndedAt, seenAtMs = e.seenAt, markedUnread = e.markedUnread, thread = e.thread?.title?.takeIf { it.isNotEmpty() },
-            workspace = e.workspace,
+            project = e.project, workspace = e.workspace,
         )
         /** True when [path] is Leash's task worktree root (`~/.leash/worktrees`) or inside it. */
         fun isTaskWorktreePath(path: String): Boolean {
@@ -113,6 +116,24 @@ data class SessionSummary(
     val folderName: String get() = cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
     /** True when this conversation runs in a task worktree (`~/.leash/worktrees/...`). */
     val isTaskWorktree: Boolean get() = isTaskWorktreePath(cwd)
+    /** True when an active (non-archived) project shows this conversation on its own page (ios `livesInProject`). */
+    val livesInProject: Boolean get() = project?.archived == false
+    /** True when it is no ordinary conversation but a project's: of an active one, or in a task's worktree. */
+    val isOfProject: Boolean get() = livesInProject || isTaskWorktree
+
+    /**
+     * True when the desktop sidebar hides this row by default (active Team thread, active project, or a task worktree),
+     * keeping requests waiting on the user, the selected row, search, and "show thread sessions" (ios `hiddenInConversationList`).
+     */
+    fun hiddenInConversationList(
+        hiddenThreadIds: Set<String>,
+        searching: Boolean,
+        showThreadSessions: Boolean,
+        selection: String? = null,
+    ): Boolean {
+        if (searching || showThreadSessions || pendingCount > 0 || id == selection) return false
+        return id in hiddenThreadIds || isOfProject
+    }
 }
 
 /** The subagent a request came from (the bridge files it under the root conversation). */
@@ -142,8 +163,14 @@ data class PendingRequest(
     }
 }
 
-/** A conversation or Team thread to bring on screen (a notification tap, a leash:// link): the root screen routes to it. */
-data class OpenRequest(val sessionId: String = "", val threadId: String? = null, val id: PlatformUuid = randomUuid())
+/** A conversation, Team thread, or project (and optional task) to bring on screen (a notification tap, a leash:// link): the root screen routes to it. */
+data class OpenRequest(
+    val sessionId: String = "",
+    val threadId: String? = null,
+    val projectId: String? = null,
+    val taskId: String? = null,
+    val id: PlatformUuid = randomUuid(),
+)
 
 enum class Haptic { Light, Medium, Heavy, Soft, Selection, Success, Warning, Error }
 

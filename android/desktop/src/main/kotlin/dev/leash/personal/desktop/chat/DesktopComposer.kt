@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -122,21 +123,19 @@ import java.net.URI
 import org.jetbrains.compose.resources.stringResource
 import dev.leash.personal.ui.res.Res as SharedRes
 
-/** One conversation's composer: the draft, attachments and the ticks its animations follow. Kept per conversation by the chat view. */
-class DeskComposerState(initialDraft: String) {
-    var draft by mutableStateOf(TextFieldValue(initialDraft, TextRange(initialDraft.length)))
-    var images by mutableStateOf<List<ByteArray>>(emptyList())
-    var files by mutableStateOf<List<DeskAttachment>>(emptyList())
+/** One pane's composer for one conversation: its [unsent] message, the keyboard and the ticks its animations follow. */
+class DeskComposerState(val unsent: UnsentMessage) {
+    var draft by unsent::draft
+    var images by unsent::images
+    var files by unsent::files
     var focused by mutableStateOf(false)
     var launchTick by mutableIntStateOf(0)
     var settleTick by mutableIntStateOf(0)
     val focus = FocusRequester()
 
-    val hasAttachments: Boolean get() = images.isNotEmpty() || files.isNotEmpty()
+    val hasAttachments: Boolean get() = unsent.hasAttachments
 
-    fun setText(t: String) {
-        draft = TextFieldValue(t, TextRange(t.length))
-    }
+    fun setText(t: String) = unsent.setText(t)
 
     fun requestFocus() {
         runCatching { focus.requestFocus() }
@@ -187,7 +186,7 @@ internal fun DesktopComposer(
         seenTick[0] = voiceTick
         if (kind != DraftKind.Message || !enabled || shell.navigation.selection != store.sessionId) return@LaunchedEffect
         cs.requestFocus()
-        voice.toggle(shell.model, voiceOwner, cs.draft.text, cs::setText)
+        voice.toggle(shell.model, voiceOwner, cs.draft.text, cs.unsent::dictate)
     }
     DisposableEffect(voiceOwner) { onDispose { voice.stopIfRecording(voiceOwner) } }
     val send = { voice.stopIfRecording(voiceOwner, skipFinalDecode = true); onSend() }
@@ -205,6 +204,8 @@ internal fun DesktopComposer(
         isBtw -> c.accent.copy(alpha = 0.08f)
         else -> Color.Transparent
     }
+    // one pane shows one conversation after the other: a drop goes to the one that is open
+    val currentOnDropFiles by rememberUpdatedState(onDropFiles)
     val dropTarget = remember(enabled, kind) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) { dropTargeted = true }
@@ -215,7 +216,7 @@ internal fun DesktopComposer(
                 val data = event.dragData() as? DragData.FilesList ?: return false
                 val files = data.readFiles().mapNotNull { runCatching { File(URI(it)) }.getOrNull() }
                 if (files.isEmpty()) return false
-                onDropFiles(files)
+                currentOnDropFiles(files)
                 return true
             }
         }

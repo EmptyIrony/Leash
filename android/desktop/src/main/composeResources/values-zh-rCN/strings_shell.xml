@@ -2,6 +2,9 @@
 <!-- The desktop app shell: menus, sidebar, quick switcher, toasts, ignition (ios LeashMac wording; Ctrl, not Cmd). -->
 <resources>
     <string name="shell_close">关闭</string>
+    <string name="window_minimize">最小化</string>
+    <string name="window_maximize">最大化</string>
+    <string name="window_restore">向下还原</string>
     <string name="embed_open">在浏览器中打开</string>
     <string name="embed_failed">无法打开这个小组件</string>
     <string name="cmd_new_conversation">新对话</string>

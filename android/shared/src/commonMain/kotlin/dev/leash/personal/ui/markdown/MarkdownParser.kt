@@ -40,6 +40,35 @@ object MarkdownParser {
         return cells.map { it.replace("\\|", "|").trim() }
     }
 
+    /** How many cells of a table line already have their closing pipe; a pipe in a code span or after a backslash is text. */
+    internal fun closedCells(line: String): Int {
+        val s = line.trim().removePrefix("|")
+        var closed = 0
+        var inCode = false
+        for ((at, ch) in s.withIndex()) {
+            if (ch == '`') inCode = !inCode
+            if (ch == '|' && !inCode && (at == 0 || s[at - 1] != '\\')) closed++
+        }
+        return closed
+    }
+
+    /**
+     * Where the visible text of an answer ends when the table lines at its end are held back: before those lines and the
+     * space above them. The whole length when the text does not end in table lines.
+     */
+    fun endBeforeHeldTable(text: String): Int {
+        var end = text.length
+        var held = false
+        while (end > 0) {
+            val stop = text.substring(0, end).trimEnd().length
+            val start = text.lastIndexOf('\n', stop - 1) + 1
+            if (stop == 0 || !text.substring(start, stop).trimStart().startsWith("|")) return if (held) stop else text.length
+            held = true
+            end = start
+        }
+        return if (held) 0 else text.length
+    }
+
     fun isTableSeparator(line: String): Boolean {
         val cells = tableCells(line)
         if (cells.isEmpty() || !line.contains("-")) return false
@@ -64,13 +93,11 @@ object MarkdownParser {
             val line = lines[i]
             i++
             val trimmed = line.trim()
-            // While streaming, hold back a trailing unfinished GFM table header/separator line so it doesn't flash raw pipes.
+            // While streaming, hold back a header line until the line after it is known to be its separator or not, so it
+            // doesn't flash raw pipes. A separator counts once its line has ended: before that its columns still change.
             if (streaming && code == null && trimmed.startsWith("|")) {
-                val atLastLine = i == lines.size
-                val secondToLastPartialSep = i == lines.size - 1 && lines[i].trim().let { next ->
-                    next.isNotEmpty() && next.all { it == '|' || it == '-' || it == ':' || it == ' ' } && !isTableSeparator(next)
-                }
-                if (atLastLine || secondToLastPartialSep) break
+                val next = lines.getOrNull(i)?.trim()
+                if (next == null || (i == lines.lastIndex && next.all { it == '|' || it == '-' || it == ':' || it == ' ' })) break
             }
             // GFM table: header row + separator row, then body rows starting with "|"
             if (code == null && trimmed.startsWith("|") && i < lines.size && isTableSeparator(lines[i])) {
@@ -88,11 +115,14 @@ object MarkdownParser {
                 i++
                 val rows = mutableListOf<List<String>>()
                 while (i < lines.size && lines[i].trim().startsWith("|")) {
-                    val isTrailingRow = streaming && i == lines.lastIndex && !lines[i].trim().endsWith("|")
-                    if (isTrailingRow) { i++; break }
+                    // the row being written shows once every column has its cell, and then stays
+                    if (streaming && i == lines.lastIndex && closedCells(lines[i]) < header.size) { i++; break }
                     rows += tableCells(lines[i])
                     i++
                 }
+                // the first row settles the columns (TableColumnPlan), so the table appears together with it
+                val rowsMayFollow = i >= lines.size || (i == lines.lastIndex && lines[i].isBlank())
+                if (streaming && rows.isEmpty() && rowsMayFollow) break
                 blocks += Block.Table(header, rows, align)
                 continue
             }
@@ -335,6 +365,8 @@ object MarkdownImages {
                 else -> return@forEachIndexed
             }
             val isTail = streamingTail && idx == blocks.lastIndex
+            // images go below a table: wait for its last row, or every new row would push them down
+            if (isTail && b is Block.Table) return@forEachIndexed
             val found = mutableListOf<String>()
             for (s in mentions(text, streamingTail = isTail)) if (s !in seen && shown + found.size < 8) { seen += s; found += s }
             if (found.isNotEmpty()) { shown += found.size; out += Block.MentionedImages(found) }
@@ -342,7 +374,7 @@ object MarkdownImages {
         return out to shown
     }
 
-    // not a Windows path (%TEMP%\out.log) nor one that starts with a shell variable ($HOME/x.log)
+    // not one with a variable of the shell (%TEMP%/out.log, $HOME/x.log); those with a backslash or a drive are [WindowsPaths]
     private val pathLike = Regex("""^(?!.*(?:\\|%\w+%|\$\{))(?!\$\w+/)(?:~/|/|\./|\.\./)?(?:[^\s/:*?"<>|`]+/)*[^\s/:*?"<>|`]+\.([A-Za-z0-9]{1,8})(?::\d+)?$""")
     private val fileExts = setOf(
         "swift", "m", "h", "c", "cc", "cpp", "hpp", "rs", "go", "py", "rb", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt", "kts",
@@ -352,19 +384,35 @@ object MarkdownImages {
         "doc", "xlsx", "xls", "pptx", "key", "pages", "numbers", "ipynb", "gd", "tscn", "tres", "godot", "unity", "prefab",
         "xcstrings", "strings", "pbxproj", "lock", "env", "cfg", "conf", "patch", "diff", "wasm", "bin", "dat", "db", "sqlite", "gradle", "mjs",
     )
+    /** Files only in a path: the name alone (explorer.exe) is a program one talks about. */
+    private val fileExtsInPaths = setOf(
+        "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "dll", "sys", "lnk", "bat", "cmd", "vbs", "reg", "inf", "iso", "cab", "jar", "aar", "aab", "war",
+        "sln", "slnx", "csproj", "vcxproj", "props", "targets", "xaml", "resx", "rc", "pdb", "lib", "properties", "bmp", "tif", "tiff", "avi", "mkv", "flac", "ogg",
+        "rtf", "odt", "ppt", "ttf", "otf", "woff", "woff2", "less", "vue", "svelte", "dart", "scala",
+    )
 
-    /** The path a code span names, when it looks like a file (a known extension, optionally ":line"); null otherwise. */
+    private fun namesFile(name: String): Boolean = name.substringAfterLast('.', "").lowercase().let { it in fileExts || it in fileExtsInPaths }
+
+    /** The path a code span names, when it looks like a file (a known extension, optionally ":line") or a path on Windows; null otherwise. */
     fun filePath(span: String): String? {
         val t = span.trim()
         if (t.length > 300 || t.contains("://")) return null
+        if (WindowsPaths.isPath(t, ::namesFile)) return t
         val m = pathLike.find(t) ?: return null
-        return if (m.groupValues[1].lowercase() in fileExts) t else null
+        val ext = m.groupValues[1].lowercase()
+        return if (ext in fileExts || '/' in t && ext in fileExtsInPaths) t else null
     }
 
     /** A link target that is a file on the agent's host (file://, an absolute / home / relative path); null for web links. */
     fun localPath(target: String): String? {
         val raw = target.trim()
         if (raw.isEmpty() || raw.startsWith("#")) return null
+        if (WindowsPaths.startsAtDrive(raw) || raw.startsWith("\\\\")) {
+            // a.md#part, but not C#\a.md
+            val name = raw.substring(raw.indexOfLast { it == '\\' || it == '/' } + 1)
+            val part = name.indexOf('#').takeIf { it > 0 && namesFile(name.substring(0, it)) } ?: name.length
+            return percentDecode(raw.dropLast(name.length - part))
+        }
         val scheme = Regex("""^([A-Za-z][A-Za-z0-9+.-]*):""").find(raw)?.groupValues?.get(1)?.lowercase()
         if (scheme != null) {
             if (scheme != "file") return null

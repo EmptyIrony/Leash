@@ -2,7 +2,6 @@ package dev.leash.personal.ui.chat
 
 import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,25 +15,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.res.pluralStringResource
@@ -72,7 +68,6 @@ import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.TopBar
 import dev.leash.personal.ui.res.back
 import dev.leash.personal.ui.res.copied_path
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.retry
@@ -91,11 +86,7 @@ internal fun ChatTranscriptList(
     cwd: String?,
     version: Long,
     items: List<DisplayItem>,
-    listState: LazyListState,
-    pinned: Boolean,
-    scrollBottomTick: Int = 0,
-    onPinnedChange: (Boolean) -> Unit,
-    growTick: Int,
+    follower: TranscriptFollower,
     dockPx: Int,
     dockHeight: Dp,
     hasOtherAttention: Boolean,
@@ -122,75 +113,39 @@ internal fun ChatTranscriptList(
     val empty = store.entries.isEmpty()
     val attached = store.attached
 
-    val currentOnPinnedChange by rememberUpdatedState(onPinnedChange)
-    val currentPinned by rememberUpdatedState(pinned)
-    val currentItems by rememberUpdatedState(items)
-
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.filter { !it }.collect { currentOnPinnedChange(!listState.canScrollForward) }
-    }
-    val viewport by remember { derivedStateOf { listState.layoutInfo.viewportSize.height } }
-    val expandedCount = store.expandedGroups.size + store.expandedSteps.size
-    var seenExpanded by remember { mutableIntStateOf(expandedCount) }
-    var pendingHistoryAnchor by remember { mutableStateOf<Pair<Any, Int>?>(null) }
+    val listState = follower.list
+    val pinned = follower.pinned
     val headerCount = if (showHistoryLoader) 1 else 0
-    val currentHeaderCount by rememberUpdatedState(headerCount)
 
+    // a row opened to be read stays where it is
+    val expandedCount = store.expandedGroups.size + store.expandedSteps.size
+    val seenExpanded = remember(follower) { intArrayOf(expandedCount) }
+    SideEffect {
+        if (expandedCount > seenExpanded[0]) follower.unpin()
+        seenExpanded[0] = expandedCount
+    }
+    FollowTranscriptEnd(follower, if (items.isEmpty()) -1 else headerCount + items.lastIndex, version, items.size, showHistoryLoader, dockPx)
+
+    // older history: near the top, load the page before and keep the first row where it was on screen
+    var historyAnchor by remember(follower) { mutableStateOf<Pair<Any, Int>?>(null) }
     fun requestOlderHistory() {
         if (!store.hasMoreHistory || store.loadingMoreHistory) return
-        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is PlatformUuid }?.let {
-            pendingHistoryAnchor = it.key to it.offset
-        }
+        historyAnchor = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key is PlatformUuid }?.let { it.key to it.offset }
         scope.launch {
-            if (!model.loadMoreHistory(store)) pendingHistoryAnchor = null
+            if (!model.loadMoreHistory(store)) historyAnchor = null
         }
     }
-
-    LaunchedEffect(listState, hasMoreHistory, loadingMoreHistory, pinned) {
+    LaunchedEffect(follower, hasMoreHistory, loadingMoreHistory, pinned) {
         if (!hasMoreHistory || loadingMoreHistory || pinned) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
-            if (!pinned && idx <= 2 && store.hasMoreHistory && !store.loadingMoreHistory) requestOlderHistory()
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.visibleItemsInfo.isNotEmpty() }.collect { (first, laidOut) ->
+            if (laidOut && first <= 2 && !follower.pinned) requestOlderHistory()
         }
     }
-
-    LaunchedEffect(version, items.size, pinned, viewport, showHistoryLoader) {
-        val anchor = pendingHistoryAnchor
-        if (anchor != null) {
-            pendingHistoryAnchor = null
-            val itemIdx = items.indexOfFirst { it.id == anchor.first }
-            if (itemIdx >= 0) {
-                val targetIndex = headerCount + itemIdx
-                if (anchor.second <= 0) listState.scrollToItem(targetIndex, -anchor.second)
-                else {
-                    listState.scrollToItem(targetIndex, 0)
-                    listState.scrollBy(-anchor.second.toFloat())
-                }
-            }
-            return@LaunchedEffect
-        }
-        val opened = expandedCount > seenExpanded
-        seenExpanded = expandedCount
-        if (opened) currentOnPinnedChange(false)
-        else if (pinned && items.isNotEmpty()) listState.scrollToItem(headerCount + items.lastIndex, scrollOffset = 1_000_000)
-    }
-
-    LaunchedEffect(scrollBottomTick) {
-        if (scrollBottomTick > 0 && currentItems.isNotEmpty()) {
-            listState.animateScrollToItem(currentHeaderCount + currentItems.lastIndex, scrollOffset = 1_000_000)
-        }
-    }
-
-    LaunchedEffect(growTick) {
-        if (growTick > 0 && currentPinned && currentItems.isNotEmpty()) {
-            withFrameNanos { }
-            listState.scrollToItem(currentHeaderCount + currentItems.lastIndex, scrollOffset = 1_000_000)
-        }
-    }
-
-    LaunchedEffect(dockPx) {
-        if (currentPinned && currentItems.isNotEmpty()) {
-            listState.scrollToItem(currentHeaderCount + currentItems.lastIndex, scrollOffset = 1_000_000)
-        }
+    LaunchedEffect(items.size, headerCount) {
+        val (row, top) = historyAnchor ?: return@LaunchedEffect
+        historyAnchor = null
+        val i = items.indexOfFirst { it.id == row }
+        if (i >= 0 && !follower.pinned) follower.holdRow(headerCount + i, top)
     }
 
     // messages not in the transcript yet are its last rows
@@ -199,7 +154,7 @@ internal fun ChatTranscriptList(
 
     val c = Leash.colors
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().nestedScroll(follower.userScroll),
         state = listState,
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -264,7 +219,7 @@ internal fun ChatTranscriptList(
                 if (canContinueStop(stopReason)) {
                     LeashButton(
                         stringResource(R.string.continue_turn),
-                        { store.composerError = null; model.continueTurn(store); onPinnedChange(true); buzz(Haptic.Light) },
+                        { store.composerError = null; model.continueTurn(store); follower.pinToEnd(); buzz(Haptic.Light) },
                         style = ButtonStyle.Tinted, size = ButtonSize.Small, enabled = composerEnabled,
                     )
                 }

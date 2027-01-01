@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +63,7 @@ import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.OrbitLiveBeacon
 import dev.leash.personal.ui.design.RoseWaitView
+import dev.leash.personal.ui.design.isDesktopPlatform
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.rememberHaptics
 import dev.leash.personal.ui.design.rememberLivePhase
@@ -75,6 +78,9 @@ import dev.leash.personal.ui.design.components.StepKind
 import dev.leash.personal.ui.design.components.StepRail
 import dev.leash.personal.ui.design.components.DiffBlock as DiffBlockView
 import dev.leash.personal.ui.design.components.StepRow as StepRowView
+import dev.leash.personal.ui.markdown.LocalSelectionRow
+import dev.leash.personal.ui.markdown.PointerText
+import dev.leash.personal.ui.markdown.inlineBlocks
 import dev.leash.personal.ui.markdown.rememberInline
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -310,6 +316,9 @@ fun SegmentRow(segment: StepSegment, store: ChatStore, blocked: Boolean, onOpenS
     }
 }
 
+/** The steps of a long list that are folded away until one asks for them: all but the first three and the last ten. */
+internal fun foldedSteps(count: Int): IntRange = if (count > 30) 3 until count - 10 else IntRange.EMPTY
+
 /** Rows of an expanded run on the step rail; a long list shows its first three and last ten steps. */
 @Composable
 fun StepList(
@@ -320,23 +329,26 @@ fun StepList(
     translateThoughts: Boolean = false,
 ) {
     var showAll by rememberSaveable { mutableStateOf(false) }
-    val collapsed = rows.size > 30 && !showAll
+    val folded = if (showAll) IntRange.EMPTY else foldedSteps(rows.size)
+    val selectionRow = LocalSelectionRow.current
+    if (showAll) SideEffect { selectionRow?.unfolded = true }
     StepRail(modifier) {
-        val head = if (collapsed) rows.take(3) else rows
-        head.forEach { StepRow(it, store, onOpenSubagent, translateThoughts) }
-        if (collapsed) {
+        val head = if (folded.isEmpty()) rows else rows.subList(0, folded.first)
+        head.forEachIndexed { i, r -> StepRow(r, store, onOpenSubagent, translateThoughts, number = i) }
+        if (!folded.isEmpty()) {
             Text(
-                pluralStringResource(Res.plurals.show_earlier_steps, rows.size - 13, rows.size - 13),
+                pluralStringResource(Res.plurals.show_earlier_steps, folded.count(), folded.count()),
                 Modifier.pressable(scale = PressScale.Text) { showAll = true }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
                 style = Leash.type.footnote.medium(), color = Leash.colors.accent,
             )
-            rows.takeLast(10).forEach { StepRow(it, store, onOpenSubagent, translateThoughts) }
+            for (i in folded.last + 1..rows.lastIndex) StepRow(rows[i], store, onOpenSubagent, translateThoughts, number = i)
         }
     }
 }
 
+/** One step; what the agent wrote itself (a thought, a note) is message [number] of its row of the transcript. */
 @Composable
-fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Unit, translateThoughts: Boolean = false) {
+fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Unit, translateThoughts: Boolean = false, number: Int = 0) {
     ObserveChat()
     val kind = row.kind
     if (kind is StepRowModel.Kind.Subagent) { SubagentStepRow(kind.item, onOpenSubagent); return }
@@ -386,7 +398,12 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
         is StepRowModel.Kind.Subagent -> Unit
     }
     val tool = (kind as? StepRowModel.Kind.Tool)?.item
-    StepRowView(
+    val written = when (kind) {   // what the agent wrote itself: selectable with the mouse, as its answer is
+        is StepRowModel.Kind.Thought -> kind.item.displayedThoughtText(shouldTranslate)
+        is StepRowModel.Kind.Note -> kind.item.text.trim()
+        else -> null
+    }?.takeIf { isDesktopPlatform }
+    val view: @Composable () -> Unit = { StepRowView(
         icon, title, stepKind,
         open = open || thoughtTranslating,
         adds = tool?.takeIf { it.firstDiff != null }?.diffAdds,
@@ -396,6 +413,10 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
         running = (tool?.status == "in_progress") || thoughtTranslating,
         onClick = { store.toggleStep(row.id) },
         annotatedTitle = annotated,
+        annotatedText = { text, style, maxLines, m ->
+            if (isDesktopPlatform) PointerText(text, style, Color.Unspecified, m, maxLines = maxLines, overflow = TextOverflow.MiddleEllipsis)
+            else Text(text, style = style, maxLines = maxLines, overflow = TextOverflow.MiddleEllipsis, modifier = m)
+        },
         detail = when {
             thoughtTranslating -> ({
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -416,7 +437,8 @@ fun StepRow(row: StepRowModel, store: ChatStore, onOpenSubagent: (String) -> Uni
                 }
             })
         },
-    )
+    ) }
+    if (written != null) MessageMenu(written, markdown = true, number = number, blocks = { inlineBlocks(written) }, content = view) else view()
 }
 
 /** The files of a run of reads: each path, and under it what the read showed as images (a screenshot). */

@@ -24,6 +24,10 @@ import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.design.components.LeashSheet
 import dev.leash.personal.ui.markdown.MarkdownPlain
+import dev.leash.personal.ui.markdown.MessageBlock
+import dev.leash.personal.ui.markdown.SelectableMessage
+import dev.leash.personal.ui.markdown.markdownBlocks
+import dev.leash.personal.ui.markdown.plainBlocks
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copied
@@ -36,8 +40,10 @@ import dev.leash.personal.ui.res.select_text
 import dev.leash.personal.ui.res.undo_to_this_point
 
 /**
- * A long press on a message: Copy (the original text) and Select text (a sheet with the platform's own selection handles and
- * loupe, since text inside a transcript row can't be selected across blocks). [markdown] messages offer their plain text.
+ * A message's menu, on a long press (a phone) or a right-click (a desktop): Copy (the original text, or all that is selected with
+ * the mouse when the click is on it) and Select text (a sheet with the platform's own selection handles and loupe). [markdown]
+ * messages offer their plain text there. On a desktop the texts of [content], the [blocks] of message [number] in its row, are
+ * selectable in place.
  */
 @Composable
 fun MessageMenu(
@@ -46,8 +52,10 @@ fun MessageMenu(
     modifier: Modifier = Modifier,
     onUndo: (() -> Unit)? = null,
     onFork: (() -> Unit)? = null,
+    number: Int = 0,
+    blocks: () -> List<MessageBlock> = { if (markdown) markdownBlocks(text) else plainBlocks(text) },
     content: @Composable () -> Unit,
-) {
+) = SelectableMessage(number, blocks) { message ->
     var menu by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var offset by remember { mutableStateOf(DpOffset.Zero) }
@@ -56,11 +64,13 @@ fun MessageMenu(
     val longPressFeedback = rememberLongPressFeedback()
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(text) }
     Box(
         // the menu opens where the finger (or pointer) is: a menu anchored to the whole row would sit at its corner
         modifier.onSizeChanged { heightPx = it.height }.messageMenuGesture(text) { p ->
             offset = with(density) { DpOffset(p.x.toDp(), p.y.toDp() - heightPx.toDp()) }
             longPressFeedback()
+            copied = message?.clickedText ?: text
             menu = true
         },
     ) {
@@ -72,7 +82,7 @@ fun MessageMenu(
                 {
                     menu = false
                     scope.launch {
-                        clipboard.setClipEntry(plainTextClipEntry("message", text))
+                        clipboard.setClipEntry(plainTextClipEntry("message", copied))
                         dev.leash.personal.ui.design.ToastCenter.show(copiedLabel)
                     }
                 },

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -373,6 +374,9 @@ fun ComposerStatus(text: String, icon: ImageVector, color: Color, modifier: Modi
     }
 }
 
+/** Whether there is more ahead. Not before it is measured: until then its end is given as [Int.MAX_VALUE], and what fits would fade for a frame. */
+internal val ScrollState.goesOn: Boolean get() = maxValue != Int.MAX_VALUE && canScrollForward
+
 /**
  * The chips under the composer, scrolling sideways with soft overflow edge masks (mirrors iOS `ChipOverflow`).
  */
@@ -380,7 +384,7 @@ fun ComposerStatus(text: String, icon: ImageVector, color: Color, modifier: Modi
 fun ChipRow(modifier: Modifier = Modifier, edge: androidx.compose.ui.unit.Dp = 12.dp, content: @Composable RowScope.() -> Unit) {
     val scroll = rememberScrollState()
     val canBack = scroll.canScrollBackward
-    val canFwd = scroll.canScrollForward
+    val canFwd = scroll.goesOn
     Row(
         modifier
             .fillMaxWidth()

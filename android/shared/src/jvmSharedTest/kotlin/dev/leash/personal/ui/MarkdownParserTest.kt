@@ -136,7 +136,56 @@ class MarkdownParserTest {
         assertNull(s[5].filePath)
         assertNotNull(MarkdownImages.filePath("/tmp/a.json"))
         assertNotNull(MarkdownImages.filePath("app/routes/\$id.tsx"))
-        for (s in listOf("%TEMP%\\godot48-repro\\out.log", "src\\a.cs", "%TEMP%/x.log", "\$HOME/x.log", "\${TMP}/x.log")) assertNull(s, MarkdownImages.filePath(s))
+        for (s in listOf("%TEMP%\\godot48-repro\\out.log", "%TEMP%/x.log", "\$HOME/x.log", "\${TMP}/x.log")) assertNull(s, MarkdownImages.filePath(s))
+        assertNotNull("a program in a path", MarkdownImages.filePath("target/release/leash.exe"))
+        assertNull("a program by its name", MarkdownImages.filePath("explorer.exe"))
+    }
+
+    @Test fun aWindowsPathInACodeSpanIsTappable() {
+        for (s in listOf(
+            """C:\Users\AlexDoe12\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi""",
+            """C:\Users\me\a.md""", "C:/Users/me/a.md", """d:\a.txt""", """C:\Users\me\a.md:12""", """C:\Users\me\workspace""", """C:\Users\me\""", """C:\Program Files (x86)\Leash\read me.txt""",
+            """C:\Users\me\文档\发布 说明.md""", """C:\src\C#\a-b\LICENSE""", """C:\Users\me\.claude\CLAUDE.md""", """C:\Users/me\a.md""",
+            """\\server\share\a.md""", """\\server\share\new folder\a.md:3""", """\\NAS\films\new""", """\\wsl.localhost\Ubuntu\home""",
+            """android\desktop\PLAN.md""", """android\desktop/PLAN.md:7""", """src\a.cs""", """.\gradlew.bat""", """..\Leash\PLAN.md""", """~\Documents\a.md""", """.github\workflows\android.yml""",
+            """docs\发布 说明.md""", """app\(tabs)\[id].tsx""", """build\msi\Leash-0.0.21.msi""", """c++\main.cpp""",
+        )) {
+            assertEquals(s, MarkdownImages.filePath(s))
+            assertEquals(listOf("see ", s, " now"), MarkdownInline.parse("see `$s` now").map { it.text })
+            assertEquals(s, MarkdownInline.parse("see `$s` now")[1].filePath)
+        }
+    }
+
+    @Test fun whatOnlyLooksLikeAWindowsPathStaysCode() {
+        for (s in listOf(
+            // regular expressions and escapes
+            """\n""", """\d+""", """\d+\.\d+""", """\w+\.md""", """main\.kt""", """^src\\.*\.kt$""", """foo\s+bar.txt""", """[a-z]+\w.ts""", """foo\(bar\).js""", """a\.b\.md""", """(\d+)\a.md""", """\\d+\\w+\\s""",
+            """C:\n""", """\x20""", """a\tb""", """\\n\n\t""",
+            // LaTeX
+            """\frac{a}{b}""", """\alpha\beta""", """\\alpha\beta\gamma""", """x\times y""", """\text{a}\b.md""",
+            // the registry, accounts, variables
+            """HKEY_LOCAL_MACHINE\SOFTWARE\Leash""", """HKEY_CURRENT_USER\Software\a.txt""", """HKCU\Software\a.ini""", """HKLM:\SOFTWARE\Leash""", """DOMAIN\user""", """CORP\first.last""", """DESKTOP-1\me""",
+            """%TEMP%\out.log""", """C:\Users\%USERNAME%\a.md""", "\$HOME\\a.md", "\$env:TMP\\a.md",
+            // commands and patterns
+            """git add docs\a.md""", """C:\tools\run.exe in.txt""", """C:\tools\ffmpeg -i in.mp4""", """copy C:\a.txt D:\b.txt""", """C:\a.txt D:\b.txt""", """C:\logs\*.log""", """C:\Users\<name>\a.md""", """C:\...\a.md""", """C:\…\a.md""",
+            // no more than a drive or a computer, a device
+            """C:\""", "C:", """\\server""", """\\server\share""", """\\.\pipe\leash""", """\\?\C:\a.md""", """\Users\me\a.md""", """C:\\Users\\me\\a.md""", """docs\plans""",
+        )) assertNull(s, MarkdownImages.filePath(s))
+    }
+
+    @Test fun aLinkMayLeadToAWindowsPath() {
+        fun path(target: String) = MarkdownInline.parse("open [the file]($target) please").let { s ->
+            assertEquals(target, listOf("open ", "the file", " please"), s.map { it.text })
+            assertNull(s[1].href)
+            s[1].filePath
+        }
+        for (p in listOf("""C:\Users\me\a.md""", "C:/Users/me/a.md", """C:\Users\me\a.md:12""", """docs\a.md""", """\\server\share\a.md""", """C:\Program Files (x86)\Leash\a b.md""", """C:\C#\a.md""")) assertEquals(p, path(p))
+        assertEquals("""C:\Program Files (x86)\a.md""", path("""<C:\Program Files (x86)\a.md>"""))
+        assertEquals("""docs\a b.md""", path("""<docs\a b.md>"""))
+        assertEquals("""C:\a.md""", path("C:\\a.md \"its title\""))
+        assertEquals("C:/a.md", path("C:/a.md#part"))
+        assertEquals("C:/a b.md", path("C:/a%20b.md"))
+        assertEquals("a web link keeps ending at a space", "https://x.dev/a", MarkdownInline.parse("[a](https://x.dev/a \"t\")").single().href)
     }
 
     @Test fun localPaths() {

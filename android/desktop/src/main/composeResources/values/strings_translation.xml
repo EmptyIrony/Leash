@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings, on-device thought translation (Android's thought_translation_*). -->
+<resources>
+    <string name="tr_section">On-Device Thought Translation</string>
+    <string name="tr_toggle">Translate Gemini Thoughts</string>
+    <string name="tr_toggle_download">Downloads the %1$s language pack once (%2$s)</string>
+    <string name="tr_target_language">Target Language</string>
+    <string name="tr_engine">On-Device Engine</string>
+    <string name="tr_ready">Offline ready</string>
+    <string name="tr_needs_download">Offline pack required</string>
+    <string name="tr_downloading">Downloading pack…</string>
+    <string name="tr_downloading_percent">Downloading pack… %1$d%</string>
+    <string name="tr_checking">Checking…</string>
+    <string name="tr_unsupported">Not supported on this device</string>
+    <string name="tr_failed">Download failed. Thoughts stay in English until the pack is here.</string>
+    <string name="tr_download_pack">Download English → %1$s pack (%2$s)</string>
+    <string name="tr_stored">Downloaded Language Packs</string>
+    <string name="tr_delete">Delete</string>
+    <string name="tr_delete_tooltip">Delete the downloaded packs and turn translation off</string>
+    <string name="tr_footer">Translates Gemini’s English reasoning on this PC with Mozilla’s Firefox Translations models (MPL 2.0). Turning it on downloads the offline language pack (English → target language) once, with no external translation service.</string>
+</resources>

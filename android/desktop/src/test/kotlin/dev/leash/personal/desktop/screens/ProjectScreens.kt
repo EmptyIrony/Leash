@@ -71,7 +71,7 @@ import dev.leash.personal.ui.projects.ThreadPoint
 internal object ProjectScreens {
     private val FIXED_NOW_MS: Long by lazy { dev.leash.personal.core.Clock.now() }
 
-    private fun sampleProject(): Project {
+    internal fun sampleProject(): Project {
         val working1 = ProjectTask(
             id = "t-work-1",
             title = "签名测试版发布前检查：修复远端命令引号丢失与标题栏路径显示",
@@ -86,7 +86,7 @@ internal object ProjectScreens {
             summary = null,
             isolation = ProjectIsolation.Worktree,
             worktree = ProjectWorktree(
-                path = "C:\\Users\\JerryZhou\\.leash\\worktrees\\0c5c68b6\\f91210",
+                path = "C:\\Users\\me\\.leash\\worktrees\\0c5c68b6\\f91210",
                 branch = "leash/cc-remote-claude",
                 base = "main",
                 state = ProjectWorktreeState.Active,
@@ -167,7 +167,7 @@ internal object ProjectScreens {
             summary = "### Part A — Desktop pane parity\nPorted `MacProjectPane`, flat hairline task rows, hero dispatch graph, and `ProjectNoteRow`.",
             isolation = ProjectIsolation.Worktree,
             worktree = ProjectWorktree(
-                path = "C:\\Users\\JerryZhou\\.leash\\worktrees\\0c5c68b6\\ee99ef",
+                path = "C:\\Users\\me\\.leash\\worktrees\\0c5c68b6\\ee99ef",
                 branch = "leash/desktop-project-pane",
                 base = "main",
                 state = ProjectWorktreeState.Active,
@@ -239,7 +239,7 @@ internal object ProjectScreens {
             name = "LeashWindows",
             tint = ProjectTint.Indigo,
             agent = "claude",
-            cwd = "C:\\Users\\JerryZhou\\workspace\\Leash",
+            cwd = "C:\\Users\\me\\workspace\\Leash",
             workspace = null,
             coordinator = ProjectCoordinator(
                 sessionId = "coord-demo",

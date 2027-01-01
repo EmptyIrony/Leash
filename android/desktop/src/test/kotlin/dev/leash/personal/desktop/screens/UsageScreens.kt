@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -20,14 +19,11 @@ import dev.leash.personal.core.protocol.UsagePeriod
 import dev.leash.personal.desktop.SettingsWindowSize
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
-import dev.leash.personal.desktop.settings.DesktopSettingsView
+import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.usage.Breakdown
 import dev.leash.personal.desktop.usage.DesktopUsageChartCard
 import dev.leash.personal.desktop.settings.SettingsTab
 import dev.leash.personal.desktop.ui.Desk
-import dev.leash.personal.desktop.ui.LocalTextScale
-import dev.leash.personal.desktop.ui.LocalToolbarHost
-import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.ui.components.LocalAppModel
 import kotlinx.coroutines.delay
 
@@ -69,18 +65,10 @@ internal object UsageScreens {
     }
 }
 
-/** The Settings window's content at its size (Main's SettingsWindowSize), provided as DesktopSettingsRoot provides it. */
+/** The Settings window's content at its size (Main's SettingsWindowSize). */
 @Composable
 fun SettingsScreen(shell: DesktopShell, tab: SettingsTab, scrolledToEnd: Boolean = false) {
-    val toolbar = remember { ToolbarHost() }
-    CompositionLocalProvider(
-        LocalDesktopShell provides shell,
-        LocalAppModel provides shell.model,
-        LocalTextScale provides shell.textScale,
-        LocalToolbarHost provides toolbar,
-    ) {
-        Box(Modifier.size(SettingsWindowSize).background(Desk.colors.canvas)) { DesktopSettingsView(tab, scrolledToEnd) }
-    }
+    Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell, tab, scrolledToEnd) }
 }
 
 /** The lower half of the Usage workspace (below the runway card at 860 high): the chart and the breakdowns on 7 Days. */

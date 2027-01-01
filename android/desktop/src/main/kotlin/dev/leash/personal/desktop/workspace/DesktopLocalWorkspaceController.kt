@@ -111,6 +111,17 @@ class DesktopLocalWorkspaceController(
         return withContext(Dispatchers.IO) { executor.find(path, workspace.root, config) }
     }
 
+    /**
+     * Where the whole path `path` (C:\...) leads on this PC, wherever that is, for a conversation in a folder of this PC. Only to
+     * show the user the place. Null for any other path, and for a conversation in a folder of another computer.
+     */
+    internal suspend fun elsewhereHere(workspace: SessionWorkspaceRef, path: String): DesktopLocalPaths.Place? {
+        if (workspace.peerId != _state.value.config.peerId) return null
+        val name = path.removePrefix("/")   // file:///C:/...
+        if (!Regex("[A-Za-z]:[/\\\\].*").matches(name) || !File(name).isAbsolute) return null
+        return withContext(Dispatchers.IO) { DesktopLocalPaths.findLocal(name, File(workspace.root).toPath()) }
+    }
+
     private fun switchedOff() {
         refreshes.incrementAndGet()
         stopRequests()

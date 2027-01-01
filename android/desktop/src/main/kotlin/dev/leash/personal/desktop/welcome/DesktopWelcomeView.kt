@@ -49,6 +49,8 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import dev.leash.personal.core.minFraction
 import dev.leash.personal.core.parsePairingLink
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.HOME_MESSAGE
+import dev.leash.personal.desktop.chat.KeepUnsent
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.welcome_clipboard_found
 import dev.leash.personal.desktop.res.welcome_connect
@@ -117,7 +119,12 @@ import java.awt.datatransfer.StringSelection
 fun DesktopWelcomeView(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit, topInset: Dp) {
     val shell = LocalDesktopShell.current
     val state by shell.model.state.collectAsState()
-    val composer = remember { WelcomeComposerState() }
+    // what was saved is known once the settings are read, and only then there is a home
+    val composer = remember(state.isConfigured) {
+        shell.homeStarts.pageOpened()
+        WelcomeComposerState(shell.unsent.of(HOME_MESSAGE), shell.homeStarts)
+    }
+    if (state.isConfigured) KeepUnsent(composer.unsent)
     val c = Leash.colors
     BoxWithConstraints(Modifier.fillMaxSize().background(Desk.colors.canvas)) {
         val compact = maxWidth < 600.dp

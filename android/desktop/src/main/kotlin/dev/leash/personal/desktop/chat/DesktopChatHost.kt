@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
@@ -57,6 +58,7 @@ import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.DesktopToolbarItems
 import dev.leash.personal.desktop.ui.ToolbarIconButton
 import dev.leash.personal.ui.chat.AttachmentMapper
+import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuDivider
 import dev.leash.personal.ui.design.components.LeashMenuItem
@@ -65,6 +67,7 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.plainTextClipEntry
 import java.io.File
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -82,7 +85,18 @@ fun DesktopChatHost(sessionId: String, openSession: (String) -> Unit) {
         if (shown != null && shown != sessionId) nav.clearInspectorTarget()
         shown = sessionId
     }
-    CompositionLocalProvider(LocalSheetPresenter provides DesktopSheetPresenter) {
+    val shell = LocalDesktopShell.current
+    // rendered text keeps the opener it was drawn with, so it is one opener that reads what is current
+    val current by rememberUpdatedState(sessionId)
+    val openFile: (String) -> Unit = remember(shell) {
+        { path ->
+            val id = current
+            shell.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                openNamedFile(shell, path, shell.model.store(id).agent, id) { if (current == id) nav.inspectFile(path) }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalSheetPresenter provides DesktopSheetPresenter, LocalOpenFile provides openFile) {
         val primary: @Composable (Modifier) -> Unit = { m -> PrimaryPane(sessionId, openSession, m) }
         when {
             !nav.showInspector -> primary(Modifier.fillMaxSize())

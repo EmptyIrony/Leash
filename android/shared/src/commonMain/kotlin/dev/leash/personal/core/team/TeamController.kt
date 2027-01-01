@@ -133,7 +133,7 @@ class TeamController(
         if (isSample()) { sampleHandOver(id, to, q, folder, fresh); return }
         val params = TeamHandOverParams(
             threadId = id, to = to, question = q, cwd = folder?.ifEmpty { null }, fresh = if (fresh) true else null,
-            images = images(images), attachments = attachments(attachments),
+            images = teamImages(images), attachments = teamAttachments(attachments),
         )
         model.teamChange("team/handOver", params.toProtocolJson())
     }
@@ -152,16 +152,9 @@ class TeamController(
             sampleReply(threadId, holder, "收到，按你说的改。", 2_000L)
             return
         }
-        val params = TeamSendParams(threadId = threadId, text = t, images = images(images), attachments = attachments(attachments))
+        val params = TeamSendParams(threadId = threadId, text = t, images = teamImages(images), attachments = teamAttachments(attachments))
         model.teamChange("team/send", params.toProtocolJson())
     }
-
-    private fun images(images: List<ByteArray>): List<TeamImage>? =
-        images.takeIf { it.isNotEmpty() }?.map { TeamImage(mimeType = "image/jpeg", data = Base64Codec.encode(it)) }
-
-    /** The resource links [AppModel.upload] gave back, as the bridge reads them. */
-    private fun attachments(blocks: List<JsonElement>): List<TeamAttachment>? =
-        blocks.takeIf { it.isNotEmpty() }?.map { decodeProtocol<TeamAttachment>(it, "attachment") ?: throw ProtocolError("attachment", IllegalArgumentException("null")) }
 
     suspend fun start(
         agent: String,
@@ -395,3 +388,11 @@ class TeamController(
         }
     }
 }
+
+/** Pictures (JPEG) going with words to a Team thread or a project's task. */
+internal fun teamImages(images: List<ByteArray>): List<TeamImage>? =
+    images.takeIf { it.isNotEmpty() }?.map { TeamImage(mimeType = "image/jpeg", data = Base64Codec.encode(it)) }
+
+/** The resource links [AppModel.upload] gave back, as the bridge reads them. */
+internal fun teamAttachments(blocks: List<JsonElement>): List<TeamAttachment>? =
+    blocks.takeIf { it.isNotEmpty() }?.map { decodeProtocol<TeamAttachment>(it, "attachment") ?: throw ProtocolError("attachment", IllegalArgumentException("null")) }

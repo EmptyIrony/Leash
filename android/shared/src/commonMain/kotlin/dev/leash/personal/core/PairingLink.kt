@@ -5,11 +5,12 @@ import dev.leash.personal.core.platform.UrlEncoding
 /** What a `leash://pair?host=…&port=…&token=…&name=…` link carries (bridge: `pairingInfo()` in src/index.mjs). */
 data class PairingInfo(val host: String, val port: Int, val token: String, val name: String)
 
-/** The links the app handles: leash://pair (pairing), leash://session?id=…&agent=… (open a conversation), leash://thread?id=… (open a Team thread), leash://open. */
+/** The links the app handles: leash://pair (pairing), leash://session?id=…&agent=… (open a conversation), leash://thread?id=… (open a Team thread), leash://project?id=…&task=… (open a project), leash://open. */
 sealed interface LeashLink {
     data class Pair(val info: PairingInfo) : LeashLink
     data class Session(val id: String, val agent: String?) : LeashLink
     data class Thread(val id: String) : LeashLink
+    data class Project(val id: String, val taskId: String? = null) : LeashLink
     data object Open : LeashLink
 
     companion object {
@@ -33,6 +34,7 @@ sealed interface LeashLink {
                 }
                 "session" -> q["id"]?.takeIf { it.isNotEmpty() }?.let { Session(it, q["agent"]?.takeIf { a -> a.isNotEmpty() }) }
                 "thread" -> q["id"]?.takeIf { it.isNotEmpty() }?.let { Thread(it) }
+                "project" -> q["id"]?.takeIf { it.isNotEmpty() }?.let { Project(it, q["task"]?.takeIf { t -> t.isNotEmpty() }) }
                 "open" -> Open
                 else -> null
             }

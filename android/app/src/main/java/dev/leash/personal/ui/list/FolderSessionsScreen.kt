@@ -52,14 +52,14 @@ import dev.leash.personal.ui.res.back
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-/** Every conversation of one folder, newest first (the "Show all" destination). */
+/** Every ordinary conversation of one folder, newest first (the "Show all" destination). */
 @Composable
 fun FolderSessionsScreen(model: AppModel, agent: String, folder: String, onBack: () -> Unit, onOpenChat: (String) -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var search by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
-    val all = remember(state.sessions) { state.sessions.filter { it.agent == agent && it.cwd == folder } }
+    val all = remember(state.sessions, state.showThreadSessions) { SessionGrouping.inFolder(state.sessions, agent, folder, state.showThreadSessions) }
     val shown = remember(all, search) { if (search.isBlank()) all else all.filter { (it.displayTitle ?: "").contains(search.trim(), ignoreCase = true) } }
     val (folderName, general) = SessionGrouping.folderTitle(folder, state.home(agent))
     val title = if (general) stringResource(R.string.general) else folderName

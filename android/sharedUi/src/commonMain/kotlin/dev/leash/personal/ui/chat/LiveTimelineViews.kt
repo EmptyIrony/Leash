@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +53,7 @@ import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.ToastCenter
-import dev.leash.personal.ui.design.italic
+import dev.leash.personal.ui.design.isDesktopPlatform
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.tabular
@@ -59,7 +61,9 @@ import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.markdown.InlineText
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
+import dev.leash.personal.ui.markdown.inlineBlocks
 import dev.leash.personal.ui.markdown.rememberInline
+import dev.leash.personal.ui.markdown.withScriptAwareItalics
 import kotlinx.coroutines.launch
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copied
@@ -108,26 +112,25 @@ fun ThoughtRow(
     val dimForTranslation = translating && item.translatedText == null
 
     val pulseAlpha = if ((live || translating) && !reduced) {
-        val transition = rememberInfiniteTransition(label = "thoughtPulse")
-        val a by transition.animateFloat(
+        rememberInfiniteTransition(label = "thoughtPulse").animateFloat(
             initialValue = 0.55f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
             label = "thoughtAlpha",
         )
-        a
-    } else 1f
+    } else null
 
     val displayed = item.displayedThoughtText(translate = shouldTranslate)
     val shown = remember(displayed, live) { if (live) MarkdownStreamSanitizer.sanitizeInline(displayed) else displayed }
     val ink = if (dimForTranslation) c.thoughtInk.copy(alpha = 0.78f) else c.thoughtInk
     val annotated = rememberInline(shown, openFile, baseColor = ink)
+    val italicAnnotated = remember(annotated) { annotated.withScriptAwareItalics() }
 
-    Box(modifier.fillMaxWidth()) {
+    val row: @Composable (Modifier) -> Unit = { press ->
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressable(scale = PressScale.Text, onLongClick = { menu = true }, onClick = {})
+                .then(press)
                 .padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.Top,
@@ -136,15 +139,18 @@ fun ThoughtRow(
                 Icon(
                     LeashIcons.think,
                     contentDescription = null,
-                    tint = if (live || translating) c.accent.copy(alpha = pulseAlpha) else c.thoughtInk.copy(alpha = 0.72f),
-                    modifier = Modifier.size(15.dp),
+                    tint = if (live || translating) c.accent else c.thoughtInk.copy(alpha = 0.72f),
+                    modifier = Modifier.size(15.dp).graphicsLayer {
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                        alpha = pulseAlpha?.value ?: 1f
+                    },
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (shown.isNotEmpty()) {
                     InlineText(
-                        text = annotated,
-                        style = Leash.type.subheadline.italic().copy(fontSize = 14.sp, lineHeight = 20.sp),
+                        text = italicAnnotated,
+                        style = Leash.type.subheadline.copy(fontSize = 14.sp, lineHeight = 20.sp),
                         color = ink,
                     )
                 }
@@ -168,6 +174,14 @@ fun ThoughtRow(
                 }
             }
         }
+    }
+    if (isDesktopPlatform) {
+        // holding the button down is the start of a selection: the menu is on the right-click, as on the other messages
+        MessageMenu(displayed, markdown = true, modifier.fillMaxWidth(), blocks = { inlineBlocks(shown) }) { row(Modifier) }
+        return
+    }
+    Box(modifier.fillMaxWidth()) {
+        row(Modifier.pressable(scale = PressScale.Text, onLongClick = { menu = true }, onClick = {}))
         LeashMenu(menu, { menu = false }) {
             LeashMenuItem(
                 stringResource(Res.string.copy),

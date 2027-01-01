@@ -4,17 +4,24 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import dev.leash.personal.core.LeashLink
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
-import dev.leash.personal.desktop.app.InspectorTab
 import dev.leash.personal.desktop.app.InspectorTarget
+import dev.leash.personal.desktop.notify.ToastContent
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
 import java.nio.file.Files
@@ -71,6 +78,121 @@ class ProjectFilesTest {
         noInspector()
     }
 
+    @Test fun aDragOverAFileLinkSelectsAndTheNextClickStillOpensIt() = page {
+        until("the chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
+        frames()
+        click(CHAT_X, CHAT_YS) { drafts.file != null }
+        val from = pointer
+        frames()
+        scene.sendKeyEvent(KeyEvent(Key.Escape, KeyEventType.KeyDown))
+        frames()
+        assertNull(drafts.file)
+
+        val to = from + Offset(40f, 0f)
+        move(to)
+        val before = line(from, to)
+        drag(from, to)
+        assertNull("the drag opened the file", drafts.file)
+        assertFalse("nothing was selected", before.contentEquals(line(from, to)))
+        click(from.x.toInt(), listOf(from.y.toInt())) { drafts.file != null }
+        assertEquals(fromCoordinator, drafts.file)
+        noInspector()
+    }
+
+    @Test fun aToastAndAWaitingRowOpenTheProjectAtItsTask() = page {
+        suspend fun away() {
+            shell.navigation.select("demo-refactor")
+            drafts.openTaskId = null
+            frames()
+            assertNull(projectShown)
+        }
+        for ((session, task) in listOf(ProjectFileDemo.TASK to "t1", ProjectFileDemo.COORDINATOR to null)) {
+            away()
+            shell.model.open(ToastContent.target("leash://session?id=" + session))
+            frames()
+            assertEquals("p1", projectShown)
+            assertEquals(task, drafts.openTaskId)
+        }
+
+        // the task asks something: its conversation comes up in the list, and leads to the task as well
+        away()
+        val store = shell.model.store(ProjectFileDemo.TASK)
+        shell.model.attach(store)
+        until("the task's conversation") { store.attached && !store.loading }
+        shell.model.send(store, "Ask me some questions about the plan")
+        until("its question") { shell.model.state.value.pendingFor(ProjectFileDemo.TASK).isNotEmpty() }
+        frames(60)
+        val title = shell.model.state.value.sessions.first { it.id == ProjectFileDemo.TASK }.title!!
+        val row = checkNotNull(place(title)) { "no row says " + title }
+        click(row.x.toInt(), listOf(row.y.toInt())) { projectShown != null }
+        assertEquals("p1", projectShown)
+        assertEquals("t1", drafts.openTaskId)
+    }
+
+    @Test fun aLinkFromBeforeTheProjectsAreThereOpensItsProjectToo() {
+        for ((session, task) in listOf(ProjectFileDemo.TASK to "t1", ProjectFileDemo.COORDINATOR to null)) page(started = false) {
+            shell.model.open(ToastContent.target("leash://session?id=" + session))
+            frames()
+            shell.model.start()
+            until("the projects") { shell.model.state.value.projectsBoard != null }
+            frames()
+            assertEquals("p1", projectShown)
+            assertEquals(task, drafts.openTaskId)
+            assertNull(shell.model.state.value.openRequest)
+        }
+    }
+
+    @Test fun aLinkDoesNotTakeTheUserAwayFromWhereTheyWentMeanwhile() = page(started = false) {
+        shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+        frames()
+        assertNull("still waiting", shell.navigation.selection)
+        shell.navigation.select("demo-refactor")
+        frames()
+        assertNull("given up", shell.model.state.value.openRequest)
+        shell.model.start()
+        until("the projects") { shell.model.state.value.projectsBoard != null }
+        frames()
+        assertEquals("demo-refactor", shell.navigation.selection)
+    }
+
+    @Test fun aLinkOpensThePlainConversationWhenNoProjectsCome() {
+        page(started = false) {
+            shell.ownerWaitMs = 300
+            shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+            until("the conversation") { shell.navigation.selection == ProjectFileDemo.TASK }
+            // the projects coming after all change nothing
+            shell.model.start()
+            until("the projects") { shell.model.state.value.projectsBoard != null }
+            frames()
+            assertEquals(ProjectFileDemo.TASK, shell.navigation.selection)
+        }
+        // a bridge without projects says so when it connects
+        page(started = false, hasProjects = false) {
+            shell.ownerWaitMs = 600_000
+            shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+            shell.model.start()
+            until("the conversation") { shell.navigation.selection == ProjectFileDemo.TASK }
+        }
+    }
+
+    @Test fun withoutAConnectionOnlyALinkToAnUnknownConversationWaits() = page {
+        shell.ownerWaitMs = 600_000
+        demo.disconnect()
+        until("the connection to end") { !shell.model.state.value.isConnected }
+        shell.model.open(LeashLink.Session("demo-refactor", null))
+        frames()
+        assertEquals("demo-refactor", shell.navigation.selection)
+        shell.model.open(LeashLink.Session(ProjectFileDemo.TASK, null))
+        frames()
+        assertEquals("p1", projectShown)
+        assertEquals("t1", drafts.openTaskId)
+        shell.model.open(LeashLink.Session("s-new", null))
+        frames()
+        assertEquals("p1", projectShown)
+        demo.connect()
+        until("the conversation") { shell.navigation.selection == "s-new" }
+    }
+
     @Test fun aFileOnATasksPageIsReadThroughTheTasksConversation() = page {
         drafts.openTask("t1")
         frames(60)
@@ -112,7 +234,6 @@ class ProjectFilesTest {
     }
 
     @Test fun inAConversationOfItsOwnAFileStillOpensInTheInspector() = page {
-        shell.navigation.inspectorTab = InspectorTab.Files
         shell.navigation.openConversation(ProjectFileDemo.COORDINATOR)
         until("the chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
         frames(60)
@@ -128,6 +249,7 @@ class ProjectFilesTest {
     private class Page(val demo: ProjectFileDemo, val shell: DesktopShell, val scene: ImageComposeScene) {
         private var t = 0L
         val drafts get() = shell.projectDrafts("p1")
+        val projectShown get() = dev.leash.personal.desktop.app.DesktopNavigation.projectId(shell.navigation.selection)
 
         suspend fun frames(n: Int = 30) = repeat(n) {
             scene.render(t)
@@ -144,10 +266,43 @@ class ProjectFilesTest {
             throw AssertionError("waited in vain for " + what)
         }
 
+        /** Where the mouse last was. */
+        var pointer = Offset.Zero
+            private set
+
+        suspend fun move(to: Offset, pressed: Boolean = false) {
+            pointer = to
+            scene.sendPointerEvent(PointerEventType.Move, to, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = pressed))
+            frames(1)
+        }
+
+        suspend fun drag(from: Offset, to: Offset) {
+            move(from)
+            scene.sendPointerEvent(PointerEventType.Press, from, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+            frames(1)
+            for (i in 1..5) move(from + (to - from) * (i / 5f), pressed = true)
+            scene.sendPointerEvent(PointerEventType.Release, to, timeMillis = t / 1_000_000L, buttons = PointerButtons(), button = PointerButton.Primary)
+            frames()
+        }
+
+        /** The picture's pixels between [from] and [to], a line high. */
+        fun line(from: Offset, to: Offset): IntArray {
+            val pixels = scene.render(t).toComposeImageBitmap().toPixelMap()
+            return (from.y.toInt() - 9..from.y.toInt() + 9).flatMap { y -> (from.x.toInt()..to.x.toInt()).map { x -> pixels[x, y].toArgb() } }.toIntArray()
+        }
+
+        /** The middle of the first text that is [text]. */
+        fun place(text: String): Offset? {
+            fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+            return scene.semanticsOwners.flatMap { all(it.unmergedRootSemanticsNode) }
+                .firstOrNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }?.boundsInWindow?.center
+        }
+
         /** Clicks down the lines [ys] at [x] until [done]: where the line is exactly depends on the fonts here. */
         suspend fun click(x: Int, ys: Iterable<Int>, done: () -> Boolean) {
             for (y in ys) {
                 val at = Offset(x.toFloat(), y.toFloat())
+                pointer = at
                 scene.sendPointerEvent(PointerEventType.Move, at, timeMillis = t / 1_000_000L)
                 frames(1)
                 scene.sendPointerEvent(PointerEventType.Press, at, timeMillis = t / 1_000_000L, buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
@@ -164,14 +319,17 @@ class ProjectFilesTest {
         }
     }
 
-    private fun page(test: suspend Page.() -> Unit) = runBlocking(Dispatchers.Swing) {
+    /** The window on the project's page; not [started], it is a window whose app has not connected yet. */
+    private fun page(started: Boolean = true, hasProjects: Boolean = true, test: suspend Page.() -> Unit) = runBlocking(Dispatchers.Swing) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
         val named = "`" + FILE + "`"
-        val demo = ProjectFileDemo(scope, answer = named, result = named)
+        val demo = ProjectFileDemo(scope, answer = named, result = named, hasProjects = hasProjects)
         val shell = DesktopShell(demo.model(scope), scope, coldIgnition = false, workspaceConfig = File(home, "workspace.json"))
-        shell.model.start()
-        withTimeout(15_000) { shell.model.state.first { it.agentReady && it.sessions.isNotEmpty() && it.projectsBoard != null } }
-        shell.navigation.openProject("p1")
+        if (started) {
+            shell.model.start()
+            withTimeout(15_000) { shell.model.state.first { it.agentReady && it.sessions.isNotEmpty() && it.projectsBoard != null } }
+            shell.navigation.openProject("p1")
+        }
         val scene = ImageComposeScene(1100, 860, Density(1f), coroutineContext = Dispatchers.Swing) { DesktopTheme(dark = false) { DesktopRoot(shell) } }
         try {
             Page(demo, shell, scene).apply { frames(60) }.test()

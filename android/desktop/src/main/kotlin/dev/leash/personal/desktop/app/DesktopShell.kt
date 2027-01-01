@@ -4,13 +4,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.AppState
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.team.TeamController
+import dev.leash.personal.desktop.projects.lacks
 import dev.leash.personal.desktop.ui.DesktopTextScale
 import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.desktop.voice.DesktopVoiceInput
+import dev.leash.personal.ui.projects.ownerOfSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /**
  * Everything the window's screens share (the Mac app's environment: AppModel, MacNavigation, TeamModel.shared …): one per
@@ -35,9 +47,96 @@ class DesktopShell(
     val localWorkspace = dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceController(model, scope, workspaceConfig, autoBind = coldIgnition)
 
     private val projectDrafts = HashMap<String, dev.leash.personal.desktop.projects.ProjectDrafts>()
+    private val seenReports = dev.leash.personal.desktop.projects.SeenReports(prefs)
 
     /** The unsent replies and notes of a project. */
-    internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts() }
+    internal fun projectDrafts(projectId: String) = projectDrafts.getOrPut(projectId) { dev.leash.personal.desktop.projects.ProjectDrafts(seenReports) }
+
+    private val projectShown get() = DesktopNavigation.projectId(navigation.selection)?.let { projectDrafts(it) }
+
+    /** The report open as a page over the project on screen. */
+    val openReport: String? get() = projectShown?.openReportId
+
+    /** Back to the project from its report; false when none is open. */
+    fun leaveReport(): Boolean {
+        val drafts = projectShown?.takeIf { it.openReportId != null } ?: return false
+        drafts.openReportId = null
+        return true
+    }
+
+    /** A file is shown over the project on screen. */
+    internal val fileOverProject: Boolean get() = projectShown?.file != null
+
+    /** One step back: out of a report first, then through the places visited. */
+    val canGoBack: Boolean get() = openReport != null || navigation.canGoBack
+
+    fun goBack() {
+        if (!closeOverProject()) navigation.goBack()
+    }
+
+    /** Closes what lies over the project on screen, the topmost alone; false when nothing does. */
+    internal fun closeOverProject(): Boolean {
+        val drafts = projectShown ?: return false
+        when {
+            drafts.file != null -> drafts.file = null
+            drafts.openReportId != null -> drafts.openReportId = null
+            // a hand-over that is on its way keeps its sheet
+            drafts.handoff != null -> if (drafts.handoff?.busy != true) drafts.handoff = null
+            else -> return false
+        }
+        return true
+    }
+
+    /** What was attached to the reply to a task goes with the task. */
+    internal fun forgetLostAttachments(board: ProjectsBoard) =
+        projectDrafts.forEach { (id, drafts) -> drafts.forgetAttachments { board.lacks(id, it) } }
+
+    /**
+     * Opens [sessionId]'s owning active project (at its task, when it is a task's), else the conversation itself
+     * (ios `MacNavigation.openOwner(ofSession:)`).
+     */
+    fun openOwner(sessionId: String, fallbackSplitId: String? = null) {
+        navigation.openOwner(
+            sessionId = sessionId,
+            projectsBoard = model.state.value.projectsBoard,
+            openTask = { projectId, taskId -> projectDrafts(projectId).openTask(taskId) },
+            fallbackSplitId = fallbackSplitId,
+        )
+        // the coordinator's conversation is on the project's own page
+        leaveReport()
+    }
+
+    /** How long a link to a conversation waits for the bridge to say whose it is. */
+    internal var ownerWaitMs = 5_000L
+
+    /**
+     * Waits until it is known which project [sessionId] belongs to, if any, for a link that comes before the bridge is
+     * connected (a toast that starts the app). Its `ready` brings the projects, or none where it has none. After [ownerWaitMs]
+     * it goes on without. False when the user went somewhere else meanwhile: the link must not take them away again.
+     */
+    internal suspend fun awaitOwner(sessionId: String): Boolean {
+        if (model.state.value.knowsOwner(sessionId)) return true
+        navigation.showNew = false
+        navigation.showQuickSwitcher = false
+        val from = navigation.selection
+        val left = { navigation.selection != from || navigation.showNew || navigation.showQuickSwitcher }
+        withTimeoutOrNull(ownerWaitMs) {
+            merge(model.state.filter { it.knowsOwner(sessionId) }, snapshotFlow(left).filter { it }).first()
+        }
+        yield()   // `ready` is taken in as a whole
+        return !left()
+    }
+
+    /** The projects as of now, or, without a connection, what the last one said of this conversation. */
+    private fun AppState.knowsOwner(sessionId: String): Boolean =
+        isConnected || projectsBoard?.ownerOfSession(sessionId) != null ||
+            sessions.any { s -> s.id == sessionId && s.project.let { it == null || it.earlier || it.archived } }
+
+    /** What is written in the conversations and not sent. */
+    val unsent = dev.leash.personal.desktop.chat.UnsentMessages(model)
+
+    /** The conversations being started from the home page. */
+    val homeStarts = dev.leash.personal.desktop.welcome.HomeStarts(scope, unsent, navigation)
 
     private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
 
@@ -56,6 +155,10 @@ class DesktopShell(
     var openSettings: () -> Unit = {}
     /** Quits the app (Ctrl+Q, the tray's Quit). */
     var quit: () -> Unit = {}
+
+    /** The user has Windows not show Leash's notifications, as last looked ([lookAtNotifications] looks again). */
+    var notificationsOff: StateFlow<Boolean> = MutableStateFlow(false)
+    var lookAtNotifications: () -> Unit = {}
 
     private var _sidebarWidth by mutableFloatStateOf(prefs.double(DesktopPrefs.SIDEBAR_WIDTH)?.toFloat()?.coerceIn(SIDEBAR_MIN, SIDEBAR_MAX) ?: SIDEBAR_IDEAL)
 

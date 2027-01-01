@@ -26,6 +26,8 @@
     <string name="collapse_all">Collapse all</string>
     <string name="expand_all">Expand all</string>
     <string name="general">General</string>
+    <string name="projects">Projects</string>
+    <string name="coordinator">Coordinator</string>
     <string name="start_conversation_here">Start conversation here</string>
     <string name="folders">Folders</string>
     <string name="no_subfolders">No subfolders</string>

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -20,9 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.BridgeError
 import dev.leash.personal.core.Clock
+import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.PendingRequest
 import dev.leash.personal.core.array
 import dev.leash.personal.core.get
+import dev.leash.personal.core.j
+import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.protocol.CallFailure
 import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.protocol.ProjectTask
@@ -33,11 +37,16 @@ import dev.leash.personal.core.resumeProject
 import dev.leash.personal.core.setProjectTaskStatus
 import dev.leash.personal.core.stopProjectTask
 import dev.leash.personal.core.string
+import dev.leash.personal.core.upload
 import dev.leash.personal.core.worktreeProjectTask
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.chat.DeskAttachment
+import dev.leash.personal.desktop.chat.DesktopAttachmentLoader
+import dev.leash.personal.desktop.chat.hostContext
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.proj_copied
 import dev.leash.personal.desktop.res.proj_copy_branch
+import dev.leash.personal.desktop.res.proj_hand_to_other
 import dev.leash.personal.desktop.res.proj_mark_done
 import dev.leash.personal.desktop.res.proj_merged_into
 import dev.leash.personal.desktop.res.proj_open_conversation
@@ -49,17 +58,25 @@ import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.ToastTint
 import dev.leash.personal.desktop.ui.desktopErrorText
+import dev.leash.personal.ui.chat.AttachmentMapper
+import dev.leash.personal.ui.chat.AttachmentPolicy
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.projects.hasOpenWorktree
 import dev.leash.personal.ui.projects.isLocked
 import dev.leash.personal.ui.projects.replyKey
+import java.awt.Image
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
+import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
@@ -82,6 +99,7 @@ internal class DesktopProjectTaskCommands(
     val canStop: Boolean get() = isOpen && task.running
     val canFinish: Boolean get() = isOpen && !task.running && task.status != ProjectTaskStatus.Done
     val canReopen: Boolean get() = isOpen && task.status == ProjectTaskStatus.Done
+    val canHandOff: Boolean get() = isOpen && task.status != ProjectTaskStatus.Done
     val canChangeWorktree: Boolean get() = isOpen && !task.running && task.hasOpenWorktree
     val branch: String? get() = task.worktree?.branch
 
@@ -168,27 +186,72 @@ internal class DesktopProjectTaskCommands(
         }
     }
 
-    fun sendReply(rawText: String, onSent: () -> Unit = {}) {
+    /** Pictures are attached as such; an agent that takes none gets them as files (ios `takesImages`). */
+    val takesPictures: Boolean get() = shell.model.state.value.let { it.agent(task.agent)?.imageInput ?: it.imageInput }
+    val canAttach: Boolean get() = canReply && task.id !in drafts.sending
+
+    /** Files from a drop, Ctrl+V or the file dialog, for the reply to this task, also when its page is left before they are read. */
+    fun attachFiles(paths: List<File>) {
+        if (paths.isEmpty()) return
+        attach {
+            val room = AttachmentPolicy.room(drafts.attachments(task.id).pictures.size, paths.size)
+            val loaded = DesktopAttachmentLoader.load(paths, hostContext(shell.model.state.value, task.agent), takesPictures, room)
+            ReplyAttachments(loaded.images.map(::ReplyPicture), loaded.files) to loaded.problem()
+        }
+    }
+
+    /** A picture from the clipboard; false when there is no room for it. */
+    fun attachPicture(image: Image): Boolean {
+        if (!canAttach || drafts.attachments(task.id).pictures.size >= AttachmentPolicy.MAX_PHOTOS) return false
+        attach {
+            val jpeg = if (drafts.attachments(task.id).pictures.size < AttachmentPolicy.MAX_PHOTOS) DesktopAttachmentLoader.jpeg(image) else null
+            ReplyAttachments(pictures = listOfNotNull(jpeg).map(::ReplyPicture)) to null
+        }
+        return true
+    }
+
+    private fun attach(read: suspend () -> Pair<ReplyAttachments, String?>) {
+        if (!canAttach) return
+        drafts.cardErrors.remove(task.replyKey)
+        shell.scope.launch {
+            drafts.reading.withLock {
+                val (more, problem) = read()
+                if (isGone) return@withLock
+                if (!more.isEmpty) drafts.attach(task.id, more)
+                if (problem != null) drafts.cardErrors[task.replyKey] = problem
+            }
+        }
+    }
+
+    private val isGone: Boolean get() = shell.model.state.value.projectsBoard?.lacks(project.id, task.id) == true
+
+    /**
+     * Files go to the agent's computer first; until they are there the field keeps everything. Then the words leave for the
+     * record, and come back with what goes with them if the bridge refuses them (ios `ProjectReplyState.send`).
+     */
+    fun sendReply(rawText: String, attachments: ReplyAttachments = ReplyAttachments.None, onSent: () -> Unit = {}) {
         val text = rawText.trim()
-        if (!canReply || text.isEmpty() || task.id in drafts.sending) return
+        if (!canReply || (text.isEmpty() && attachments.isEmpty) || task.id in drafts.sending) return
         val key = task.replyKey
         drafts.cardErrors.remove(key)
         drafts.sending = drafts.sending + task.id
-        val sentItem = SentProjectReply(UUID.randomUUID().toString(), text, Clock.now())
-        // Clear draft immediately like Mac (`ProjectReplyState.take`) and restore if bridge refuses.
-        if (drafts.replies[task.id]?.trim() == text) drafts.replies.remove(task.id)
-        drafts.sentReplies[task.id] = drafts.sentReplies[task.id].orEmpty() + sentItem
-        onSent()
-        shell.scope.launch {
+        // at once, so that words without files leave the field in the same moment
+        shell.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                shell.model.replyProjectTask(project.id, task.id, text)
+                val (pictures, links) = outgoing(attachments)
+                val sent = SentProjectReply(UUID.randomUUID().toString(), text, Clock.now(), attachments.count)
+                drafts.take(task.id, sent, attachments)
+                onSent()
+                try {
+                    shell.model.replyProjectTask(project.id, task.id, text, pictures, links)
+                } catch (e: Exception) {
+                    if (e !is CancellationException && !isGone) drafts.giveBack(task.id, sent, attachments)
+                    throw e
+                }
+                drafts.forgetUploads(attachments)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                // Restore text in front of anything typed meanwhile (ios `giveBack`).
-                drafts.sentReplies[task.id] = drafts.sentReplies[task.id].orEmpty().filterNot { it.id == sentItem.id }
-                val typed = drafts.replies[task.id].orEmpty()
-                drafts.replies[task.id] = if (typed.isNotBlank()) "$text\n$typed" else text
                 drafts.cardErrors[key] = desktopErrorText(e)
             } finally {
                 drafts.sending = drafts.sending - task.id
@@ -196,8 +259,41 @@ internal class DesktopProjectTaskCommands(
         }
     }
 
+    /** What the bridge takes for [attachments]: pictures as they are, files as links to where the agent opens them. */
+    private suspend fun outgoing(attachments: ReplyAttachments): Pair<List<ByteArray>, List<JsonElement>> {
+        if (attachments.isEmpty) return emptyList<ByteArray>() to emptyList()
+        val links = attachments.files.map { link(it) }
+        if (takesPictures) return attachments.pictures.map { it.jpeg } to links
+        val one = attachments.pictures.size == 1
+        return emptyList<ByteArray>() to links + attachments.pictures.mapIndexed { i, p ->
+            upload(p.id) { PendingFile(if (one) "image.png" else "image-" + (i + 1) + ".png", png(p.jpeg)) }
+        }
+    }
+
+    private suspend fun link(file: DeskAttachment): JsonElement {
+        if (file is DeskAttachment.Upload) return upload(file.id) { file.file }
+        file as DeskAttachment.Linked
+        // the task may have gone to an agent on another computer since the file was attached
+        val ctx = hostContext(shell.model.state.value, task.agent)
+        val mapped = AttachmentMapper.mapToAgentPath(file.mapped.localPath, file.mapped.isDirectoryHint, ctx)
+        if (mapped != null) return j(AttachmentMapper.resourceLink(mapped, file.size, file.mime, ctx.bridgePlatform.orEmpty()))
+        return upload(file.id) {
+            val loaded = DesktopAttachmentLoader.load(listOf(File(file.mapped.localPath)), ctx, imageInput = false, photoRoom = 0)
+            loaded.problem()?.let { throw IOException(it) }
+            (loaded.files.single() as DeskAttachment.Upload).file
+        }
+    }
+
+    private suspend fun upload(id: PlatformUuid, file: suspend () -> PendingFile): JsonElement =
+        drafts.uploaded(id, task.agent)
+            ?: shell.model.upload(file(), task.agent, task.sessionId).also { drafts.keepUpload(id, task.agent, it) }
+
     fun openConversation() {
         task.sessionId?.let { shell.navigation.openConversation(it) }
+    }
+
+    fun handOff() {
+        if (canHandOff) drafts.handoff = ProjectHandoffDraft(task.id)
     }
 
     fun openTaskWithReply() {
@@ -268,6 +364,14 @@ internal fun DesktopProjectTaskMenu(
             enabled = commands.canReply,
             onClick = { onDismiss(); commands.openTaskWithReply() },
         )
+        if (task.status != ProjectTaskStatus.Done) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.proj_hand_to_other), style = DeskType.trayBody) },
+                leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null, Modifier.size(16.dp)) },
+                enabled = commands.canHandOff,
+                onClick = { onDismiss(); commands.handOff() },
+            )
+        }
         HorizontalDivider(color = c.hairline)
         if (task.running) {
             DropdownMenuItem(

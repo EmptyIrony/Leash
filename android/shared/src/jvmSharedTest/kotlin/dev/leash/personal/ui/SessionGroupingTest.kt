@@ -1,6 +1,7 @@
 package dev.leash.personal.ui
 
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.protocol.SessionProjectRef
 import dev.leash.personal.ui.list.SessionGrouping
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,8 +66,50 @@ class SessionGroupingTest {
         assertEquals(emptyList<String>(), SessionGrouping.working(visible).map { it.id })
         assertEquals(listOf("claude|/Users/me/workspace/Leash"), SessionGrouping.groups(visible).map { it.id })
 
-        // Search and showThreadSessions bring worktrees back.
-        assertEquals(4, SessionGrouping.visibleInList(rows, inTabBar = true, searching = true, showThreadSessions = false, activeTeamSessionIds = emptySet()).size)
+        // Search finds them in the projects' section, showThreadSessions lists them.
+        val searched = SessionGrouping.visibleInList(rows, inTabBar = true, searching = true, showThreadSessions = false, activeTeamSessionIds = emptySet())
+        assertEquals(listOf("wt-wait", "real"), searched.map { it.id })
+        assertEquals(emptyList<String>(), SessionGrouping.ofProjects(rows, searching = false, showThreadSessions = false).map { it.id })
+        assertEquals(listOf("wt-idle", "wt-run"), SessionGrouping.ofProjects(rows, searching = true, showThreadSessions = false).map { it.id })
         assertEquals(4, SessionGrouping.visibleInList(rows, inTabBar = true, searching = false, showThreadSessions = true, activeTeamSessionIds = emptySet()).size)
+    }
+
+    private fun SessionSummary.of(project: String, task: String? = null, earlier: Boolean = false, archived: Boolean = false) =
+        copy(project = SessionProjectRef(project, "Project $project", task, earlier, archived))
+
+    @Test fun projectConversationsHaveTheirOwnSection() {
+        val rows = listOf(
+            s("task-new", "/p/x", running = true).of("p1", "t2"),
+            s("other-coord", "/p/y").of("p2"),
+            s("task-ask", "/p/x", pending = 1).of("p1", "t1"),
+            s("plain", "/p/x"),
+            s("task-old", "/p/x").of("p1", "t1", earlier = true),
+            s("coord-old", "/p/x").of("p1", earlier = true),
+            s("coord", "/p/x").of("p1"),
+            s("archived", "/p/x").of("p3", archived = true),
+            s("thread", "/p/x").copy(thread = "Team"),
+        )
+        fun ordinary(searching: Boolean, all: Boolean = false) =
+            SessionGrouping.visibleInList(rows, inTabBar = true, searching = searching, showThreadSessions = all, activeTeamSessionIds = emptySet())
+        fun projects(searching: Boolean, all: Boolean = false) = SessionGrouping.ofProjects(rows, searching, all)
+
+        // what waits on you stays at the top, whoever asks
+        assertEquals(listOf("task-ask", "plain", "archived"), ordinary(searching = false).map { it.id })
+        assertEquals(listOf("task-ask", "plain", "archived", "thread"), ordinary(searching = true).map { it.id })
+        assertEquals(emptyList<String>(), SessionGrouping.working(ordinary(searching = false)).map { it.id })
+        // by project, the coordinator first
+        for (searching in listOf(false, true)) {
+            assertEquals(listOf("coord", "coord-old", "task-new", "task-old", "other-coord"), projects(searching).map { it.id })
+            assertTrue("no row is listed twice", ordinary(searching).map { it.id }.intersect(projects(searching).map { it.id }.toSet()).isEmpty())
+        }
+        // the setting lists them among the others, as on Windows
+        assertEquals(rows.size, ordinary(searching = false, all = true).size)
+        assertEquals(emptyList<String>(), projects(searching = false, all = true).map { it.id })
+    }
+
+    @Test fun aFoldersPageHasNoProjectConversations() {
+        val rows = listOf(s("plain", "/p/x"), s("coord", "/p/x").of("p1"), s("ask", "/p/x", pending = 1).of("p1", "t1"), s("else", "/p/y"), s("agy", "/p/x", agent = "agy"))
+        assertEquals(listOf("plain"), SessionGrouping.inFolder(rows, "claude", "/p/x", showThreadSessions = false).map { it.id })
+        assertEquals(listOf("plain", "coord", "ask"), SessionGrouping.inFolder(rows, "claude", "/p/x", showThreadSessions = true).map { it.id })
     }
 }

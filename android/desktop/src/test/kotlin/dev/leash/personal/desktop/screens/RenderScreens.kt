@@ -1,12 +1,19 @@
 package dev.leash.personal.desktop.screens
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
+import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.app.LocalTitleBar
+import dev.leash.personal.desktop.app.TitleBar
 import dev.leash.personal.desktop.desktopModel
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
@@ -26,8 +33,6 @@ import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 
-private const val WIDTH = 1100
-private const val HEIGHT = 860
 // enough frames for the overlays' enter animations to settle
 private const val FRAMES = 40
 private const val FRAME_NANOS = 16_000_000L
@@ -35,7 +40,7 @@ private const val FRAME_NANOS = 16_000_000L
 private val locales = listOf("en" to Locale.US, "zh" to Locale.SIMPLIFIED_CHINESE)
 
 /**
- * `:desktop:renderScreens`: every [screens] entry off-screen at 1100x860, light and dark, en and zh, each on a fresh model
+ * `:desktop:renderScreens`: every [screens] entry off-screen (at 1100x860 unless it says otherwise), light and dark, en and zh, each on a fresh model
  * connected to the demo bridge. Args: the output directory, then an optional comma-separated list of screen names.
  */
 fun main(args: Array<String>) {
@@ -53,7 +58,7 @@ fun main(args: Array<String>) {
             Locale.setDefault(locale)
             for (dark in listOf(false, true)) {
                 val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
-                file.writeBytes(renderPng(dark, spec.waitMs) { spec.content(shell) })
+                file.writeBytes(renderPng(dark, spec) { spec.content(shell) })
                 println("rendered ${file.absolutePath}")
             }
         }
@@ -69,7 +74,9 @@ fun main(args: Array<String>) {
  */
 private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopShell {
     val own = spec.shell?.invoke(scope)
-    val model = own?.model ?: desktopModel(scope, InMemorySettingsStore(Settings(useDemo = true)))
+    val model = own?.model ?: desktopModel(
+        scope, InMemorySettingsStore(Settings(useDemo = true)), translation = spec.translation ?: UnsupportedThoughtTranslationBackend,
+    )
     model.start()
     withTimeout(15_000) { model.state.first { it.agentReady && it.sessions.isNotEmpty() } }
     delay(500)   // the quota and agent calls that follow ready
@@ -84,20 +91,40 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
  * the middle of measuring ("performMeasureAndLayout called during measure layout") and the scene stops animating.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-private fun renderPng(dark: Boolean, waitMs: Long, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+private fun renderPng(dark: Boolean, spec: ScreenSpec, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+    val titleBar = TitleBar().apply { fused = true }
     val scene = ImageComposeScene(
-        width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
-        content = { DesktopTheme(dark) { content() } },
+        width = (spec.size.width * spec.scale).toInt(), height = (spec.size.height * spec.scale).toInt(), density = Density(spec.scale), coroutineContext = Dispatchers.Swing,
+        // as in the app's window: no native title bar, the window's buttons in the top row
+        content = { DesktopTheme(dark) { CompositionLocalProvider(LocalTitleBar provides titleBar) { content() } } },
     )
     try {
         var t = 0L
-        repeat(if (waitMs > 0) 2 else 1) { round ->
-            if (round > 0) delay(waitMs)
-            repeat(FRAMES) {
-                scene.render(t)
-                t += FRAME_NANOS
-                yield()   // the effects that frame dispatched
-            }
+        suspend fun frames(n: Int) = repeat(n) {
+            scene.render(t)
+            t += FRAME_NANOS
+            yield()   // the effects that frame dispatched
+        }
+        frames(FRAMES)
+        if (spec.waitMs > 0) {
+            delay(spec.waitMs)
+            frames(FRAMES)
+        }
+        spec.drag?.let { drag ->
+            val down = PointerButtons(isPrimaryPressed = true)
+            scene.sendPointerEvent(PointerEventType.Press, drag.first, buttons = down, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, (drag.first + drag.second) / 2f, buttons = down)
+            scene.sendPointerEvent(PointerEventType.Move, drag.second, buttons = down)
+            scene.sendPointerEvent(PointerEventType.Release, drag.second, button = PointerButton.Primary)
+            frames(4)
+        }
+        spec.menuAt?.let { menuAt ->
+            scene.sendPointerEvent(PointerEventType.Move, menuAt)
+            scene.sendPointerEvent(PointerEventType.Press, menuAt, buttons = PointerButtons(isSecondaryPressed = true), button = PointerButton.Secondary)
+            frames(2)
+            scene.sendPointerEvent(PointerEventType.Release, menuAt, button = PointerButton.Secondary)
+            delay(300)   // it looks at the disk first
+            frames(FRAMES)
         }
         val png = scene.render(t).encodeToData(EncodedImageFormat.PNG) ?: error("PNG encoding failed")
         png.bytes

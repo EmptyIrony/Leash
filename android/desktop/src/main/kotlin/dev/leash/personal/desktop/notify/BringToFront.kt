@@ -23,7 +23,8 @@ internal fun bringToFront(window: Window) {
                 window.isAlwaysOnTop = false
             }
             window.toFront()
-            window.requestFocus()
+            // not the window itself: that would take the keyboard from the field that had it
+            (window.mostRecentFocusOwner ?: window).requestFocus()
             asked = true
         }
     }

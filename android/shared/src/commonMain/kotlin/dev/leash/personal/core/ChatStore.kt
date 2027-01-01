@@ -125,6 +125,11 @@ class ChatStore(
     }
 
     // Internal sync & display memoization state
+    /** The bridge feeds it, or it holds what only this device knows: it must not be replaced by a new one. */
+    internal val isInUse: Boolean
+        get() = attached || attaching || pendingAttach || stopWanted != null || outgoing.isNotEmpty() || givenBack.isNotEmpty() ||
+            sideQuestions.isNotEmpty() || removedQueued != null
+
     var epoch: String? = null
     var attaching = false
     var reattachNeeded = false

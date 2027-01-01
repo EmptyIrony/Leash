@@ -18,7 +18,6 @@
     <string name="proj_notes_empty">Shared notes given to the coordinator and every new task.</string>
     <string name="proj_notes_save">Save Notes</string>
     <string name="proj_notes_saved">Notes saved</string>
-    <string name="proj_reports_empty">Coordinator reports appear here after a round of tasks finishes.</string>
     <string name="proj_coordinator_starting">Starting coordinator…</string>
     <string name="proj_coordinator_retry">Retry</string>
     <string name="proj_status_working">Working</string>
@@ -126,13 +125,24 @@
     <string name="proj_agent_not_running_note">%1$s is not running.</string>
     <string name="proj_stopped_note">Its turn was stopped before it finished.</string>
     <string name="proj_restart_agent">Restart Agent</string>
-    <string name="proj_coord_requests_waiting">%1$d requests are waiting in the coordinator’s conversation</string>
-    <string name="proj_files_count">%1$d files</string>
+    <plurals name="proj_coord_requests_waiting">
+        <item quantity="one">%1$d request is waiting in the coordinator’s conversation</item>
+        <item quantity="other">%1$d requests are waiting in the coordinator’s conversation</item>
+    </plurals>
+    <plurals name="proj_files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="proj_active_time">%1$s active</string>
     <string name="proj_started_at">started %1$s</string>
-    <string name="proj_turns_count">%1$d turns</string>
-    <string name="proj_tools_count">%1$d tools</string>
-    <string name="proj_task_gone">This task no longer exists.</string>
+    <plurals name="proj_turns_count">
+        <item quantity="one">%1$d turn</item>
+        <item quantity="other">%1$d turns</item>
+    </plurals>
+    <plurals name="proj_tools_count">
+        <item quantity="one">%1$d tool</item>
+        <item quantity="other">%1$d tools</item>
+    </plurals>
     <string name="proj_tasks_count">%1$d tasks</string>
     <string name="proj_form_name">Name</string>
     <string name="proj_form_name_hint">e.g. Combat and balance</string>
@@ -157,4 +167,12 @@
     <string name="proj_notes_conflict">The coordinator changed these notes while you were editing.</string>
     <string name="proj_notes_take_theirs">Use New Version</string>
     <string name="proj_notes_keep_mine">Keep My Edit</string>
+    <string name="proj_hand_to_other">Hand to Another Agent…</string>
+    <string name="proj_hand_over">Hand Over</string>
+    <string name="proj_hand_question">What should it do? (optional)</string>
+    <string name="proj_hand_no_agent">No other ready agent available right now.</string>
+    <string name="proj_hand_folder">Folder on %1$s’s computer</string>
+    <string name="proj_hand_folder_hint">%1$s works on another computer. Name the folder there that has this project; Leash remembers it.</string>
+    <string name="proj_hand_note_first">%1$s writes a handoff note first. Its conversation pauses; nothing is lost.</string>
+    <string name="proj_task_gone">This task no longer exists.</string>
 </resources>

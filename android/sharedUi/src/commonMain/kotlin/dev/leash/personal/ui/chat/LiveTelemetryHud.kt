@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.ChatStore
@@ -195,12 +196,15 @@ private fun androidx.compose.foundation.layout.RowScope.LivePillContent(store: C
     // Breathing concentric phase dot (mirrors iOS IOSLiveTelemetryPill)
     val reduced = LocalReduceMotion.current
     val ringScale = if (!reduced) {
-        val inf = rememberInfiniteTransition(label = "phasePulse")
-        val s by inf.animateFloat(0.85f, 1.35f, infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "phaseRingScale")
-        s
-    } else 1f
+        rememberInfiniteTransition(label = "phasePulse")
+            .animateFloat(0.85f, 1.35f, infiniteRepeatable(tween(950), RepeatMode.Reverse), label = "phaseRingScale")
+    } else null
     Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(10.dp).scale(ringScale).clip(CircleShape).background(dotColor.copy(alpha = 0.24f)))
+        Box(Modifier.size(10.dp).graphicsLayer {
+            val s = ringScale?.value ?: 1f
+            scaleX = s
+            scaleY = s
+        }.clip(CircleShape).background(dotColor.copy(alpha = 0.24f)))
         Box(Modifier.size(5.dp).clip(CircleShape).background(dotColor))
     }
 

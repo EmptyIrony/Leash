@@ -108,10 +108,9 @@ fun OrbitDebriefCard(
     val dateWindow = remember(period, now) { OrbitDebrief.dateWindow(period, civilDate(now), civilDate(now - 6L * 86_400_000L)) }
 
     val breathe = if (!reduced) {
-        val inf = rememberInfiniteTransition(label = "orbBreathe")
-        val v by inf.animateFloat(0.75f, 1.0f, infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "orbAlpha")
-        v
-    } else 0.9f
+        rememberInfiniteTransition(label = "orbBreathe")
+            .animateFloat(0.75f, 1.0f, infiniteRepeatable(tween(2600), RepeatMode.Reverse), label = "orbAlpha")
+    } else null
 
     Box(
         Modifier
@@ -301,7 +300,7 @@ fun OrbitDebriefCard(
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                     Canvas(Modifier.matchParentSize()) {
                         drawCircle(
-                            Brush.radialGradient(listOf(mvpAccent.copy(alpha = 0.36f * breathe), Color.Transparent)),
+                            Brush.radialGradient(listOf(mvpAccent.copy(alpha = 0.36f * (breathe?.value ?: 0.9f)), Color.Transparent)),
                             radius = size.minDimension / 2f,
                         )
                     }

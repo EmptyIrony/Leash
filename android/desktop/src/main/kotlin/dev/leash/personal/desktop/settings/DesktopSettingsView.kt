@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.app.titleBarArea
+import dev.leash.personal.desktop.app.titleBarControl
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.set_tab_agents
 import dev.leash.personal.desktop.res.set_tab_connection
@@ -73,7 +75,7 @@ internal fun DesktopSettingsView(initialTab: SettingsTab?, scrolledToEnd: Boolea
     val c = Leash.colors
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().titleBarArea().padding(top = 10.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
         ) {
             SettingsTab.entries.forEach { t -> TabButton(t, t == tab) { tab = t } }
@@ -108,6 +110,7 @@ private fun TabButton(tab: SettingsTab, selected: Boolean, onClick: () -> Unit) 
     val ink = if (selected) c.accent else c.textSecondary
     Column(
         Modifier.widthIn(min = 72.dp)
+            .titleBarControl()
             .pressable(scale = PressScale.Compact, onClickLabel = title, onClick = onClick)
             .deskHover(cornerRadius = 7.dp, active = selected)
             .padding(horizontal = 10.dp, vertical = 5.dp),

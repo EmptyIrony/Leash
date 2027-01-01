@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
                 // the Android pieces the shared leaf UI draws through: error wording (:sharedUi), embeds in a WebView
                 ProvideErrorWords {
                     CompositionLocalProvider(LocalMarkdownEmbed provides embedView) {
-                        LeashRoot(model)
+                        LeashRoot(model, app.transcriptPlaces, app.unsentAttachments)
                     }
                 }
             }

@@ -187,12 +187,14 @@ private fun NeedsYouRail(shell: DesktopShell, board: TeamBoard, ui: TeamDeskUi, 
                     )
                 }
                 for (t in board.approvals) add {
-                    TeamApprovalCard(
-                        t, board, shell.team,
-                        onRequestRemoteFolder = { ui.approvalFolder = it },
-                        onOpenThread = { nav.openThread(t.id) },
-                        modifier = Modifier.onHoverChange(hover(t.id)),
-                    )
+                    TeamFileLinks(ui, t, t.approval?.from) {
+                        TeamApprovalCard(
+                            t, board, shell.team,
+                            onRequestRemoteFolder = { ui.approvalFolder = it },
+                            onOpenThread = { nav.openThread(t.id) },
+                            modifier = Modifier.onHoverChange(hover(t.id)),
+                        )
+                    }
                 }
                 for (t in board.stopped) add {
                     WithHandOverMenu(shell, t, board, ui, errorText) { menu ->

@@ -101,7 +101,7 @@ fun DesktopQuickSwitcher(onClose: () -> Unit, onOpenQuota: () -> Unit) {
     fun execute(entry: QuickJump.Entry) {
         onClose()
         when (val k = entry.kind) {
-            is QuickJump.Kind.Session -> nav.openConversation(k.session.id)
+            is QuickJump.Kind.Session -> shell.openOwner(k.session.id)
             is QuickJump.Kind.Thread -> nav.openThread(k.thread.id)
             is QuickJump.Kind.Act -> actions.firstOrNull { it.id == k.actionId }?.run?.invoke()
         }

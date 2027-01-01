@@ -139,8 +139,20 @@ registered, so with Leash not running a click starts nothing. Starting it from t
 - The user's own switch in Windows makes `alertRequest` / `alertTurnEnd` return false. A policy or a failing call falls back
   to the tray's balloon, logged once. `--demo` always uses the tray, so it writes nothing.
 - That switch also goes into the presence (`notifications off`), so the phones alert while Leash is not in front. Windows does
-  not announce it: `Main.kt` looks again with each presence check, at most 15 s apart while someone is at the PC.
+  not announce it: `Main.kt` looks again with each presence check, at most 15 s apart while someone is at the PC, and
+  Settings, which says so, whenever its window gets the keyboard.
 - `get_Setting` fails with "element not found" until the app has shown its first toast: that means enabled.
+
+## Project reports
+
+`projects/DesktopProjectReport*.kt`, after the Mac's `ProjectReportPage`. What the charts draw (lanes, steps, ring arcs, the
+Markdown that is copied) is `ProjectReportLayout` in `:shared`, with tests.
+
+- `ProjectDrafts.openReportId` is the open report: the page stands in the workspace's place, and leaving it (Esc, Alt+Left,
+  the back button) shows the workspace as it was.
+- `ReportEntrance` plays once per report on this device (`SeenReports`, kept in the preferences). A press or a scroll ends
+  it, Reduce Motion skips it, and a page at rest asks for no frames (`ProjectReportPageTest`).
+- The picture that is copied or saved is drawn off screen by `reportPicture`, without the page's scroll or entrance.
 
 ## Phases
 
@@ -217,6 +229,16 @@ the markdown image loading; now 0).
   bar (the window runs the shortcuts itself, a "…" menu in the sidebar holds new / switcher / Settings / sample board / text
   size / Quit); the native caption tinted through DWM to the sidebar colour; Home's aura runs under the toolbar. Checked in
   a short real window (PrintWindow of its own pid): icon and frame as intended; the dark caption is unchecked.
+- **No title bar of its own (2027-01-01):** the content reaches the window's top edge and draws minimize / maximize / close in
+  its top row, as the Mac's unified toolbar. The window stays an ordinary decorated one: `app/NativeTitleBar` stands in front
+  of its window procedure (JNA) and answers WM_NCCALCSIZE (no caption) and WM_NCHITTEST (`app/TitleBarHit`, plain
+  functions), so dragging, snapping, snap layouts, shadow and animations are Windows'. Compose's child window is asked first and
+  answers HTTRANSPARENT there. A row that drags the window has `Modifier.titleBarArea()`; **whatever takes clicks in it needs
+  `Modifier.titleBarControl()`** (`ToolbarIconButton` and the toolbar's centre and actions have it), or a click drags instead.
+  While a menu is open the whole row is the content's, so a click closes it. Windows 11 only; on Windows 10, after any native
+  failure (also later on) or with the environment variable `LEASH_TITLE_BAR=native` the tinted native caption is there.
+  `--demo --dark` / `--demo --light` show either theme. `TitleBarLayoutTest` keeps every page clear of the buttons at 760 dp;
+  `TopRowPointerTest` finds a clickable without `titleBarControl()` and drags selections through the row.
 - **Open questions for the owner:** whether Android should show the Mac's microphone-handshake states in the shared voice
   field (it passes none today); naming the input device through WASAPI (JNA) instead of Java Sound; `queued_file` stays in
   `:app` because it is read off the main thread.
@@ -230,7 +252,7 @@ the markdown image loading; now 0).
 
 - 2026-12-19: `:sharedUi` and `:desktop` modules created (a958ab6); empty window compiles.
 - 2026-12-19 (D0): desktop platform layer. `DesktopApp`/`desktopModel` wire one `AppModel` (Swing thread, `CLIENT_WINDOWS`,
-  demo link always available, no Tailscale, no thought translation); `FileSettingsStore` writes `%APPDATA%\Leash\settings.json`
+  demo link always available, no Tailscale); `FileSettingsStore` writes `%APPDATA%\Leash\settings.json`
   (`Settings` is `@Serializable` in `:shared`; token + voice key sealed with DPAPI via JNA); `DesktopHooks` alert through
   the tray; `NetworkWatcher` polls IPv4 addresses into the shared `NetworkChange`. The demo bridge lives in `:shared`
   `jvmSharedMain` (`DemoBridge`, `DemoScript`, …; `DemoTailnetNode` in `commonMain`). `--demo` runs the window on it.
@@ -257,6 +279,15 @@ the markdown image loading; now 0).
   Connection with pasted-link pairing and the DPAPI token, Shortcuts from the command table). Quota cap calibration moved to
   `:shared`/`:sharedUi`; the demo bridge answers `bridge/usage` and `bridge/usageBudget`. Screens: `usage`, `usage-detail`,
   `quota-sheet`, `daily-receipt`, `settings*`.
+- 2027-01-01 (thought translation): `translation/` translates Gemini's thoughts on this PC. The models are Mozilla's Firefox
+  Translations ones (MPL 2.0, credited in the section's footer), downloaded from Firefox's own CDN into
+  `%APPDATA%\Leash\Models\translation` (about 52 MB for Chinese) once the user turns it on; off by default, as on Android. They
+  are run by our own Kotlin code (`MarianTranslator`, floats, one low-priority thread), so no native library ships. In
+  Chinese, the words of `DeveloperTerms` stay English (`TermKeeper`: they go through the model as "X1", "X2", and a sentence that
+  loses or doubles one is translated plainly); try the model on a word before adding it. Versions, sizes
+  and SHA-256 are pinned in the generated `TranslationPackTable.kt` (`node tools/gen-translation-packs.mjs`; a new version is
+  downloaded in place of the old one). `MozillaTranslationBackendTest` translates for real when `LEASH_TRANSLATION_MODELS` names a
+  folder with an installed model, and skips that otherwise. Screens: `translation-*`.
 - 2026-12-20 (S-voice-ambient): `voice/` (javax.sound capture, the shared dictation state machine and Gemini backend, the
   mic in both composers, Ctrl+Shift+M) and `DeskPresence` through JNA. Screens: `voice-recording`. (The ambient floating
   pill originally added here was removed on 2026-12-31 to match the Mac app.)
@@ -272,3 +303,6 @@ the markdown image loading; now 0).
   visible window with `EnumWindows`/`GetWindowThreadProcessId` and `PrintWindow(hwnd, hdc, 2)` (PW_RENDERFULLCONTENT) into a
   `Bitmap`, pull the PNG, then `taskkill /PID <pid> /F` (never by image name: other agents' JVMs run there). Prefer
   `renderScreens`; open a real window only when a behaviour (focus, tray, resizing) needs it, and keep it short.
+- **Memory and CPU:** `:desktop:soak` (`src/test/.../soak/`) uses the app in a real window off the screen, never focused, with a
+  data folder of its own. `--args="leaks 20"`: the same round of use over and over, and what is still held after each; it has to
+  level off. `--args="cpu"`: CPU and frame gaps per state; with nothing moving it has to be 0 frames.

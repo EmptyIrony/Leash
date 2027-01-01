@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,7 @@ import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.chat.DesktopChatHost
 import dev.leash.personal.desktop.overlays.DesktopQuickSwitcher
 import dev.leash.personal.desktop.res.Res
+import dev.leash.personal.desktop.res.proj_back_esc
 import dev.leash.personal.desktop.res.shell_back_help
 import dev.leash.personal.desktop.res.shell_forward_help
 import dev.leash.personal.desktop.res.shell_toggle_sidebar_help
@@ -87,6 +89,8 @@ fun DesktopRoot(shell: DesktopShell) {
     val density = LocalDensity.current
     val scope = shell.scope
     var showIgnition by remember { mutableStateOf(false) }
+    val titleBar = LocalTitleBar.current
+    SideEffect { titleBar?.onDragAreaPressed = { nav.showQuickSwitcher = false } }
 
     CompositionLocalProvider(
         LocalDesktopShell provides shell,
@@ -153,6 +157,8 @@ fun DesktopRoot(shell: DesktopShell) {
                 DesktopQuickSwitcher(onClose = { nav.showQuickSwitcher = false }, onOpenQuota = { nav.showQuota = true })
             }
             DesktopToastOverlay()
+            // over the sheets' scrim: they belong to the window, not to what is under a sheet
+            if (titleBar != null) WindowButtons(titleBar, Modifier.align(Alignment.TopEnd))
             if (showIgnition) {
                 androidx.compose.runtime.key(nav.ignitionReplayTick) {
                     DesktopIgnitionOverlay(agents = state.agents, onFinish = { showIgnition = false })
@@ -168,6 +174,9 @@ fun DesktopRoot(shell: DesktopShell) {
             if (state.ignitionEnabled) showIgnition = true
         }
     }
+    LaunchedEffect(state.sessions) { shell.unsent.sessionsChanged() }
+    LaunchedEffect(state.teamBoard) { shell.unsent.teamBoardChanged() }
+    LaunchedEffect(state.projectsBoard) { state.projectsBoard?.let(shell::forgetLostAttachments) }
     LaunchedEffect(nav.ignitionReplayTick) { if (nav.ignitionReplayTick > 0) showIgnition = true }
     // a trailing inspector in a narrow window takes the sidebar's room; a bottom deck sits with it
     LaunchedEffect(nav.showInspector) {
@@ -175,12 +184,21 @@ fun DesktopRoot(shell: DesktopShell) {
             shell.autoHideSidebar()
         }
     }
-    // a notification click or a leash:// link: that conversation (Team thread), with the window back
+    // a notification click or a leash:// link: that project, Team thread, or conversation, with the window back
     LaunchedEffect(state.openRequest) {
         val request = state.openRequest ?: return@LaunchedEffect
-        model.openHandled(request)
         shell.showWindow()
-        nav.consumeOpenRequest(request.sessionId, request.threadId)
+        val stays = request.projectId != null || request.threadId != null || shell.awaitOwner(request.sessionId)
+        model.openHandled(request)
+        if (!stays) return@LaunchedEffect
+        nav.consumeOpenRequest(
+            sessionId = request.sessionId,
+            threadId = request.threadId,
+            projectId = request.projectId,
+            taskId = request.taskId,
+            projectsBoard = model.state.value.projectsBoard,
+            openTask = { pid, tid -> shell.projectDrafts(pid).openTask(tid) },
+        )
     }
 }
 
@@ -202,12 +220,18 @@ private fun Detail(shell: DesktopShell) {
 @Composable
 private fun DetailToolbar(shell: DesktopShell) {
     val nav = shell.navigation
-    DesktopToolbarRow(shell.toolbar.spec, Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 10.dp)) {
+    // the page's actions keep a little distance from the window's buttons
+    val end = LocalTitleBar.current.buttonsWidth.let { if (it > 0.dp) it + 6.dp else 10.dp }
+    DesktopToolbarRow(shell.toolbar.spec, Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).titleBarArea().padding(start = 10.dp, end = end)) {
         if (shell.sidebarHidden) {
             ToolbarIconButton(Icons.AutoMirrored.Outlined.ViewSidebar, stringResource(Res.string.shell_toggle_sidebar_help)) { shell.run(ShellCommand.ToggleSidebar) }
         }
-        if ((nav.canGoBack || nav.canGoForward) && nav.selectedThreadId == null) {
-            ToolbarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(Res.string.shell_back_help), enabled = nav.canGoBack) { nav.goBack() }
+        val inReport = shell.openReport != null
+        if ((shell.canGoBack || nav.canGoForward) && nav.selectedThreadId == null) {
+            ToolbarIconButton(
+                Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                stringResource(if (inReport) Res.string.proj_back_esc else Res.string.shell_back_help), enabled = shell.canGoBack,
+            ) { shell.goBack() }
             ToolbarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(Res.string.shell_forward_help), enabled = nav.canGoForward) { nav.goForward() }
         }
     }

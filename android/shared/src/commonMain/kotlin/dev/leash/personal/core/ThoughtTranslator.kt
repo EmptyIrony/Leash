@@ -3,9 +3,11 @@ package dev.leash.personal.core
 import dev.leash.personal.core.platform.PlatformUuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 enum class TranslationAvailability { Checking, Installed, DownloadRequired, Unsupported }
@@ -15,16 +17,30 @@ data class ThoughtTranslationState(
     val targetLanguage: String = ThoughtTranslatorText.resolveTargetLanguage(null),
     val availability: TranslationAvailability = TranslationAvailability.Checking,
     val isDownloading: Boolean = false,
+    /** 0 to 1 while downloading; null where the platform does not say. */
+    val downloadFraction: Float? = null,
+    /** What downloaded models take on disk; 0 where the platform does not say. */
+    val storedBytes: Long = 0,
     val downloadError: String? = null,
     val readinessVersion: Int = 0,
 )
 
-/** Abstraction over Google ML Kit Translate so JVM unit tests can exercise queueing and caching deterministically. */
+/** Abstraction over the platform's engine (Google ML Kit on Android, Mozilla's models on Windows) so JVM unit tests can exercise queueing and caching deterministically. */
 interface ThoughtTranslationBackend {
     suspend fun isModelDownloaded(targetLanguage: String): TranslationAvailability
     suspend fun downloadModel(targetLanguage: String)
     suspend fun translate(text: String, targetLanguage: String): String
     fun close() {}
+
+    // For platforms where Leash keeps the models itself (Windows) instead of the system:
+
+    /** [downloadModel], telling how far it is (0 to 1). */
+    suspend fun downloadModel(targetLanguage: String, onProgress: (Float) -> Unit) = downloadModel(targetLanguage)
+
+    /** The download's size in bytes; null where the platform does not say. */
+    fun modelSize(targetLanguage: String): Long? = null
+    suspend fun storedBytes(): Long = 0
+    suspend fun deleteModels() {}
 }
 
 /** Explicit no-op backend for platforms without an on-device translation engine. */
@@ -73,6 +89,8 @@ class ThoughtTranslator(
     private val lineCache = LinkedHashMap<String, String>(128, 0.75f, false)
     private var activeWorkers = 0
     private var autoPromptedDownload = false
+    /** The coroutine the running download is part of. */
+    private var download: kotlinx.coroutines.Job? = null
 
     val enabled: Boolean get() = s.enabled
     val targetLanguage: String get() = s.targetLanguage
@@ -80,7 +98,10 @@ class ThoughtTranslator(
     fun configure(enabled: Boolean, savedTargetLang: String) {
         val resolved = ThoughtTranslatorText.resolveTargetLanguage(savedTargetLang)
         val langChanged = resolved != s.targetLanguage
-        if (langChanged) clearCaches()
+        if (langChanged) {
+            cancelDownload()
+            clearCaches()
+        }
         _state.update {
             it.copy(
                 enabled = enabled,
@@ -148,11 +169,13 @@ class ThoughtTranslator(
         } catch (_: Throwable) {
             TranslationAvailability.DownloadRequired
         }
+        val stored = try { backend.storedBytes() } catch (e: CancellationException) { throw e } catch (_: Throwable) { 0L }
         if (target != s.targetLanguage) return s.availability
         val becameInstalled = next == TranslationAvailability.Installed && prev != TranslationAvailability.Installed
         _state.update {
             it.copy(
                 availability = next,
+                storedBytes = stored,
                 readinessVersion = if (becameInstalled) it.readinessVersion + 1 else it.readinessVersion,
             )
         }
@@ -166,32 +189,51 @@ class ThoughtTranslator(
     suspend fun downloadModel(userInitiated: Boolean) {
         if (s.isDownloading) return
         val target = s.targetLanguage
-        _state.update { it.copy(isDownloading = true, downloadError = null) }
+        val own = currentCoroutineContext().job
+        download = own
+        _state.update { it.copy(isDownloading = true, downloadFraction = null, downloadError = null) }
         try {
-            backend.downloadModel(target)
-            if (target == s.targetLanguage) {
-                _state.update {
-                    it.copy(
-                        isDownloading = false,
-                        availability = TranslationAvailability.Installed,
-                        downloadError = null,
-                        readinessVersion = it.readinessVersion + 1,
-                    )
-                }
+            backend.downloadModel(target) { f -> _state.update { if (it.isDownloading) it.copy(downloadFraction = f) else it } }
+            val stored = backend.storedBytes()
+            endDownload(own) {
+                it.copy(availability = TranslationAvailability.Installed, storedBytes = stored, readinessVersion = it.readinessVersion + 1)
             }
         } catch (e: CancellationException) {
-            _state.update { it.copy(isDownloading = false) }
+            endDownload(own) { it }
             throw e
         } catch (e: Throwable) {
-            if (target == s.targetLanguage) {
-                _state.update {
-                    it.copy(
-                        isDownloading = false,
-                        availability = TranslationAvailability.DownloadRequired,
-                        downloadError = if (userInitiated) (e.message ?: "Download failed") else null,
-                    )
-                }
+            endDownload(own) {
+                it.copy(
+                    availability = TranslationAvailability.DownloadRequired,
+                    downloadError = if (userInitiated) (e.message ?: "Download failed") else null,
+                )
             }
+        }
+    }
+
+    /** Applies the outcome of the download [own] belongs to, unless it was given up meanwhile (switched off, another language). */
+    private fun endDownload(own: kotlinx.coroutines.Job, outcome: (ThoughtTranslationState) -> ThoughtTranslationState) {
+        if (download !== own) return
+        download = null
+        _state.update { outcome(it.copy(isDownloading = false, downloadFraction = null)) }
+    }
+
+    private fun cancelDownload() {
+        val running = download ?: return
+        download = null
+        _state.update { it.copy(isDownloading = false, downloadFraction = null) }
+        running.cancel()
+    }
+
+    /** The size of the target language's model in bytes; null where the platform does not say. */
+    fun modelSize(): Long? = backend.modelSize(s.targetLanguage)
+
+    /** Removes every downloaded model. Turn translation off first, or the next thought downloads one again. */
+    fun deleteModels() {
+        cancelPendingWork()
+        scope.launch {
+            try { backend.deleteModels() } catch (e: CancellationException) { throw e } catch (_: Throwable) { } // what is left shows in storedBytes
+            refreshAvailability()
         }
     }
 
@@ -337,6 +379,7 @@ class ThoughtTranslator(
     }
 
     private fun cancelPendingWork() {
+        cancelDownload()
         while (queue.isNotEmpty()) {
             val j = queue.removeFirst()
             j.item.isTranslating = false

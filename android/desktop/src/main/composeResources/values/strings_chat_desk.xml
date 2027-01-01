@@ -46,6 +46,7 @@
     <string name="chatd_new_here">New Conversation Here</string>
     <string name="chatd_orchestrator">Orchestrator</string>
     <string name="chatd_path_copied">Path copied</string>
+    <string name="chatd_path_gone">This path no longer exists</string>
     <string name="chatd_placeholder_agent">Ask Antigravity…</string>
     <string name="chatd_placeholder_agent_down">%1$s is not running</string>
     <string name="chatd_placeholder_claude">Ask Claude…</string>

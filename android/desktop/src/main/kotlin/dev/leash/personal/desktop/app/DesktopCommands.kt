@@ -127,13 +127,15 @@ fun DesktopShell.run(cmd: ShellCommand) {
         ShellCommand.DockPanel -> nav.toggleInspectorDockPosition()
         ShellCommand.SplitView -> nav.openSplitView()
         ShellCommand.BrowseFiles -> nav.browseFiles()
-        ShellCommand.Back -> nav.goBack()
+        ShellCommand.Back -> goBack()
         ShellCommand.Forward -> nav.goForward()
         ShellCommand.NextPending -> {
             showWindow()
             val board = team.board(model.state.value)
-            if (nav.jumpToNextPending(model.state.value, board) == PendingJump.Nothing) {
+            if (nav.jumpToNextPending(model.state.value, board) { pid, tid -> projectDrafts(pid).openTask(tid) } == PendingJump.Nothing) {
                 scope.launch { DesktopToasts.show(getString(Res.string.toast_all_caught_up), LeashIcons.doneFilled, ToastTint.Success) }
+            } else {
+                leaveReport()
             }
         }
         ShellCommand.Quota -> { showWindow(); nav.showQuota = true }
@@ -165,10 +167,24 @@ fun DesktopShell.run(cmd: ShellCommand) {
  */
 fun DesktopShell.runShortcut(e: KeyEvent): Boolean {
     if (e.type != KeyEventType.KeyDown || e.isMetaPressed) return false
+    if (leavesReport(e)) return true
     val cmd = ShellCommand.forShortcut(e.key, e.isCtrlPressed, e.isShiftPressed, e.isAltPressed) ?: return false
-    if (cmd == ShellCommand.Back && !navigation.canGoBack || cmd == ShellCommand.Forward && !navigation.canGoForward) return false
+    if (cmd == ShellCommand.Back && closeOverProject()) return true
+    if (cmd == ShellCommand.Back && !canGoBack || cmd == ShellCommand.Forward && !navigation.canGoForward) return false
     run(cmd)
     return true
+}
+
+/**
+ * Alt+Left closes what lies over a project, the topmost alone. Esc leaves its report, unless a file is shown over it: then the
+ * key is the file's, as it is a sheet's.
+ */
+internal fun DesktopShell.leavesReport(e: KeyEvent): Boolean {
+    if (e.type != KeyEventType.KeyDown || e.isCtrlPressed || e.isShiftPressed || e.isMetaPressed) return false
+    return when {
+        e.isAltPressed -> e.key == Key.DirectionLeft && closeOverProject()
+        else -> e.key == Key.Escape && !fileOverProject && leaveReport()
+    }
 }
 
 /**

@@ -42,6 +42,7 @@ import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.markdown.BlockText
 import kotlinx.coroutines.delay
 
 /** A line in a [DiffBlock]. */
@@ -106,7 +107,10 @@ fun DiffBlock(
     }
 }
 
-/** A fenced code block: sunken inset box, language + copy feedback header, mono 13 with horizontal scroll edge fades. */
+/**
+ * A fenced code block: sunken inset box, language + copy feedback header, mono 13 with horizontal scroll edge fades. In a message
+ * its code is block [index].
+ */
 @Composable
 fun CodeBlock(
     code: String,
@@ -114,6 +118,7 @@ fun CodeBlock(
     language: String? = null,
     copyLabel: String = "Copy",
     copiedLabel: String = "Copied",
+    index: Long = 0,
     onCopy: () -> Unit = {},
 ) {
     val c = Leash.colors
@@ -149,7 +154,7 @@ fun CodeBlock(
             }
         }
         val canBack = scroll.canScrollBackward
-        val canFwd = scroll.canScrollForward
+        val canFwd = scroll.goesOn
         Box(
             Modifier
                 .fillMaxWidth()
@@ -188,9 +193,9 @@ fun CodeBlock(
                         } else Modifier,
                 ),
         ) {
-            Text(
+            BlockText(
                 code, style = Leash.type.mono.copy(lineHeight = Leash.type.mono.lineHeight), color = c.textPrimary, softWrap = false,
-                modifier = Modifier.horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                modifier = Modifier.horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 10.dp), index = index,
             )
         }
     }

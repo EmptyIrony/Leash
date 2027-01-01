@@ -63,7 +63,9 @@ class ToastContentTest {
     fun aClickOnlyLeadsToPlacesInTheApp() {
         assertEquals(LeashLink.Session("s1", null), ToastContent.target("leash://session?id=s1"))
         assertEquals(LeashLink.Thread("t1"), ToastContent.target("leash://thread?id=t1"))
-        for (other in listOf("", "nonsense", "leash://open", "leash://session", "leash://pair?host=h&token=t")) {
+        assertEquals(LeashLink.Project("p1", "t2"), ToastContent.target("leash://project?id=p1&task=t2"))
+        assertEquals(LeashLink.Project("p1", null), ToastContent.target("leash://project?id=p1"))
+        for (other in listOf("", "nonsense", "leash://open", "leash://session", "leash://project", "leash://pair?host=h&token=t")) {
             assertEquals(LeashLink.Open, ToastContent.target(other))
         }
     }
