@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +51,7 @@ import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.RingGauge
 import dev.leash.personal.ui.design.Spinner
 import dev.leash.personal.ui.design.ToastCenter
+import dev.leash.personal.ui.design.isDesktopPlatform
 import dev.leash.personal.ui.design.medium
 import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.tabular
@@ -59,7 +59,7 @@ import dev.leash.personal.ui.design.components.LeashMenu
 import dev.leash.personal.ui.design.components.LeashMenuItem
 import dev.leash.personal.ui.markdown.InlineText
 import dev.leash.personal.ui.markdown.MarkdownStreamSanitizer
-import dev.leash.personal.ui.markdown.pointerSelectsText
+import dev.leash.personal.ui.markdown.inlineBlocks
 import dev.leash.personal.ui.markdown.rememberInline
 import dev.leash.personal.ui.markdown.withScriptAwareItalics
 import kotlinx.coroutines.launch
@@ -157,13 +157,11 @@ fun ThoughtRow(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spinner(size = 11.dp)
-                        DisableSelection {
-                            Text(
-                                stringResource(if (trState.isDownloading) Res.string.thought_translation_downloading_pack else Res.string.thought_translation_in_progress),
-                                style = Leash.type.caption,
-                                color = c.textTertiary,
-                            )
-                        }
+                        Text(
+                            stringResource(if (trState.isDownloading) Res.string.thought_translation_downloading_pack else Res.string.thought_translation_in_progress),
+                            style = Leash.type.caption,
+                            color = c.textTertiary,
+                        )
                     }
                 }
                 if (item.images.isNotEmpty()) {
@@ -174,9 +172,9 @@ fun ThoughtRow(
             }
         }
     }
-    if (pointerSelectsText) {
+    if (isDesktopPlatform) {
         // holding the button down is the start of a selection: the menu is on the right-click, as on the other messages
-        MessageMenu(displayed, markdown = true, modifier.fillMaxWidth()) { row(Modifier) }
+        MessageMenu(displayed, markdown = true, modifier.fillMaxWidth(), blocks = { inlineBlocks(shown) }) { row(Modifier) }
         return
     }
     Box(modifier.fillMaxWidth()) {

@@ -107,7 +107,9 @@ import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.markdown.LocalReturnFocus
-import dev.leash.personal.ui.markdown.messageSelectionArea
+import dev.leash.personal.ui.markdown.SelectableRow
+import dev.leash.personal.ui.markdown.TranscriptRows
+import dev.leash.personal.ui.markdown.rememberTranscriptSelection
 import dev.leash.personal.ui.team.FollowLiveSession
 import dev.leash.personal.ui.team.TeamApprovalCard
 import dev.leash.personal.ui.team.TeamPromptCard
@@ -117,6 +119,7 @@ import dev.leash.personal.ui.team.TeamTimelineEntry
 import dev.leash.personal.ui.team.TeamTimelineRow
 import dev.leash.personal.ui.team.TeamWorkingCard
 import dev.leash.personal.ui.team.TeamWritingRow
+import dev.leash.personal.ui.team.messageBlocks
 import dev.leash.personal.ui.team.rememberLiveStepLine
 import dev.leash.personal.ui.team.teamComposerCanSubmit
 import dev.leash.personal.ui.team.teamComposerEnabled
@@ -437,6 +440,8 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
     val isSample = team.isSample(model.state.value)
     val rows = remember(t.entries, t.handoff, t.running, t.holder) { teamTimelineRows(t) }
     val list = rememberLazyListState()
+    val blocks = remember(rows) { TranscriptRows(rows.size, { rows[it].key }) { i, _ -> (rows[i] as? TeamTimelineRow.Entry)?.entry?.messageBlocks().orEmpty() } }
+    val selection = rememberTranscriptSelection(t.id, blocks, list)
     val scope = rememberCoroutineScope()
     val atEnd = !list.canScrollForward
     val lastKey = rows.lastOrNull()?.key
@@ -447,7 +452,7 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().messageSelectionArea(),
+            Modifier.fillMaxSize().then(selection.modifier),
             state = list,
             contentPadding = PaddingValues(vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -461,7 +466,7 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
             items(rows, key = { it.key }) { row ->
                 Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 24.dp)) {
                     when (row) {
-                        is TeamTimelineRow.Entry -> TeamTimelineEntry(row.entry, b)
+                        is TeamTimelineRow.Entry -> SelectableRow(selection, row.key) { TeamTimelineEntry(row.entry, b) }
                         is TeamTimelineRow.Writing -> TeamWritingRow(row.from, b) {
                             shell.scope.launch { runCatching { team.cancelHandOver(t.id) } }
                         }
