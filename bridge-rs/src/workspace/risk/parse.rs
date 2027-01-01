@@ -24,6 +24,8 @@ pub(super) struct Word {
     pub opens: bool,
     /// A script block of PowerShell; its commands are listed on their own.
     pub block: bool,
+    /// Something is filled in that the text does not show: the output of a command, an escape.
+    pub hidden: bool,
 }
 
 impl Word {
@@ -31,7 +33,7 @@ impl Word {
     pub fn plain(t: &str) -> Word { Word { text: t.to_string(), ..Word::default() } }
     /// A part of this word, with what is known about the whole.
     pub fn part(&self, t: &str) -> Word {
-        Word { text: t.to_string(), dynamic: self.dynamic, glob: self.glob, quoted: self.quoted, opens: self.opens, block: self.block }
+        Word { text: t.to_string(), dynamic: self.dynamic, glob: self.glob, quoted: self.quoted, opens: self.opens, block: self.block, hidden: self.hidden }
     }
 }
 
@@ -48,11 +50,16 @@ pub(super) struct Simple {
     /// PowerShell: after the call operator `&` or `.`, so even a quoted word is a program.
     pub called: bool,
     pub doc: Option<usize>,
+    /// It was sent to the background.
+    pub background: bool,
+    /// How many subshells begin with it and end after it: what they do to the folder stays in them.
+    pub enters: usize,
+    pub leaves: usize,
 }
 
 impl Simple {
     fn new(shell: Shell) -> Simple {
-        Simple { shell, words: Vec::new(), writes: Vec::new(), reads: Vec::new(), piped: false, input: None, called: false, doc: None }
+        Simple { shell, words: Vec::new(), writes: Vec::new(), reads: Vec::new(), piped: false, input: None, called: false, doc: None, background: false, enters: 0, leaves: 0 }
     }
     fn is_empty(&self) -> bool { self.words.is_empty() && self.writes.is_empty() && self.reads.is_empty() && self.doc.is_none() && self.input.is_none() }
 }
@@ -86,6 +93,11 @@ const POWER_KEYWORDS: [&str; 21] = [
 
 pub(super) fn is_power_keyword(w: &str) -> bool { POWER_KEYWORDS.iter().any(|k| k.eq_ignore_ascii_case(w)) }
 
+/// Words of sh before a command.
+pub(super) fn is_posix_keyword(w: &Word) -> bool {
+    !w.quoted && matches!(w.text.as_str(), "if" | "then" | "else" | "elif" | "do" | "while" | "until" | "!" | "time" | "{" | "}" | "fi" | "done" | "esac" | "coproc")
+}
+
 impl Reader {
     fn at(&self, n: usize) -> Option<char> { self.c.get(self.i + n).copied() }
     fn peek(&self) -> Option<char> { self.at(0) }
@@ -115,12 +127,55 @@ impl Reader {
         Err(Unclear)
     }
 
+    /// "((1 + 2))". "((a) || b)" begins the same and is a subshell in another.
+    fn arithmetic(&mut self) -> R<()> {
+        let t = self.bracketed('(', ')')?;
+        let mut depth = 0;
+        for (i, c) in t.char_indices() {
+            depth += match c { '(' => 1, ')' => -1, _ => 0 };
+            if depth < 2 && i > 0 && i + 2 < t.len() { return Err(Unclear); }
+        }
+        Ok(())
+    }
+
     // MARK: sh, bash, zsh
+
+    /// The commands up to the closing bracket, behind the opening one.
+    fn subshell(&mut self, piped: bool) -> R<()> {
+        let from = self.out.len();
+        self.deeper()?;
+        self.posix(Some(')'), piped)?;
+        self.depth -= 1;
+        self.encloses(from);
+        Ok(())
+    }
+
+    fn encloses(&mut self, from: usize) {
+        if from >= self.out.len() { return; }
+        self.out[from].enters += 1;
+        if let Some(s) = self.out.last_mut() { s.leaves += 1; }
+    }
+
+    /// The pattern of a `case` up to its bracket; nothing of it runs.
+    fn pattern(&mut self) -> R<()> {
+        // the text of a here-document would come first
+        if !self.docs.is_empty() { return Err(Unclear); }
+        loop {
+            while self.peek().is_some_and(char::is_whitespace) { self.i += 1; }
+            if self.peek() == Some('#') { self.skip_line() } else { break }
+        }
+        if self.starts("esac") { return Ok(()); }
+        if self.peek() == Some('(') { self.i += 1; }
+        while let Some(c) = self.peek() {
+            self.i += 1;
+            match c { ')' => return Ok(()), '`' | '\n' => return Err(Unclear), '$' if self.peek() == Some('(') => return Err(Unclear), _ => {} }
+        }
+        Err(Unclear)
+    }
 
     fn posix(&mut self, end: Option<char>, piped: bool) -> R<()> {
         let mut cur = Simple::new(Shell::Posix);
         cur.piped = piped;
-        let mut cases = 0;
         loop {
             while self.peek().is_some_and(|c| matches!(c, ' ' | '\t' | '\r')) || self.starts("\\\n") { self.i += if self.peek() == Some('\\') { 2 } else { 1 }; }
             let Some(c) = self.peek() else {
@@ -133,25 +188,31 @@ impl Reader {
                     if !cur.is_empty() { self.finish(&mut cur); }
                     self.here_documents()?;
                 }
-                ';' => { self.i += 1; self.finish(&mut cur); }
+                ';' => {
+                    self.i += 1;
+                    self.finish(&mut cur);
+                    if matches!(self.peek(), Some(';' | '&')) { self.i += 1; self.pattern()?; }
+                }
                 '&' if self.at(1) == Some('>') => { self.i += 1; self.redirect(&mut cur)?; }
-                '&' => { self.i += if self.at(1) == Some('&') { 2 } else { 1 }; self.finish(&mut cur); }
+                '&' => {
+                    let and = self.at(1) == Some('&');
+                    self.i += if and { 2 } else { 1 };
+                    self.finish(&mut cur);
+                    if !and && let Some(s) = self.out.last_mut() { s.background = true; }
+                }
                 '|' => {
                     let or = self.at(1) == Some('|');
                     self.i += if or || self.at(1) == Some('&') { 2 } else { 1 };
                     self.finish(&mut cur);
                     cur.piped = !or;
                 }
-                '(' if self.at(1) == Some('(') && (cur.words.is_empty() || cur.words[0].text == "for") => { self.bracketed('(', ')')?; }
+                '(' if self.at(1) == Some('(') && (cur.words.is_empty() || cur.words[0].text == "for") => self.arithmetic()?,
                 '(' if cur.words.is_empty() => {
                     self.i += 1;
-                    self.deeper()?;
-                    self.posix(Some(')'), cur.piped)?;
-                    self.depth -= 1;
+                    self.subshell(cur.piped)?;
                 }
                 '(' if self.at(1) == Some(')') => { self.i += 2; cur = Simple::new(Shell::Posix); }
                 '(' => return Err(Unclear),
-                ')' if cases > 0 => { self.i += 1; self.finish(&mut cur); }
                 ')' if end == Some(')') => { self.i += 1; self.finish(&mut cur); return Ok(()); }
                 ')' => return Err(Unclear),
                 '#' => self.skip_line(),
@@ -160,23 +221,19 @@ impl Reader {
                     let w = self.posix_word()?;
                     // "2>": the number of a stream
                     if matches!(self.peek(), Some('<' | '>')) && !w.quoted && w.text.chars().all(|c| c.is_ascii_digit()) { continue; }
-                    if cur.words.is_empty() && !w.quoted {
-                        match w.text.as_str() {
-                            "case" => cases += 1,
-                            "esac" => cases -= 1,
-                            "[[" => {
-                                let from = self.i;
-                                while self.peek().is_some() && !self.starts(" ]]") { self.i += 1; }
-                                if self.peek().is_none() { return Err(Unclear); }
-                                let t: String = self.c[from..self.i].iter().collect();
-                                if t.contains("$(") || t.contains('`') { return Err(Unclear); }
-                                self.i += 3;
-                                continue;
-                            }
-                            _ => {}
-                        }
+                    let first = cur.words.iter().find(|w| !is_posix_keyword(w));
+                    if first.is_none() && !w.quoted && w.text == "[[" {
+                        let from = self.i;
+                        while self.peek().is_some() && !self.starts(" ]]") { self.i += 1; }
+                        if self.peek().is_none() { return Err(Unclear); }
+                        let t: String = self.c[from..self.i].iter().collect();
+                        if t.contains("$(") || t.contains('`') { return Err(Unclear); }
+                        self.i += 3;
+                        continue;
                     }
+                    let patterns = w.text == "in" && !w.quoted && first.is_some_and(|f| f.text == "case" && !f.quoted);
                     cur.words.push(w);
+                    if patterns { self.finish(&mut cur); self.pattern()?; }
                     if self.starts("()") { self.i += 2; cur = Simple::new(Shell::Posix); }
                 }
             }
@@ -188,11 +245,18 @@ impl Reader {
         while let Some(c) = self.peek() {
             match c {
                 ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | ')' | '<' | '>' => break,
+                // the words of an array are no command
                 '(' if w.text.ends_with('=') => {
                     self.i += 1;
-                    self.deeper()?;
-                    self.posix(Some(')'), false)?;
-                    self.depth -= 1;
+                    loop {
+                        while self.peek().is_some_and(char::is_whitespace) { self.i += 1; }
+                        if self.peek() == Some('#') { self.skip_line(); continue; }
+                        if self.peek() == Some(')') { self.i += 1; break; }
+                        let item = self.posix_word()?;
+                        if item == Word::default() { return Err(Unclear); }
+                        w.text.push_str(&item.text);
+                        w.text.push(' ');
+                    }
                     w.dynamic = true;
                 }
                 '(' if self.at(1) == Some(')') => break,
@@ -245,15 +309,13 @@ impl Reader {
         match self.at(1) {
             Some('(') if self.at(2) == Some('(') => {
                 self.i += 1;
-                self.bracketed('(', ')')?;
-                w.dynamic = true;
+                self.arithmetic()?;
+                (w.dynamic, w.hidden) = (true, true);
             }
             Some('(') => {
                 self.i += 2;
-                self.deeper()?;
-                self.posix(Some(')'), false)?;
-                self.depth -= 1;
-                w.dynamic = true;
+                self.subshell(false)?;
+                (w.dynamic, w.hidden) = (true, true);
             }
             Some('{') => {
                 self.i += 1;
@@ -271,7 +333,7 @@ impl Reader {
                     match c {
                         '\'' => break,
                         // \x72\x6d is a word too
-                        '\\' => { w.dynamic = true; if let Some(n) = self.peek() { w.text.push(n); self.i += 1; } }
+                        '\\' => { (w.dynamic, w.hidden) = (true, true); if let Some(n) = self.peek() { w.text.push(n); self.i += 1; } }
                         c => w.text.push(c),
                     }
                 }
@@ -311,8 +373,10 @@ impl Reader {
                 c => t.push(c),
             }
         }
+        let from = self.out.len();
         self.out.extend(parse(&t, Shell::Posix, self.depth + 1)?);
-        w.dynamic = true;
+        self.encloses(from);
+        (w.dynamic, w.hidden) = (true, true);
         Ok(())
     }
 
@@ -320,9 +384,7 @@ impl Reader {
         let out = self.peek() == Some('>');
         if self.at(1) == Some('(') {
             self.i += 2;
-            self.deeper()?;
-            self.posix(Some(')'), false)?;
-            self.depth -= 1;
+            self.subshell(false)?;
             cur.words.push(Word::unknown());
             return Ok(());
         }
@@ -446,7 +508,7 @@ impl Reader {
         while let Some(c) = self.peek() {
             match c {
                 ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | ')' | '}' | '>' => break,
-                '(' => { self.power_inside(')')?; w.dynamic = true; }
+                '(' => { self.power_inside(')')?; (w.dynamic, w.hidden) = (true, true); }
                 '{' => { self.power_inside('}')?; w.block = true; }
                 '\'' => {
                     self.i += 1;
@@ -485,7 +547,15 @@ impl Reader {
                     w.quoted = true;
                     self.i += 3;
                 }
-                '@' if matches!(self.at(1), Some('(' | '{')) => { self.i += 1; w.dynamic = true; }
+                '@' if self.at(1) == Some('(') => { self.i += 1; w.dynamic = true; }
+                // a table keeps its text: -Headers @{ Accept = 'application/json' }
+                '@' if self.at(1) == Some('{') => {
+                    let from = self.i;
+                    self.i += 1;
+                    self.power_inside('}')?;
+                    w.text.extend(&self.c[from..self.i]);
+                    (w.dynamic, w.hidden) = (true, true);
+                }
                 '`' => { w.text.push(self.at(1).ok_or(Unclear)?); w.quoted = true; self.i += 2; }
                 '$' => self.power_dollar(&mut w)?,
                 c => {
@@ -501,7 +571,7 @@ impl Reader {
 
     fn power_dollar(&mut self, w: &mut Word) -> R<()> {
         match self.at(1) {
-            Some('(') => { self.i += 1; self.power_inside(')')?; w.dynamic = true; }
+            Some('(') => { self.i += 1; self.power_inside(')')?; (w.dynamic, w.hidden) = (true, true); }
             Some('{') => {
                 self.i += 1;
                 let t = self.bracketed('{', '}')?;
