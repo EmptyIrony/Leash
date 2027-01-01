@@ -31,9 +31,9 @@ import dev.leash.personal.ui.markdown.LocalLinkMenu
 /** An answer with Windows paths in it, in a pane of some width. */
 internal object WindowsPathScreens {
     private val ANSWER = """
-        `C:\Users\JerryZhou\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi`
+        `C:\Users\AlexDoe12\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi`
 
-        安装包在这里：`C:\Users\JerryZhou\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi`，说明写在 `android\desktop\PLAN.md`。
+        安装包在这里：`C:\Users\AlexDoe12\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi`，说明写在 `android\desktop\PLAN.md`。
 
         - A name with spaces: `C:\Program Files (x86)\Leash\docs\发布 说明 2027-01-01.md:12`
         - Ordinary code stays as it is: `./gradlew.bat :desktop:test`, `\d+\.\d+`, `DOMAIN\user`, `parse(text)`

@@ -143,7 +143,7 @@ class MarkdownParserTest {
 
     @Test fun aWindowsPathInACodeSpanIsTappable() {
         for (s in listOf(
-            """C:\Users\JerryZhou\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi""",
+            """C:\Users\AlexDoe12\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi""",
             """C:\Users\me\a.md""", "C:/Users/me/a.md", """d:\a.txt""", """C:\Users\me\a.md:12""", """C:\Users\me\workspace""", """C:\Users\me\""", """C:\Program Files (x86)\Leash\read me.txt""",
             """C:\Users\me\文档\发布 说明.md""", """C:\src\C#\a-b\LICENSE""", """C:\Users\me\.claude\CLAUDE.md""", """C:\Users/me\a.md""",
             """\\server\share\a.md""", """\\server\share\new folder\a.md:3""", """\\NAS\films\new""", """\\wsl.localhost\Ubuntu\home""",

@@ -137,6 +137,6 @@ class PathBreaksTest {
     }
 
     private companion object {
-        const val SHOWN = """C:\Users\JerryZhou\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi"""
+        const val SHOWN = """C:\Users\AlexDoe12\workspace\Leash\android\desktop\build\compose\binaries\main\msi\Leash-0.0.21.msi"""
     }
 }
