@@ -135,7 +135,7 @@ class DesktopLinkMenu(private val sessionId: () -> String?, private val agent: (
                         if (h.opensFromMenu) LeashMenuItem(stringResource(Res.string.insp_open_with), { onDismiss(); shell.scope.launch { DesktopOpener.openFile(h.file) } }, icon = LeashIcons.openExternal)
                         LeashMenuDivider()
                     }
-                    LeashMenuItem(stringResource(Res.string.chatd_link_open_file), { onDismiss(); openFile(path) }, icon = LeashIcons.file)
+                    if (here?.onlyInExplorer != true) LeashMenuItem(stringResource(Res.string.chatd_link_open_file), { onDismiss(); openFile(path) }, icon = LeashIcons.file)
                     LeashMenuItem(stringResource(Res.string.chatd_link_copy_path), { copy(path, Res.string.chatd_path_copied) }, icon = LeashIcons.copy)
                 }
             }

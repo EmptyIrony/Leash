@@ -4,6 +4,9 @@ import dev.leash.personal.core.protocol.SessionWorkspaceRef
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.projects.ProjectFileDemo
+import dev.leash.personal.desktop.res.chatd_path_gone
+import dev.leash.personal.desktop.res.Res
+import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.workspace.DesktopLocalProcess
 import dev.leash.personal.desktop.workspace.DesktopLocalWorkspaceConfig
 import java.io.File
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withTimeout
+import org.jetbrains.compose.resources.getString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,7 +50,7 @@ class DesktopFileHereTest {
 
     @Test fun aFileInAFolderOfThisPcIsTheFileItself() {
         val plan = File(root, "docs/plan.md")
-        for (path in listOf("docs/plan.md", "docs/plan.md:12", "docs/../docs/plan.md", plan.path, plan.path.replace('\\', '/'))) {
+        for (path in listOf("docs/plan.md", "docs/plan.md:12", "docs/../docs/plan.md", "docs\\plan.md", "docs\\plan.md:12", plan.path, plan.path + ":12", plan.path.replace('\\', '/'))) {
             val here = find(path)
             assertEquals(path, plan.canonicalFile, here?.file?.canonicalFile)
             assertTrue(path, here!!.inWorkspace && here.opensFromMenu)
@@ -62,12 +66,64 @@ class DesktopFileHereTest {
     }
 
     @Test fun nothingOutsideTheFolderIsFound() {
-        val outside = File(home, "secret.txt")
-        for (path in listOf("../secret.txt", "docs/../../secret.txt", outside.path, outside.path.replace('\\', '/'), "//host.invalid/share/x.txt", "\\\\host.invalid\\share\\x.txt")) {
+        for (path in listOf("../secret.txt", "docs/../../secret.txt", "..\\secret.txt", "//host.invalid/share/x.txt", "\\\\host.invalid\\share\\x.txt")) {
             assertNull(path, find(path))
+            assertFalse("nothing is known of it", look(path).gone)
         }
         assertNull("a folder agents may not work in", find("secret.txt", SessionWorkspaceRef("this-pc", null, home.path)))
     }
+
+    /** Only its place is shown: it is not opened, and not offered to. */
+    @Test fun aWholePathOutsideTheFolderIsKnownByItsPlace() {
+        assumeTrue(onWindows)
+        val outside = File(home, "secret.txt")
+        for (path in listOf(outside.path, outside.path.replace('\\', '/'), outside.path + ":3", "file:///" + outside.path.replace('\\', '/'))) {
+            val here = find(path)
+            assertEquals(path, outside.canonicalFile, here?.file?.canonicalFile)
+            assertTrue(path, here!!.outside && here.onlyInExplorer && !here.inWorkspace && !here.opensFromMenu)
+        }
+        for (path in listOf(File(home, "gone.txt").path, File(root, "docs\\gone.md").path, home.path + "\\gone\\a.msi")) assertTrue(path, look(path).let { it.gone && it.file == null })
+        val another = SessionWorkspaceRef("another-pc", "THIS-PC", root.path)
+        assertTrue("another PC's path", look(outside.path, another).let { !it.gone && it.file == null })
+    }
+
+    /** What a click does: the viewer, or the command that shows the place in Explorer. */
+    @Test fun aClickShowsInExplorerWhatTheViewerCannot() {
+        assumeTrue(onWindows)
+        for (name in listOf("docs/Leash 0.0.21.msi", "docs/all.zip")) File(root, name).writeText("x")
+        fun select(file: File) = listOf("/select,", "\"" + file.toPath().toRealPath() + "\"")
+        for ((path, file) in listOf(
+            "docs\\Leash 0.0.21.msi" to "docs\\Leash 0.0.21.msi", "docs/all.zip" to "docs\\all.zip", "docs\\setup.exe:1" to "docs\\setup.exe", root.path + "\\docs\\setup.exe" to "docs\\setup.exe",
+            root.path + "\\docs" to "docs", "docs/app.lnk" to "docs\\app.lnk", home.path + "\\secret.txt" to "..\\secret.txt",
+        )) {
+            val (commands, previewed) = click(path)
+            assertFalse(path, previewed)
+            assertTrue(path, commands.single()[0].endsWith("\\explorer.exe"))
+            assertEquals(path, select(File(root, file)), commands.single().drop(1))
+        }
+        // text is shown, also that of a script; of a name in the folder that is not there the viewer says so
+        for (path in listOf("docs\\plan.md", "docs\\plan.md:12", root.path + "\\docs\\run.ps1", "docs/run.bat", "docs\\gone.md", "\\\\host.invalid\\share\\a.zip")) {
+            assertEquals(path, emptyList<List<String>>() to true, click(path))
+        }
+        DesktopToasts.current.value?.let { DesktopToasts.dismiss(it.id) }
+        assertEquals(emptyList<List<String>>() to false, click(home.path + "\\gone.msi"))
+        assertEquals(runBlocking { getString(Res.string.chatd_path_gone) }, DesktopToasts.current.value?.message)
+    }
+
+    private fun click(path: String): Pair<List<List<String>>, Boolean> {
+        val commands = mutableListOf<List<String>>()
+        var previewed = false
+        val start = DesktopOpener.start
+        DesktopOpener.start = { commands += it.command() }
+        try {
+            shell { openNamedFile(it, path, "claude", ProjectFileDemo.COORDINATOR) { previewed = true } }
+        } finally {
+            DesktopOpener.start = start
+        }
+        return commands to previewed
+    }
+
+    private val onWindows = System.getProperty("os.name").startsWith("Windows")
 
     @Test fun aLinkLeadsNowhereOutside() {
         assumeTrue("Windows lets only some users make links", runCatching { Files.createSymbolicLink(File(root, "away").toPath(), Path.of(home.path)) }.isSuccess)
@@ -92,13 +148,18 @@ class DesktopFileHereTest {
         assertEquals(listOf("/select,", "\"C:\\a, b\\c.txt\""), command.drop(1))
     }
 
-    private fun find(path: String, workspace: SessionWorkspaceRef = SessionWorkspaceRef("this-pc", null, root.path)): FileHere? = runBlocking(Dispatchers.Swing) {
+    private fun find(path: String, workspace: SessionWorkspaceRef = SessionWorkspaceRef("this-pc", null, root.path)): FileHere? = look(path, workspace).file
+
+    private fun look(path: String, workspace: SessionWorkspaceRef = SessionWorkspaceRef("this-pc", null, root.path)): LookHere =
+        shell(workspace) { lookHere(it, path, "claude", ProjectFileDemo.COORDINATOR) }
+
+    private fun <T> shell(workspace: SessionWorkspaceRef = SessionWorkspaceRef("this-pc", null, root.path), block: suspend (DesktopShell) -> T): T = runBlocking(Dispatchers.Swing) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
         try {
             val shell = DesktopShell(ProjectFileDemo(scope, workspace).model(scope), scope, coldIgnition = false, workspaceConfig = config)
             shell.model.start()
             withTimeout(15_000) { shell.model.state.first { it.agentReady && it.sessions.isNotEmpty() && it.projectsBoard != null } }
-            findFileHere(shell, path, "claude", ProjectFileDemo.COORDINATOR)
+            block(shell)
         } finally {
             scope.cancel()
         }

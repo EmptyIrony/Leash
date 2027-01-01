@@ -33,6 +33,8 @@ class ScreenSpec(
     /** How long what the page asks the bridge for takes to arrive. */
     val waitMs: Long = 0,
     val drag: Pair<Offset, Offset>? = null,
+    /** Where the right button is pressed before the picture is taken. */
+    val menuAt: Offset? = null,
     val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
@@ -128,6 +130,10 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("project-file-missing", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 600) { ProjectFileScreens.Page(it, "docs/gone.png") },
     ScreenSpec("project-file-here", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shellHere, waitMs = 600) { ProjectFileScreens.Page(it, "src/Parser.kt:12") },
     ScreenSpec("project-file-task", prepare = { it.navigation.openProject("p1") }, shell = ProjectFileScreens::shell, waitMs = 1_200) { ProjectFileScreens.Page(it, "docs/spec.pdf", task = true) },
+    // Windows paths in an answer, in a wide and a narrow pane, and the menu of one that is on this PC
+    ScreenSpec("winpath-1000", content = { WindowsPathScreens.Answer(it, 1000.dp) }),
+    ScreenSpec("winpath-500", content = { WindowsPathScreens.Answer(it, 500.dp) }),
+    ScreenSpec("winpath-menu", shell = ProjectFileScreens::shellHere, menuAt = Offset(300f, 26f)) { WindowsPathScreens.Answer(it, 1000.dp, "`" + WindowsPathScreens.here(it) + "`") },
     // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
     ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen

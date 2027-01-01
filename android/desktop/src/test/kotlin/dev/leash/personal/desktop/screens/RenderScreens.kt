@@ -61,7 +61,7 @@ fun main(args: Array<String>) {
             Locale.setDefault(locale)
             for (dark in listOf(false, true)) {
                 val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
-                file.writeBytes(renderPng(dark, spec.waitMs, spec.drag) { spec.content(shell) })
+                file.writeBytes(renderPng(dark, spec.waitMs, spec.drag, spec.menuAt) { spec.content(shell) })
                 println("rendered ${file.absolutePath}")
             }
         }
@@ -94,7 +94,7 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
  * the middle of measuring ("performMeasureAndLayout called during measure layout") and the scene stops animating.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, menuAt: Offset?, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
     val titleBar = TitleBar().apply { fused = true }
     val scene = ImageComposeScene(
         width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
@@ -120,6 +120,14 @@ private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, 
             scene.sendPointerEvent(PointerEventType.Move, drag.second, buttons = down)
             scene.sendPointerEvent(PointerEventType.Release, drag.second, button = PointerButton.Primary)
             frames(4)
+        }
+        if (menuAt != null) {
+            scene.sendPointerEvent(PointerEventType.Move, menuAt)
+            scene.sendPointerEvent(PointerEventType.Press, menuAt, buttons = PointerButtons(isSecondaryPressed = true), button = PointerButton.Secondary)
+            frames(2)
+            scene.sendPointerEvent(PointerEventType.Release, menuAt, button = PointerButton.Secondary)
+            delay(300)   // it looks at the disk first
+            frames(FRAMES)
         }
         val png = scene.render(t).encodeToData(EncodedImageFormat.PNG) ?: error("PNG encoding failed")
         png.bytes

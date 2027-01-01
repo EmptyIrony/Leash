@@ -224,9 +224,9 @@ internal fun FilePreview(path: String, agent: String, sessionId: String?, onClos
     // the file itself, when it is on this PC: shown and opened in place of the copy that was fetched
     var here by remember(path) { mutableStateOf<FileHere?>(null) }
     LaunchedEffect(path, agent, sessionId, state.workspaceOf(sessionId), state.bridgeHostname) { here = findFileHere(shell, path, agent, sessionId) }
-    val name = remember(path) { hostFileName(splitLineSuffix(path).first) }
+    val name = remember(path) { hostFileName(splitLineSuffix(path).first).substringAfterLast('\\') }
     // an agent put it into a folder of this PC, or named it on a project page: a click may show a program, never run it
-    fun onlyShown(h: FileHere?) = (inSheet || h?.inWorkspace == true) && (DesktopOpener.startsProgram(name) || h != null && DesktopOpener.startsProgram(h.file.name))
+    fun onlyShown(h: FileHere?) = h?.outside == true || (inSheet || h?.inWorkspace == true) && (DesktopOpener.startsProgram(name) || h != null && DesktopOpener.startsProgram(h.file.name))
     // looked up again at the click: the file may have come or gone since
     fun show(copy: File?) { scope.launch { (findFileHere(shell, path, agent, sessionId)?.file ?: copy)?.let { DesktopOpener.showInExplorer(it) } } }
     fun open(copy: File) {

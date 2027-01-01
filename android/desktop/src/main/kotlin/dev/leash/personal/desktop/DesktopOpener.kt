@@ -14,12 +14,15 @@ object DesktopOpener {
 
     suspend fun openFile(file: File): Boolean = withDesktop(Desktop.Action.OPEN) { open(file) }
 
+    /** Starts Explorer; tests look at the command instead. */
+    internal var start: (ProcessBuilder) -> Unit = { it.start() }
+
     /** Java offers this on the Mac and on some Linux desktops only, so on Windows Explorer itself is asked. */
     suspend fun showInExplorer(file: File): Boolean {
         if (!onWindows) return withDesktop(Desktop.Action.BROWSE_FILE_DIR) { browseFileDirectory(file) }
         return withContext(Dispatchers.IO) {
             try {
-                DesktopLocalProcess.explorerAt(file).start()
+                start(DesktopLocalProcess.explorerAt(file))
                 true
             } catch (e: IOException) {
                 false

@@ -100,8 +100,8 @@ class TranscriptSelection internal constructor(internal val texts: TextSelection
         val inside get() = distance == Offset.Zero
         val offset = when {
             at.y < 0 -> 0
-            at.y > bounds.height -> layout.layoutInput.text.length
-            else -> layout.getOffsetForPosition(at)
+            at.y > bounds.height -> text.written(layout.layoutInput.text.length)
+            else -> text.written(layout.getOffsetForPosition(at))
         }
     }
 
@@ -130,9 +130,9 @@ class TranscriptSelection internal constructor(internal val texts: TextSelection
     private fun unit(hit: Hit): TextPart {
         val range = when (clicks) {
             1 -> TextRange(hit.offset)
-            2 -> hit.layout.getWordBoundary(hit.layout.charAt(hit.at) ?: hit.offset)
+            2 -> hit.layout.getWordBoundary(hit.layout.charAt(hit.at) ?: hit.layout.getOffsetForPosition(hit.at)).let { TextRange(hit.text.written(it.start), hit.text.written(it.end)) }
             else -> {
-                val text = hit.layout.layoutInput.text.text
+                val text = hit.text.text
                 val start = text.lastIndexOf('\n', hit.offset - 1) + 1
                 TextRange(start, text.indexOf('\n', hit.offset).takeIf { it >= 0 } ?: text.length)
             }
@@ -340,8 +340,8 @@ private class Row(private val selection: TranscriptSelection, private val key: A
     override fun message(number: Int): SelectableMessage = object : SelectableMessage {
         override val clickedText get() = selection.clickedText
 
-        override fun text(index: Long, text: String, layout: State<TextLayoutResult?>): Modifier =
-            Modifier.pointerHoverIcon(PointerIcon.Text).then(SelectableTextElement(selection.texts, TextPlace(key, number, index), text, layout))
+        override fun text(index: Long, text: String, layout: State<TextLayoutResult?>, drawn: DrawnWords?): Modifier =
+            Modifier.pointerHoverIcon(PointerIcon.Text).then(SelectableTextElement(selection.texts, TextPlace(key, number, index), text, layout, drawn))
     }
 }
 
@@ -354,18 +354,24 @@ internal actual fun OwnSelection(blocks: () -> List<MessageBlocks>, content: @Co
 }
 
 private data class SelectableTextElement(
-    val selection: TextSelection, val place: TextPlace, val text: String, val layout: State<TextLayoutResult?>,
+    val selection: TextSelection, val place: TextPlace, val text: String, val layout: State<TextLayoutResult?>, val drawn: DrawnWords?,
 ) : ModifierNodeElement<SelectableTextNode>() {
-    override fun create() = SelectableTextNode(selection, place, text, layout)
+    override fun create() = SelectableTextNode(selection, place, text, layout, drawn)
 
-    override fun update(node: SelectableTextNode) = node.update(selection, place, text, layout)
+    override fun update(node: SelectableTextNode) = node.update(selection, place, text, layout, drawn)
 }
 
 /** A text on screen: found by the pointer, and painted under its letters where it is selected. */
 private class SelectableTextNode(
-    private var selection: TextSelection, var place: TextPlace, private var text: String, var layout: State<TextLayoutResult?>,
+    private var selection: TextSelection, var place: TextPlace, text: String, var layout: State<TextLayoutResult?>, private var drawn: DrawnWords?,
 ) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode, DrawnText {
     private var selected: TextRange? by mutableStateOf(null)
+
+    var text: String = text
+        private set
+
+    /** The place in [text] for one in its [layout]. */
+    fun written(offset: Int): Int = (drawn?.written(offset) ?: offset).coerceAtMost(text.length)
 
     override fun onAttach() {
         selection.drawn += this
@@ -376,7 +382,7 @@ private class SelectableTextNode(
         selection.drawn -= this
     }
 
-    fun update(selection: TextSelection, place: TextPlace, text: String, layout: State<TextLayoutResult?>) {
+    fun update(selection: TextSelection, place: TextPlace, text: String, layout: State<TextLayoutResult?>, drawn: DrawnWords?) {
         if (selection !== this.selection) {
             this.selection.drawn -= this
             selection.drawn += this
@@ -387,6 +393,7 @@ private class SelectableTextNode(
         this.place = place
         this.text = text
         this.layout = layout
+        this.drawn = drawn
         if (stays && old != text) selection.textChanged(place, old, text)
         selectionChanged()
     }
@@ -400,7 +407,9 @@ private class SelectableTextNode(
         val l = layout.value
         if (range != null && l != null) {
             val length = l.layoutInput.text.length
-            val path = l.getPathForRange(range.start.coerceAtMost(length), range.end.coerceAtMost(length))
+            val start = drawn?.drawn(range.start) ?: range.start
+            val end = drawn?.drawn(range.end, end = true) ?: range.end
+            val path = l.getPathForRange(start.coerceAtMost(length), end.coerceAtMost(length))
             val color = currentValueOf(LocalTextSelectionColors).backgroundColor
             if (l.hasVisualOverflow) clipRect { drawPath(path, color) } else drawPath(path, color)
         }

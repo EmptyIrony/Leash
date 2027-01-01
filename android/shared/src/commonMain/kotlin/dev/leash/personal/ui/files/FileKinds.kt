@@ -21,6 +21,18 @@ object FileKinds {
         "kt", "kts", "swift", "c", "h", "cpp", "hpp", "m", "mm", "sh", "zsh", "bash", "sql", "gradle", "properties", "ini", "conf", "env", "lock", "csv", "tsv",
     )
 
+    /** Nothing the viewer can show as text or a picture: programs, installers, disks, databases, documents of an office program. */
+    private val opaque = setOf(
+        "exe", "msi", "msp", "msix", "msixbundle", "appx", "appxbundle", "com", "scr", "cpl", "dll", "sys", "ocx", "lnk", "cab", "iso", "img", "vhd", "vhdx",
+        "ipa", "aab", "aar", "war", "deb", "rpm", "pkg", "class", "pyc", "so", "dylib", "a", "lib", "o", "obj", "pdb", "wasm", "bin", "db", "sqlite",
+        "doc", "docx", "odt", "pages", "ttf", "otf", "woff", "woff2", "ico", "tif", "tiff", "psd",
+    )
+
+    /** Whether the viewer shows a file of this name itself; of an unknown kind it may turn out that it does not. */
+    fun hasPreview(name: String): Boolean = extension(name).let { e ->
+        e !in opaque && e !in video && e !in audio && e !in archives && e !in slides && (e !in tables || e in textual)
+    }
+
     fun extension(name: String): String = name.substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
     fun isImage(name: String, mime: String? = null) = extension(name) in images || (mime?.startsWith("image/") == true && extension(name) != "svg")

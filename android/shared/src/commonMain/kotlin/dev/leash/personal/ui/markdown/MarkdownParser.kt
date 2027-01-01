@@ -374,7 +374,7 @@ object MarkdownImages {
         return out to shown
     }
 
-    // not a Windows path (%TEMP%\out.log) nor one that starts with a shell variable ($HOME/x.log)
+    // not one with a variable of the shell (%TEMP%/out.log, $HOME/x.log); those with a backslash or a drive are [WindowsPaths]
     private val pathLike = Regex("""^(?!.*(?:\\|%\w+%|\$\{))(?!\$\w+/)(?:~/|/|\./|\.\./)?(?:[^\s/:*?"<>|`]+/)*[^\s/:*?"<>|`]+\.([A-Za-z0-9]{1,8})(?::\d+)?$""")
     private val fileExts = setOf(
         "swift", "m", "h", "c", "cc", "cpp", "hpp", "rs", "go", "py", "rb", "js", "mjs", "cjs", "ts", "tsx", "jsx", "java", "kt", "kts",
@@ -384,19 +384,35 @@ object MarkdownImages {
         "doc", "xlsx", "xls", "pptx", "key", "pages", "numbers", "ipynb", "gd", "tscn", "tres", "godot", "unity", "prefab",
         "xcstrings", "strings", "pbxproj", "lock", "env", "cfg", "conf", "patch", "diff", "wasm", "bin", "dat", "db", "sqlite", "gradle", "mjs",
     )
+    /** Files only in a path: the name alone (explorer.exe) is a program one talks about. */
+    private val fileExtsInPaths = setOf(
+        "exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "dll", "sys", "lnk", "bat", "cmd", "vbs", "reg", "inf", "iso", "cab", "jar", "aar", "aab", "war",
+        "sln", "slnx", "csproj", "vcxproj", "props", "targets", "xaml", "resx", "rc", "pdb", "lib", "properties", "bmp", "tif", "tiff", "avi", "mkv", "flac", "ogg",
+        "rtf", "odt", "ppt", "ttf", "otf", "woff", "woff2", "less", "vue", "svelte", "dart", "scala",
+    )
 
-    /** The path a code span names, when it looks like a file (a known extension, optionally ":line"); null otherwise. */
+    private fun namesFile(name: String): Boolean = name.substringAfterLast('.', "").lowercase().let { it in fileExts || it in fileExtsInPaths }
+
+    /** The path a code span names, when it looks like a file (a known extension, optionally ":line") or a path on Windows; null otherwise. */
     fun filePath(span: String): String? {
         val t = span.trim()
         if (t.length > 300 || t.contains("://")) return null
+        if (WindowsPaths.isPath(t, ::namesFile)) return t
         val m = pathLike.find(t) ?: return null
-        return if (m.groupValues[1].lowercase() in fileExts) t else null
+        val ext = m.groupValues[1].lowercase()
+        return if (ext in fileExts || '/' in t && ext in fileExtsInPaths) t else null
     }
 
     /** A link target that is a file on the agent's host (file://, an absolute / home / relative path); null for web links. */
     fun localPath(target: String): String? {
         val raw = target.trim()
         if (raw.isEmpty() || raw.startsWith("#")) return null
+        if (WindowsPaths.startsAtDrive(raw) || raw.startsWith("\\\\")) {
+            // a.md#part, but not C#\a.md
+            val name = raw.substring(raw.indexOfLast { it == '\\' || it == '/' } + 1)
+            val part = name.indexOf('#').takeIf { it > 0 && namesFile(name.substring(0, it)) } ?: name.length
+            return percentDecode(raw.dropLast(name.length - part))
+        }
         val scheme = Regex("""^([A-Za-z][A-Za-z0-9+.-]*):""").find(raw)?.groupValues?.get(1)?.lowercase()
         if (scheme != null) {
             if (scheme != "file") return null

@@ -89,8 +89,11 @@ interface SelectionRow {
 
 /** A message whose texts the mouse selects. */
 interface SelectableMessage {
-    /** For the text drawn with the message's block [index]: takes it into the selection and paints what is selected of it. */
-    fun text(index: Long, text: String, layout: State<TextLayoutResult?>): Modifier
+    /**
+     * For the text drawn with the message's block [index]: takes it into the selection and paints what is selected of it. [drawn]
+     * when [layout] is that of a text with unseen characters.
+     */
+    fun text(index: Long, text: String, layout: State<TextLayoutResult?>, drawn: DrawnWords? = null): Modifier
 
     /** The whole selection when the right-click that opens a menu now was on it; null when it was beside it. */
     val clickedText: String?
