@@ -161,6 +161,17 @@ extension ProjectsModel {
 }
 
 extension AppModel {
+    /// True when `sessionId` is the current coordinator conversation of an active project.
+    func isProjectCoordinator(_ sessionId: String) -> Bool {
+        if let projects = projectsBoard?.projects {
+            return projects.contains { $0.coordinator.sessionId == sessionId }
+        }
+        if let ref = sessions.first(where: { $0.id == sessionId })?.project {
+            return ref.taskId == nil && !ref.earlier && !ref.archived
+        }
+        return false
+    }
+
     /// Every conversation of a project ("agent session").
     static func projectSessions(_ board: ProjectsBoard?) -> Set<String> {
         var out = Set<String>()

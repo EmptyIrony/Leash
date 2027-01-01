@@ -11087,6 +11087,16 @@
         }
       }
     },
+    "The project’s tasks follow, including those already running, except where you set a task’s mode yourself.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目里的任务也会跟随，包括正在运行的；你自己设过权限模式的任务除外。"
+          }
+        }
+      }
+    },
     "The provider doesn’t say how long it keeps the cache; this is a cautious guess.": {
       "localizations": {
         "zh-Hans": {

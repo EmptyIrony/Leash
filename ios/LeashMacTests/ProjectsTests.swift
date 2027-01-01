@@ -165,4 +165,42 @@ final class ProjectsTests: XCTestCase {
         XCTAssertFalse(orphanWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: true))
         XCTAssertFalse(orphanWt.hiddenInConversationList(hiddenThreadSids: [], searching: false, showThreadSessions: false, selection: "wt-orph"))
     }
+
+    func testApproveAllMessageAppendsCoordinatorNoteOnlyForProjectCoordinator() throws {
+        let model = AppModel(persisting: false)
+        model.handle(try BridgeFrames.push("projects", TestFixtures.protocolSample(ProjectsPush.self)))
+
+        let note = String(localized: "The project’s tasks follow, including those already running, except where you set a task’s mode yourself.")
+        let bypassBase = String(localized: "Claude Code will run every command and edit in this conversation without asking you first.")
+        let turboBase = String(localized: "Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.")
+
+        // Current project coordinator gets the extra sentence for both Bypass and Turbo.
+        for (mode, base) in [("bypassPermissions", bypassBase), ("turbo", turboBase)] {
+            let coordMsg = ModeNames.approveAllMessage(mode: mode, sessionId: "s-claude-4", in: model)
+            XCTAssertTrue(coordMsg.hasPrefix(base))
+            XCTAssertTrue(coordMsg.hasSuffix(note))
+            XCTAssertNotEqual(coordMsg, base)
+
+            // Task, earlier coordinator, and plain conversations keep today's text unchanged.
+            XCTAssertEqual(ModeNames.approveAllMessage(mode: mode, sessionId: "s-claude-5", in: model), base, "task")
+            XCTAssertEqual(ModeNames.approveAllMessage(mode: mode, sessionId: "s-claude-3", in: model), base, "earlier coordinator")
+            XCTAssertEqual(ModeNames.approveAllMessage(mode: mode, sessionId: "plain-session", in: model), base, "plain conversation")
+        }
+
+        // Fallback via SessionProjectRef when projectsBoard is not loaded yet.
+        let listOnly = AppModel(persisting: false)
+        listOnly.applySessions([
+            SessionSummary(id: "coord", agent: "claude", cwd: "/w", title: nil, updatedAt: nil, running: false, pendingCount: 0,
+                           project: SessionProjectRef(id: "p1", name: "Leash", taskId: nil, earlier: false, archived: false)),
+            SessionSummary(id: "task", agent: "claude", cwd: "/w", title: nil, updatedAt: nil, running: false, pendingCount: 0,
+                           project: SessionProjectRef(id: "p1", name: "Leash", taskId: "t1", earlier: false, archived: false)),
+            SessionSummary(id: "archived", agent: "claude", cwd: "/w", title: nil, updatedAt: nil, running: false, pendingCount: 0,
+                           project: SessionProjectRef(id: "p2", name: "Old", taskId: nil, earlier: false, archived: true)),
+            SessionSummary(id: "plain", agent: "claude", cwd: "/w", title: nil, updatedAt: nil, running: false, pendingCount: 0),
+        ], failed: [])
+        XCTAssertTrue(ModeNames.approveAllMessage(mode: "turbo", sessionId: "coord", in: listOnly).hasSuffix(note))
+        XCTAssertEqual(ModeNames.approveAllMessage(mode: "turbo", sessionId: "task", in: listOnly), turboBase)
+        XCTAssertEqual(ModeNames.approveAllMessage(mode: "turbo", sessionId: "archived", in: listOnly), turboBase)
+        XCTAssertEqual(ModeNames.approveAllMessage(mode: "turbo", sessionId: "plain", in: listOnly), turboBase)
+    }
 }
