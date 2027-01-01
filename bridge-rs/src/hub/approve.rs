@@ -218,7 +218,7 @@ impl Hub {
         let mut st = self.lock();
         if !Self::same_agent(&st, agent) { return Ok(()); }
         let Some(s) = st.sessions.get_mut(sid) else { return Ok(()) };
-        if in_config && r.get("configOptions").truthy() { s.config_options = r.get("configOptions").clone(); }
+        if in_config && !r.get("configOptions").items().is_empty() { s.config_options = r.get("configOptions").clone(); }
         set_mode_in(s, mode);
         // during a load nobody reads along: the attach that follows has it
         if s.loading.is_some() { return Ok(()); }

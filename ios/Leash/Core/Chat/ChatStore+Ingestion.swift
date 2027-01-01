@@ -324,7 +324,10 @@ extension ChatStore {
             setConfigOptions(u["configOptions"])
             return false
         case "current_mode_update":
-            currentMode = u["currentModeId"]?.string
+            if let mode = u["currentModeId"]?.string, !mode.isEmpty {
+                currentMode = mode
+                if let opt = modeOption { setLocalConfigValue(opt.id, .string(mode)) }
+            }
             return false
         case "session_info_update":
             if let t = u["title"]?.string { title = t }

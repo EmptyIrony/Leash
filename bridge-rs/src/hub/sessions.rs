@@ -224,7 +224,7 @@ impl Hub {
                 if !Self::same_agent(&st, agent) { return; }
                 let Some(s) = st.sessions.get_mut(sid) else { return };
                 if in_config {
-                    if res.get("configOptions").truthy() { s.config_options = res.get("configOptions").clone(); }
+                    if !res.get("configOptions").items().is_empty() { s.config_options = res.get("configOptions").clone(); }
                     else if !s.config_options.is_null() {
                         let id = opt.get("id");
                         s.config_options = Value::Array(s.config_options.items().iter().map(|o| if o.get("id") == id { let mut o = spread(&Value::object(), o); o.set("currentValue", target.as_str()); o } else { o.clone() }).collect());
@@ -255,7 +255,7 @@ impl Hub {
                 let mut st = self.lock();
                 if !Self::same_agent(&st, agent) { return; }
                 let Some(s) = st.sessions.get_mut(sid) else { return };
-                if res.get("configOptions").truthy() { s.config_options = res.get("configOptions").clone(); }
+                if !res.get("configOptions").items().is_empty() { s.config_options = res.get("configOptions").clone(); }
                 else if !s.config_options.is_null() {
                     let id = opt.get("id");
                     s.config_options = Value::Array(s.config_options.items().iter().map(|o| if o.get("id") == id { let mut o = spread(&Value::object(), o); o.set("currentValue", target.as_str()); o } else { o.clone() }).collect());
@@ -511,7 +511,7 @@ impl Hub {
             let mut st = self.lock();
             if !Self::same_agent(&st, agent) { return Err(RpcError::of(-32099, CallFailure::AgentRestarted, "agent restarted during load")); }
             let s = st.sessions.get_mut(sid).unwrap();
-            if r.get("configOptions").truthy() { s.config_options = r.get("configOptions").clone(); }
+            if !r.get("configOptions").items().is_empty() { s.config_options = r.get("configOptions").clone(); }
             if r.get("modes").truthy() { s.modes = r.get("modes").clone(); }
             if s.last_session_cost_usd.is_none() {
                 s.last_session_cost_usd = self.usage.as_ref().and_then(|u| u.session_cost_baseline(&self.id, sid));

@@ -250,4 +250,33 @@ final class FakeBridgeReplayTests: XCTestCase {
         XCTAssertEqual(exited.text, String(localized: "Exited with code \(1)") + "\nboom")
     }
 
+    func testReplayRefusedSetAutoApproveOverWebSocketRestoresModeInForce() async throws {
+        let model = try await connectModel()
+        defer { model.link.disconnect() }
+
+        let store = model.store(for: "smoke-1")
+        await model.attach(store)
+        store.agent = "agy"
+        store.setConfigOptions(.array([
+            [
+                "id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+                "options": [
+                    ["value": "default", "name": "Default"],
+                    ["value": "auto", "name": "Auto"],
+                ],
+            ],
+        ]))
+        XCTAssertTrue(model.hasTurbo("agy"))
+        XCTAssertFalse(store.autoApprove)
+
+        // fake-bridge rejects `bridge/setAutoApprove` with RPC error -32601.
+        model.choose(mode: "turbo", for: store)
+        let settled = await waitUntil(timeout: 3.0, "bridge/setAutoApprove RPC refusal") {
+            store.composerError != nil && !store.autoApprove
+        }
+        XCTAssertTrue(settled, "Refused bridge/setAutoApprove over WebSocket must roll back autoApprove")
+        XCTAssertFalse(store.autoApprove)
+        XCTAssertEqual(store.modeOption?.current.string, "default")
+    }
+
 }

@@ -2908,4 +2908,98 @@ fn agy_reload_overlap_wire_name_serves_wire_cards_and_gate_agree() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn current_mode_update_updates_config_options_for_non_project_session() {
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let r = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = r.get("sessionId").to_js_string();
+    assert_eq!(sessions::mode_option(r.get("configOptions")).get("currentValue").as_str(), Some("default"));
+
+    // Agent sends only `current_mode_update` (no `config_option_update`), in a plain non-project conversation.
+    h.handle_call(Some(&p.client), "session/prompt", text_prompt(&sid, "setmode:plan")).unwrap();
+
+    // Re-attaching must return the new mode in both `configOptions` and `modes`.
+    let q = Phone::new(2);
+    let a = h.attach(Some(&q.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(a.get("modes").get("currentModeId").as_str(), Some("plan"));
+    assert_eq!(
+        sessions::mode_option(a.get("configOptions")).get("currentValue").as_str(),
+        Some("plan"),
+        "attach configOptions still has stale mode: {}",
+        a.get("configOptions").to_json()
+    );
+    h.stop();
+}
+
+#[test]
+fn empty_config_options_does_not_overwrite_known_options() {
+    // 1. config_option_update with [] after a full list must not wipe configOptions.
+    let h = hub(&[("MOCK_MODES", "1")]);
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+    let r = h.handle_call(Some(&p.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid = r.get("sessionId").to_js_string();
+    let full = r.get("configOptions").clone();
+    assert!(!full.items().is_empty());
+
+    h.on_agent_notification("session/update", obj! {
+        "sessionId" => sid.as_str(),
+        "update" => obj! { "sessionUpdate" => "config_option_update", "configOptions" => arr![] },
+    });
+    let a = h.attach(Some(&p.client), &obj! { "sessionId" => sid.as_str() }).unwrap();
+    assert_eq!(a.get("configOptions"), &full, "empty config_option_update overwrote known options");
+    h.stop();
+
+    // 2. Empty configOptions in set_config_option, load, apply_default_mode, apply_orchestrator_policy, and put_mode.
+    let mut agent_env = platform::process_env();
+    agent_env.insert("MOCK_MODES".into(), "claude".into());
+    agent_env.insert("MOCK_ORCHESTRATOR".into(), "1".into());
+    agent_env.insert("MOCK_EMPTY_CONFIG_REPLY".into(), "1".into());
+    let h2 = Hub::new(HubOptions {
+        id: "claude".into(), agent_command: node(), agent_args: vec![mock()], agent_env, log: Arc::new(|_| {}),
+        home: std::env::temp_dir().to_string_lossy().into_owned(), locks: Locks::Off, idle_close_ms: 0,
+        default_mode: Some("acceptEdits".into()), orchestrator: Some(false), ..Default::default()
+    });
+    h2.start_agent();
+    let p2 = Phone::new(3);
+    h2.add_client(&p2.client);
+
+    // session/new runs apply_default_mode + apply_orchestrator_policy, both receiving configOptions: [].
+    let r2 = h2.handle_call(Some(&p2.client), "session/new", obj! { "cwd" => "/tmp" }).unwrap();
+    let sid2 = r2.get("sessionId").to_js_string();
+    assert!(!r2.get("configOptions").items().is_empty(), "apply_default_mode / apply_orchestrator_policy wiped configOptions");
+    assert_eq!(sessions::mode_option(r2.get("configOptions")).get("currentValue").as_str(), Some("acceptEdits"));
+    assert_eq!(sessions::model_option(r2.get("configOptions")).get("currentValue").as_str(), Some("gemini-4-neon"));
+
+    // session/set_config_option receiving configOptions: [] must keep full options with updated value.
+    h2.handle_call(Some(&p2.client), "session/set_config_option", obj! { "sessionId" => sid2.as_str(), "configId" => "mode", "value" => "plan" }).unwrap();
+    let a2 = h2.attach(Some(&p2.client), &obj! { "sessionId" => sid2.as_str() }).unwrap();
+    assert!(!a2.get("configOptions").items().is_empty(), "set_config_option wiped configOptions");
+    assert_eq!(sessions::mode_option(a2.get("configOptions")).get("currentValue").as_str(), Some("plan"));
+
+    // put_mode (via follow_approve_all) receiving configOptions: [] must keep full options with updated value.
+    {
+        let mut st = h2.lock();
+        let s = st.sessions.get_mut(&sid2).unwrap();
+        s.mode_by_user = None;
+        approve::set_mode_in(s, "default");
+    }
+    let followed = h2.follow_approve_all(&sid2, true, None).unwrap();
+    assert!(matches!(followed, approve::Followed::On { .. }), "expected Followed::On, got {:?}", followed);
+    let a3 = h2.attach(Some(&p2.client), &obj! { "sessionId" => sid2.as_str() }).unwrap();
+    assert!(!a3.get("configOptions").items().is_empty(), "put_mode wiped configOptions");
+    assert_eq!(sessions::mode_option(a3.get("configOptions")).get("currentValue").as_str(), Some("bypassPermissions"));
+
+    // session/load receiving configOptions: [] must keep known options.
+    {
+        let mut st = h2.lock();
+        st.sessions.get_mut(&sid2).unwrap().loaded = false;
+    }
+    let a4 = h2.attach(Some(&p2.client), &obj! { "sessionId" => sid2.as_str() }).unwrap();
+    assert!(!a4.get("configOptions").items().is_empty(), "session/load wiped configOptions");
+    h2.stop();
+}
+
 
