@@ -69,8 +69,8 @@ struct MacChatHostView: View {
                 ChatView(
                     store: store,
                     openSession: openSession,
-                    onInspectFile: { path in navigation.inspectFile(path) },
-                    onInspectChanges: { changes in navigation.inspectChanges(changes) },
+                    onInspectFile: { path in navigation.inspectFile(path, sessionId: store.sessionId) },
+                    onInspectChanges: { changes in navigation.inspectChanges(changes, sessionId: store.sessionId) },
                     onOpenUsage: { navigation.openUsage() },
                     voiceToggleTick: navigation.voiceToggleTick
                 )
@@ -126,7 +126,6 @@ struct MacChatHostView: View {
             escalateTarget = nil
             handOverProposal = nil
             MacLinkMenu.sessionId = sessionId
-            navigation.clearInspectorTarget()
         }
         .onAppear { MacLinkMenu.sessionId = sessionId }
         .inspector(isPresented: trailingInspectorBinding) {
@@ -192,17 +191,23 @@ struct MacChatHostView: View {
         }
     }
 
+    static func commitChanges(_ changes: TurnChanges, in store: ChatStore, model: AppModel) {
+        let prompt = MacInspectorPanel.commitPrompt(for: changes, cwd: store.cwd)
+        model.send(store, text: prompt, images: [])
+    }
+
     private func inspectorView(isBottom: Bool) -> some View {
         MacInspectorPanel(
             store: store,
             isBottomDocked: isBottom,
-            onCommitChanges: { c in
-                let paths = c.files.map { $0.relative(to: store.cwd) }.joined(separator: ", ")
-                model.send(store, text: String(localized: "Commit the changes from your last turn: \(paths)"), images: [])
+            onCommitChanges: { targetStore, c in
+                Self.commitChanges(c, in: targetStore, model: model)
                 MacToastCenter.shared.show(String(localized: "已让 Agent 提交改动"), systemImage: "checkmark.circle.fill")
             },
             onOpenQuota: { navigation.showQuota = true },
-            onSwapSession: { nextId in openSession(nextId) }
+            onSwapSession: { nextId in
+                navigation.swapSplit(with: nextId) { openSession($0) }
+            }
         )
     }
 

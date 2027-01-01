@@ -124,10 +124,7 @@ struct MacSplitConversationTab: View {
 
                     if let onSwapToPrimary {
                         Button {
-                            let oldPrimary = primarySessionId
-                            let nextPrimary = current.id
-                            navigation.splitSessionId = oldPrimary
-                            onSwapToPrimary(nextPrimary)
+                            onSwapToPrimary(current.id)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: isBottomDocked ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
@@ -164,12 +161,18 @@ struct MacSplitConversationTab: View {
                     store: model.store(for: target.id),
                     openSession: { id in navigation.splitSessionId = id },
                     embedded: true,
-                    onInspectFile: { path in navigation.inspectFile(path) },
-                    onInspectChanges: { changes in navigation.inspectChanges(changes) }
+                    onInspectFile: { path in
+                        if navigation.splitSessionId != target.id { navigation.splitSessionId = target.id }
+                        navigation.inspectFile(path, sessionId: target.id)
+                    },
+                    onInspectChanges: { changes in
+                        if navigation.splitSessionId != target.id { navigation.splitSessionId = target.id }
+                        navigation.inspectChanges(changes, sessionId: target.id)
+                    }
                 )
                 .id(target.id)
                 .onAppear {
-                    if navigation.splitSessionId == nil {
+                    if navigation.splitSessionId != target.id {
                         navigation.splitSessionId = target.id
                     }
                 }

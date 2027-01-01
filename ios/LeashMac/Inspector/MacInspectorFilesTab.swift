@@ -183,6 +183,7 @@ struct MacInspectorFilesTab: View {
 // MARK: - Inline Preview View (File or Diff with 1-click Back)
 
 struct MacInspectorPreviewTab: View {
+    @Environment(AppModel.self) private var model
     let store: ChatStore
     let target: MacInspectorTarget
     let onBack: () -> Void
@@ -192,8 +193,21 @@ struct MacInspectorPreviewTab: View {
     @State private var expandedFiles: Set<String> = []
 
     var body: some View {
+        content
+            .environment(\.embedAgent, store.agent)
+            .environment(\.transcriptSession, store.sessionId)
+            .onAppear { model.watch(store) }
+            .onDisappear { model.unwatch(store) }
+            .task(id: store.sessionId) {
+                if !store.attached && model.isReady(store.agent) {
+                    await model.attach(store)
+                }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         switch target {
-        case .file(let path):
+        case .file(let path, _):
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button(action: onBack) {
@@ -237,10 +251,10 @@ struct MacInspectorPreviewTab: View {
                 Rectangle().fill(Theme.macHairline).frame(height: 1)
 
                 FileViewer(path: path, agent: store.agent, sessionId: store.sessionId, embedded: true)
-                    .id(path)
+                    .id(target.id)
             }
 
-        case .changes(let changes):
+        case .changes(let changes, _):
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button(action: onBack) {

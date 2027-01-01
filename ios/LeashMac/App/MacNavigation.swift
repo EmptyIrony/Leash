@@ -30,6 +30,7 @@ final class MacNavigation {
             // what was pushed belongs to the page it was pushed on (the Team area stays one page)
             if selection != oldValue, !(Self.isTeamArea(oldValue) && Self.isTeamArea(selection)) { projects.path = NavigationPath() }
             projects.show(Self.projectID(from: selection))
+            pruneInspectorTarget()
             guard !navigatingHistory, selection != oldValue else { return }
             if let oldValue {
                 backStack.append(oldValue)
@@ -57,7 +58,10 @@ final class MacNavigation {
     var ignitionReplayTick = 0
     /// Native macOS Workspace Inspector / Split Deck (⌘⌥I): closed by default for maximum reading space.
     var showInspector = false {
-        didSet { if !showInspector { focusedPane = .primary } }
+        didSet {
+            if !showInspector { focusedPane = .primary }
+            pruneInspectorTarget()
+        }
     }
     var inspectorTab: MacInspectorTab = .changes {
         didSet { if inspectorTab != .split { focusedPane = .primary } }
@@ -80,13 +84,56 @@ final class MacNavigation {
         didSet { UserDefaults.standard.set(Double(bottomSplitRatio), forKey: "macBottomSplitRatio") }
     }
     /// Optional second conversation pinned inside the Split tab (nil = auto-pick second session).
-    var splitSessionId: String?
+    var splitSessionId: String? {
+        didSet { pruneInspectorTarget() }
+    }
     /// Which split pane currently owns sidebar conversation clicks when Dual Split is active.
     var focusedPane: MacSplitPane = .primary
+    @ObservationIgnored private var updatingSplitPair = false
 
     /// True when two live conversations are currently displayed side-by-side / top-and-bottom.
     var isSplitActive: Bool {
         showInspector && inspectorTab == .split && Self.isConversation(selection)
+    }
+
+    /// True while `sessionId` is shown in this window (primary conversation, or the split conversation while the panel is open).
+    func containsInWindow(_ sessionId: String) -> Bool {
+        guard Self.isConversation(selection) else { return false }
+        if selection == sessionId { return true }
+        if showInspector, splitSessionId == sessionId { return true }
+        return false
+    }
+
+    /// Returns `inspectorTarget` only while its conversation is shown in this window (primary, or split while the panel is open).
+    func activeInspectorTarget(primary primarySessionId: String) -> MacInspectorTarget? {
+        guard let target = inspectorTarget else { return nil }
+        guard target.sessionId == primarySessionId || (showInspector && splitSessionId == target.sessionId) else {
+            return nil
+        }
+        return target
+    }
+
+    private func pruneInspectorTarget() {
+        guard !updatingSplitPair, let target = inspectorTarget else { return }
+        if !containsInWindow(target.sessionId) {
+            inspectorTarget = nil
+        }
+    }
+
+    /// Swaps the primary conversation and the split conversation (「对调」), preserving any inspected target
+    /// that belongs to either conversation.
+    func swapSplit(with nextPrimary: String? = nil, selectPrimary: ((String) -> Void)? = nil) {
+        guard Self.isConversation(selection), let oldPrimary = selection else { return }
+        guard let next = nextPrimary ?? splitSessionId, next != oldPrimary else { return }
+        updatingSplitPair = true
+        splitSessionId = oldPrimary
+        if let selectPrimary {
+            selectPrimary(next)
+        } else {
+            selection = next
+        }
+        updatingSplitPair = false
+        pruneInspectorTarget()
     }
 
     func focusPane(_ pane: MacSplitPane) {
@@ -105,8 +152,7 @@ final class MacNavigation {
         if focusedPane == .split {
             if sessionId == selection {
                 if let prevSplit = currentSplit, prevSplit != sessionId {
-                    selection = prevSplit
-                    splitSessionId = sessionId
+                    swapSplit(with: prevSplit)
                 } else {
                     focusedPane = .primary
                 }
@@ -115,8 +161,7 @@ final class MacNavigation {
             }
         } else {
             if sessionId == currentSplit, let prevPrimary = selection, prevPrimary != sessionId {
-                splitSessionId = prevPrimary
-                selection = sessionId
+                swapSplit(with: sessionId)
             } else {
                 selection = sessionId
             }
@@ -273,14 +318,14 @@ final class MacNavigation {
         }
     }
 
-    func inspectFile(_ path: String) {
-        inspectorTarget = .file(path)
+    func inspectFile(_ path: String, sessionId: String) {
+        inspectorTarget = .file(path, sessionId: sessionId)
         if inspectorTab == .split { inspectorTab = .files }
         withAnimation(Motion.layout) { showInspector = true }
     }
 
-    func inspectChanges(_ changes: TurnChanges) {
-        inspectorTarget = .changes(changes)
+    func inspectChanges(_ changes: TurnChanges, sessionId: String) {
+        inspectorTarget = .changes(changes, sessionId: sessionId)
         inspectorTab = .changes
         withAnimation(Motion.layout) { showInspector = true }
     }
