@@ -15,17 +15,20 @@ class RestWhileMinimizedTest {
     private val rest = MinimizedRest(content) { field }
 
     @Test fun aMinimizedWindowHidesItsContentAndGivesTheKeyboardBack() {
-        rest.minimized(true)
+        // not before the window has let go of the keyboard
+        rest.minimized(true, hasKeyboard = true)
+        assertTrue(content.isVisible)
+        rest.minimized(true, hasKeyboard = false)
         assertFalse(content.isVisible)
-        rest.minimized(true)
+        rest.minimized(true, hasKeyboard = false)
         assertEquals(0, asked)
-        rest.minimized(false)
+        rest.minimized(false, hasKeyboard = false)
         assertTrue(content.isVisible)
         assertEquals(1, asked)
     }
 
     @Test fun maximizingAShownWindowChangesNothing() {
-        rest.minimized(false)
+        rest.minimized(false, hasKeyboard = true)
         assertTrue(content.isVisible)
         assertEquals(0, asked)
     }
