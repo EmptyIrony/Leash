@@ -355,7 +355,21 @@ fn contradicting_requests_unparseable_commands_and_missing_gate_fail_closed() {
     assert_eq!(ask(3003, obj! { "toolCallId" => "c3", "title" => "MCP Tool Bash", "kind" => "execute" }), 1);
 
     // Unparseable Bash command in Auto raises a bridge risk card (Unclear) and runs nothing when denied.
-    let (said, cards) = b.call("Bash", obj! { "command" => "echo 'unterminated" }, "reject_once");
+    // An unterminated double quote fails to parse in Posix, PowerShell and Cmd alike.
+    let unparseable = obj! { "command" => "echo \"unterminated" };
+    for shell in [
+        crate::protocol::WorkspaceShellKind::Posix,
+        crate::protocol::WorkspaceShellKind::PowerShell,
+        crate::protocol::WorkspaceShellKind::Cmd,
+    ] {
+        assert_eq!(
+            Call::new("Bash", &unparseable, Some(shell), "/stub").risk().map(|r| r.kind),
+            Some(crate::workspace::risk::RiskKind::Unclear),
+            "{:?}",
+            shell
+        );
+    }
+    let (said, cards) = b.call("Bash", unparseable, "reject_once");
     assert_eq!(cards.len(), 1);
     assert!(said.contains("was not run"), "{}", said);
     b.done();
