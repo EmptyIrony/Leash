@@ -43,6 +43,7 @@ val appJvmArgs = listOf(
     "-Xmx4g",
     "-XX:G1HeapRegionSize=4m",
     "-Dskiko.gpu.resourceCacheLimit=${128 * 1024 * 1024}",
+    "-Djava.net.useSystemProxies=true",
 )
 
 compose.desktop {

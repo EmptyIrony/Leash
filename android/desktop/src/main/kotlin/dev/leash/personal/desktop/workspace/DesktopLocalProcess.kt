@@ -27,6 +27,9 @@ import java.util.UUID
 internal object DesktopLocalProcess {
     private val windows: Boolean get() = DesktopLocalWorkspaceConfig.detectPlatform() == WorkspacePeerPlatform.Windows
 
+    /** Replaced only in tests so the PC's real Windows proxy settings are never touched. */
+    @Volatile internal var proxyEnv: DesktopProxyEnv = DesktopProxyEnv()
+
     /** `command` and its arguments, which arrive exactly as given. */
     fun builder(command: List<String>): ProcessBuilder {
         if (!windows) return ProcessBuilder(command)
@@ -50,6 +53,7 @@ internal object DesktopLocalProcess {
             }
         }
         builder.environment().putAll(env)
+        proxyEnv.applyTo(builder.environment())
         return builder
     }
 
@@ -63,6 +67,7 @@ internal object DesktopLocalProcess {
         val process = try {
             val builder = ProcessBuilder(line.words).directory(folder.toFile()).redirectErrorStream(errorsToOutput)
             builder.environment().putAll(line.env)
+            proxyEnv.applyTo(builder.environment())
             builder.start()
         } catch (e: Exception) {
             line.script?.delete()

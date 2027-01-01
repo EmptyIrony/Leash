@@ -46,6 +46,8 @@ object FakeMcpServer {
             }
             // Says what came after its mode.
             "arguments" -> answer(args.drop(1).joinToString(",") { "\"" + Base64.getEncoder().encodeToString(it.toByteArray()) + "\"" })
+            // Says the values of the named environment variables.
+            "env" -> answer(args.drop(1).joinToString(",") { name -> "\"" + Base64.getEncoder().encodeToString(System.getenv(name).orEmpty().toByteArray()) + "\"" })
             "sleep" -> Thread.sleep(300_000)
         }
     }
