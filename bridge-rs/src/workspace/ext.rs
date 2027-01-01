@@ -430,6 +430,10 @@ impl Extension for WorkspaceExtension {
     fn instructions_for(&self, binding: &Value, cx: &InstructionsCtx) -> Result<Option<String>, String> {
         let asked = brief::asked_for(binding.get("agent").str_or_empty());
         let had = cx.session_id.or(cx.forked_from).and_then(|s| self.kept.get(cx.hub_id, s));
+        // the bridge may have been started since the computer told its shell
+        if let Some(shell) = cx.session_id.or(cx.forked_from).and_then(|s| self.kept.shell(cx.hub_id, s)) {
+            super::lock(&self.shells).entry(binding.get("peerId").str_or_empty().to_string()).or_insert(shell);
+        }
         // Codex refuses to go on with another text than the one the conversation started with
         if had.is_some() && (cx.cached || asked.instructions == WorkspaceInstructionSet::Codex) { return Ok(had); }
         let about = match self.read_context(binding, &asked) {
@@ -445,9 +449,12 @@ impl Extension for WorkspaceExtension {
         Ok(text)
     }
 
-    fn bound(&self, _binding: &Value, hub_id: &str, session_id: &str, instructions: Option<&str>) {
+    fn bound(&self, binding: &Value, hub_id: &str, session_id: &str, instructions: Option<&str>) {
         // one that says nothing about the project is not worth keeping: the next load asks again
-        if let Some(t) = instructions.filter(|t| !t.contains(brief::UNREAD)) { self.kept.put(hub_id, session_id, t); }
+        if let Some(t) = instructions.filter(|t| !t.contains(brief::UNREAD)) {
+            let shell = super::lock(&self.shells).get(binding.get("peerId").str_or_empty()).copied();
+            self.kept.put(hub_id, session_id, t, shell);
+        }
     }
 
     fn tools(&self, binding: &Value) -> Result<Vec<Value>, String> {

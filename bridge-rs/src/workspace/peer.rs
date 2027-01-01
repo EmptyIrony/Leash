@@ -1047,6 +1047,46 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_is_known_again_after_a_restart_while_the_cache_is_alive() {
+        let context = r#"{"root":"D:\\App","system":"Windows 11 10.0","shell":"posix","shellProgram":"bash.exe","files":[],"omitted":[]}"#;
+        let dir = std::env::temp_dir().join(format!("leash-kept-{}", crate::crypto::random_hex(6)));
+        let binding = obj! { "mode" => "peer", "agent" => "agy", "peerId" => "win-1", "root" => "D:\\App" };
+        let bridge = || {
+            let peers = WorkspacePeers::new(None);
+            let (app, seen) = answering_app(&peers, Ok(context));
+            peers.announce(&app, announce_frame("win-1", "PC", true));
+            (WorkspaceExtension::with_peers(None, None, peers).keeping_texts_in(dir.clone()), seen)
+        };
+        let open = |ext: &WorkspaceExtension, session_id: Option<&str>, forked_from: Option<&str>| {
+            ext.instructions_for(&binding, &InstructionsCtx { hub_id: "agy", session_id, forked_from, cached: true }).unwrap().unwrap()
+        };
+        // PowerShell and cmd cannot read this one
+        let risk = |ext: &WorkspaceExtension| {
+            let asked = Arc::new(Mutex::new(None));
+            let a = asked.clone();
+            let cx = CallCtx {
+                hub_id: "agy", agent_id: "agy", session_id: Some("s-1"), cwd: "/stub", binding: &binding,
+                permission: Some(Arc::new(move |ask| { *a.lock().unwrap() = ask.call; Ok(PermissionDecision::Deny("no".into())) })),
+            };
+            let _ = ext.call("Bash", &obj! { "command" => "python3 - <<'E'\nprint(1)\nE" }, &cx, &Cancel::new());
+            let call = asked.lock().unwrap().take().expect("it came to the gate");
+            call.risk().map(|r| r.kind)
+        };
+        let (first, _) = bridge();
+        assert_eq!(risk(&first), Some(crate::workspace::risk::RiskKind::Unclear), "no shell is known yet");
+        let text = open(&first, None, None);
+        first.bound(&binding, "agy", "s-1", Some(&text));
+        assert_eq!(risk(&first), None);
+
+        for (session, fork) in [(Some("s-1"), None), (None, Some("s-1"))] {
+            let (again, seen) = bridge();
+            assert_eq!((open(&again, session, fork), seen.lock().unwrap().len()), (text.clone(), 0), "the kept text, unread");
+            assert_eq!(risk(&again), None);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn what_the_app_refuses_is_the_tools_answer() {
         let peers = WorkspacePeers::new(None);
         let (app, _seen) = answering_app(&peers, Err("path escapes the workspace"));
