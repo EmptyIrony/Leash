@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.SessionSummary
 import dev.leash.personal.core.protocol.Project
+import dev.leash.personal.core.protocol.ProjectsBoard
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamThread
 import dev.leash.personal.desktop.app.DesktopAppMenuButton
@@ -86,6 +87,7 @@ import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.list.FolderGroup
 import dev.leash.personal.ui.list.SidebarItem
 import dev.leash.personal.ui.list.SidebarSections
+import dev.leash.personal.ui.list.SidebarSnapshot
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -113,7 +115,7 @@ internal sealed interface SidebarLine {
 }
 
 /**
- * The window's sidebar (ios Sidebar/MacSidebarView): Home, Team, Projects and Usage, what waits on the user, Active Threads, what is at work,
+ * The window's sidebar (ios Sidebar/MacSidebarView): Home, Team, Usage, Projects, what waits on the user, Active Threads, what is at work,
  * and every conversation under its folder (capped, with "show all" and a hover "+"). One row ([SidebarRow]) on one grid
  * ([SidebarMetrics]); a bar under the list says how the agents and the connection are. Up / Down walk the rows while the list has
  * focus.
@@ -157,31 +159,7 @@ internal fun DesktopSidebar(shell: DesktopShell, state: AppState, board: TeamBoa
     }
 
     val lines = remember(snap, openThreads, projectsBoard, threadsExpanded, expanded, searching, uncapped) {
-        buildList {
-            add(SidebarLine.Page(SidebarItem.Home))
-            add(SidebarLine.Page(SidebarItem.Team))
-            if (projectsBoard != null) {
-                add(SidebarLine.ProjectsPage)
-                projectsBoard.projects.forEach { add(SidebarLine.ProjectItem(it)) }
-            }
-            add(SidebarLine.Page(SidebarItem.Usage))
-            add(SidebarLine.Status)
-            if (snap.needsYou.isNotEmpty()) { add(SidebarLine.NeedsLabel); snap.needsYou.forEach { add(SidebarLine.Needs(it)) } }
-            if (openThreads.isNotEmpty()) {
-                add(SidebarLine.ThreadsLabel)
-                if (threadsExpanded) openThreads.forEach { add(SidebarLine.Thread(it)) }
-            }
-            if (snap.working.isNotEmpty()) { add(SidebarLine.WorkingLabel); snap.working.forEach { add(SidebarLine.Working(it)) } }
-            if (snap.folders.isNotEmpty() || snap.filterIsEmpty) add(SidebarLine.ConversationsLabel)
-            for (g in snap.folders) {
-                add(SidebarLine.Folder(g))
-                if (!SidebarSections.isExpanded(g.id, expanded, searching)) continue
-                val (shown, hidden) = SidebarSections.visibleItems(g, searching, uncapped)
-                shown.forEachIndexed { i, s -> add(SidebarLine.Child(g.id, s, last = hidden == 0 && i == shown.lastIndex)) }
-                if (hidden > 0) add(SidebarLine.ShowMore(g.id, g.items.size))
-            }
-            if (snap.filterIsEmpty) add(SidebarLine.EmptyFilter)
-        }
+        sidebarLines(snap, openThreads, projectsBoard, threadsExpanded, expanded, searching, uncapped)
     }
 
     val listState = rememberLazyListState()
@@ -335,6 +313,41 @@ internal class SidebarContext(
         shell.openOwner(id, fallbackSplitId = resolvedSplitSessionId)
         runCatching { focus.requestFocus() }
     }
+}
+
+/** Builds the ordered list of rows rendered by the sidebar's LazyColumn. */
+internal fun sidebarLines(
+    snap: SidebarSnapshot,
+    openThreads: List<TeamThread>,
+    projectsBoard: ProjectsBoard?,
+    threadsExpanded: Boolean,
+    expanded: Set<String>,
+    searching: Boolean,
+    uncapped: Set<String>,
+): List<SidebarLine> = buildList {
+    add(SidebarLine.Page(SidebarItem.Home))
+    add(SidebarLine.Page(SidebarItem.Team))
+    add(SidebarLine.Page(SidebarItem.Usage))
+    if (projectsBoard != null) {
+        add(SidebarLine.ProjectsPage)
+        projectsBoard.projects.forEach { add(SidebarLine.ProjectItem(it)) }
+    }
+    add(SidebarLine.Status)
+    if (snap.needsYou.isNotEmpty()) { add(SidebarLine.NeedsLabel); snap.needsYou.forEach { add(SidebarLine.Needs(it)) } }
+    if (openThreads.isNotEmpty()) {
+        add(SidebarLine.ThreadsLabel)
+        if (threadsExpanded) openThreads.forEach { add(SidebarLine.Thread(it)) }
+    }
+    if (snap.working.isNotEmpty()) { add(SidebarLine.WorkingLabel); snap.working.forEach { add(SidebarLine.Working(it)) } }
+    if (snap.folders.isNotEmpty() || snap.filterIsEmpty) add(SidebarLine.ConversationsLabel)
+    for (g in snap.folders) {
+        add(SidebarLine.Folder(g))
+        if (!SidebarSections.isExpanded(g.id, expanded, searching)) continue
+        val (shown, hidden) = SidebarSections.visibleItems(g, searching, uncapped)
+        shown.forEachIndexed { i, s -> add(SidebarLine.Child(g.id, s, last = hidden == 0 && i == shown.lastIndex)) }
+        if (hidden > 0) add(SidebarLine.ShowMore(g.id, g.items.size))
+    }
+    if (snap.filterIsEmpty) add(SidebarLine.EmptyFilter)
 }
 
 /** The navigation's selection that a row stands for (null: Home). */
