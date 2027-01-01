@@ -27,16 +27,43 @@ data class WorkspacePick(val id: String?, val peer: WorkspacePeerSummary?, val o
         )
     }
 
-    /** The computers to offer: the ones online and, while it is away, the chosen one. */
-    fun choices(peers: List<WorkspacePeerSummary>): List<WorkspacePeerSummary> =
-        peers.filter { it.online || it.peerId == id } + listOfNotNull(peer?.takeIf { p -> peers.none { it.peerId == p.peerId } })
+    /** The computers to offer: the ones online and, while it is away, the chosen one (excluding [omitPeerId]). */
+    fun choices(peers: List<WorkspacePeerSummary>, omitPeerId: String? = null): List<WorkspacePeerSummary> {
+        val visible = if (omitPeerId == null) peers else peers.filterNot { it.peerId == omitPeerId }
+        return visible.filter { it.online || it.peerId == id } +
+            listOfNotNull(peer?.takeIf { p -> p.peerId != omitPeerId && visible.none { it.peerId == p.peerId } })
+    }
 
     companion object {
-        /** [last] is what was known of the chosen computer before: one that left is no longer among [peers]. */
-        fun of(id: String?, peers: List<WorkspacePeerSummary>, last: WorkspacePeerSummary?): WorkspacePick {
-            if (id == null) return WorkspacePick(null, null, online = true)
-            val peer = peers.firstOrNull { it.peerId == id } ?: last?.takeIf { it.peerId == id }?.copy(online = false)
-            return WorkspacePick(id, peer, online = peer?.online == true)
+        /**
+         * The initial peer selection when a New Conversation or New Project sheet opens: this computer's peer when
+         * enabled and online, unless the connected bridge already runs natively on this computer ([bridgeIsThisComputer]).
+         */
+        fun initialPeerId(
+            localEnabled: Boolean,
+            localPeerId: String,
+            peers: List<WorkspacePeerSummary>,
+            bridgeIsThisComputer: Boolean,
+        ): String? =
+            if (!bridgeIsThisComputer && localEnabled && peers.any { it.online && it.peerId == localPeerId }) localPeerId else null
+
+        /**
+         * [last] is what was known of the chosen computer before: one that left is no longer among [peers]. When
+         * [omitPeerId] is set (the bridge already runs natively on that computer), that peer is excluded and any
+         * selection of it falls back to `null` (the bridge's computer).
+         */
+        fun of(
+            id: String?,
+            peers: List<WorkspacePeerSummary>,
+            last: WorkspacePeerSummary?,
+            omitPeerId: String? = null,
+        ): WorkspacePick {
+            val effectiveId = id?.takeUnless { it == omitPeerId }
+            if (effectiveId == null) return WorkspacePick(null, null, online = true)
+            val visible = if (omitPeerId == null) peers else peers.filterNot { it.peerId == omitPeerId }
+            val fallback = last?.takeUnless { it.peerId == omitPeerId }
+            val peer = visible.firstOrNull { it.peerId == effectiveId } ?: fallback?.takeIf { it.peerId == effectiveId }?.copy(online = false)
+            return WorkspacePick(effectiveId, peer, online = peer?.online == true)
         }
     }
 }
