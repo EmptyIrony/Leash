@@ -8,6 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -65,7 +66,9 @@ class MozillaTranslationBackendTest {
 
     @Test fun aTranslationGivenUpStops() = runBlocking {
         val ended = CopyOnWriteArrayList<Throwable>()
+        val started = CompletableDeferred<Unit>()
         val endless: LineTranslator = { _, checkpoint ->
+            started.complete(Unit)
             try {
                 while (true) {
                     checkpoint()
@@ -79,8 +82,8 @@ class MozillaTranslationBackendTest {
         }
         val backend = MozillaTranslationBackend(TranslationPackStore(nowhere), idle = 1.minutes, load = { _, _ -> endless })
         val job = launch(Dispatchers.Default) { backend.translate("endless", "zh") }
-        delay(100)
-        withTimeout(5_000) { job.cancelAndJoin() }
+        withTimeout(60_000) { started.await() } // its thread has the lowest priority: on a busy computer it comes late
+        withTimeout(60_000) { job.cancelAndJoin() }
         backend.isLoaded() // waits for the worker
         assertEquals(1, ended.size)
         backend.close()
