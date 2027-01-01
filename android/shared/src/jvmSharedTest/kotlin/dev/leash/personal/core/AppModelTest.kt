@@ -38,7 +38,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -723,6 +725,60 @@ class AppModelTest {
         assertFalse(st.attached)
         assertNull(r.model.visibleSessionId)
         assertEquals("a", r.link.callsOf("bridge/detach").single()["sessionId"].string)
+    }
+
+    /** Opens a conversation like the chat view, and leaves it again. */
+    private suspend fun TestScope.visit(r: Rig, id: String): ChatStore {
+        val st = r.model.store(id)
+        if (!st.attached) r.model.attach(st)
+        r.model.watch(st)
+        r.model.unwatch(st)
+        advanceTimeBy(700); runCurrent()
+        return st
+    }
+
+    private fun leavingRig(scope: TestScope) = Rig(scope).also { r ->
+        r.link.on("bridge/attach") { attachResult() }
+        r.link.on("bridge/detach") { jsonObj("ok" to true) }
+    }
+
+    @Test fun onlyTheConversationsLeftLastKeepTheirTranscripts() = runTest {
+        val r = leavingRig(this)
+        connect(r)
+        val kept = AppModel.KEPT_TRANSCRIPTS
+        val visited = (0..<kept * 3).associate { "s$it" to visit(r, "s$it") }
+        assertEquals(kept, r.model.stores.size)
+        assertEquals((kept * 2..<kept * 3).map { "s$it" }.toSet(), r.model.stores.keys)
+        // going back to one of them is instant and makes it the latest
+        val first = "s${kept * 2}"
+        assertSame(visited[first], visit(r, first))
+        visit(r, "new")
+        assertSame(visited[first], r.model.existingStore(first))
+        assertNull(r.model.existingStore("s${kept * 2 + 1}"))
+        // an older one starts afresh and is loaded again
+        val again = visit(r, "s0")
+        assertNotSame(visited["s0"], again)
+        assertEquals(0, r.link.callsOf("bridge/attach").last { it["sessionId"].string == "s0" }["sinceSeq"].int)
+    }
+
+    @Test fun aConversationInUseKeepsItsTranscript() = runTest {
+        val r = leavingRig(this)
+        connect(r)
+        val open = r.model.store("open")
+        r.model.attach(open)
+        r.model.watch(open)
+        val asked = visit(r, "asked").also { it.sideQuestions = listOf(SideQuestion(question = "why?")) }
+        val lane = r.model.store("lane")   // a lane of a race: attached without a view
+        r.model.attach(lane)
+        repeat(AppModel.KEPT_TRANSCRIPTS * 2) { visit(r, "s$it") }
+        assertSame(open, r.model.existingStore("open"))
+        assertSame(asked, r.model.existingStore("asked"))
+        assertSame(lane, r.model.existingStore("lane"))
+        r.model.detach(lane)
+        asked.sideQuestions = emptyList()
+        repeat(AppModel.KEPT_TRANSCRIPTS) { visit(r, "t$it") }
+        assertNull(r.model.existingStore("lane"))
+        assertNull(r.model.existingStore("asked"))
     }
 
     @Test fun theBootOfTheBridgeReachesTheLink() = runTest {
