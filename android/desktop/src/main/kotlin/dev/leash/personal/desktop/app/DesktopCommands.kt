@@ -169,16 +169,22 @@ fun DesktopShell.runShortcut(e: KeyEvent): Boolean {
     if (e.type != KeyEventType.KeyDown || e.isMetaPressed) return false
     if (leavesReport(e)) return true
     val cmd = ShellCommand.forShortcut(e.key, e.isCtrlPressed, e.isShiftPressed, e.isAltPressed) ?: return false
+    if (cmd == ShellCommand.Back && closeOverProject()) return true
     if (cmd == ShellCommand.Back && !canGoBack || cmd == ShellCommand.Forward && !navigation.canGoForward) return false
     run(cmd)
     return true
 }
 
-/** Esc and Alt+Left leave the report that is open, unless a file is shown over it: then the key is the file's. */
+/**
+ * Alt+Left closes what lies over a project, the topmost alone. Esc leaves its report, unless a file is shown over it: then the
+ * key is the file's, as it is a sheet's.
+ */
 internal fun DesktopShell.leavesReport(e: KeyEvent): Boolean {
     if (e.type != KeyEventType.KeyDown || e.isCtrlPressed || e.isShiftPressed || e.isMetaPressed) return false
-    if (if (e.isAltPressed) e.key != Key.DirectionLeft else e.key != Key.Escape) return false
-    return !fileOverProject && leaveReport()
+    return when {
+        e.isAltPressed -> e.key == Key.DirectionLeft && closeOverProject()
+        else -> e.key == Key.Escape && !fileOverProject && leaveReport()
+    }
 }
 
 /**

@@ -150,6 +150,33 @@ class ProjectReportPageTest {
         assertEquals(id, drafts.openReportId)
     }
 
+    /** A file over the report, and under that the hand-over sheet over a task: each key closes one of them. */
+    @Test fun onlyTheTopmostIsClosed() = window {
+        val task = shell.model.state.value.projectsBoard!!.projects.first { it.id == "p1" }.tasks.first().id
+        for ((name, key) in listOf(
+            "Esc" to KeyEvent(Key.Escape, KeyEventType.KeyDown),
+            "Alt+Left" to KeyEvent(Key.DirectionLeft, KeyEventType.KeyDown, isAltPressed = true),
+            "Ctrl+[" to KeyEvent(Key.LeftBracket, KeyEventType.KeyDown, isCtrlPressed = true),
+        )) {
+            // what the content does not take the window hears
+            suspend fun press() { if (!scene.sendKeyEvent(key)) shell.runShortcut(key); frames() }
+            fun open() = listOf(drafts.file != null, drafts.openReportId != null, drafts.handoff != null, drafts.openTaskId != null)
+            drafts.openTask(task)
+            drafts.handoff = ProjectHandoffDraft(task)
+            drafts.openReportId = id
+            frames()
+            drafts.file = ProjectFile("docs/spec.pdf", "claude", null)
+            frames()
+            press()
+            assertEquals("$name: the file", listOf(false, true, true, true), open())
+            press()
+            assertEquals("$name: the report", listOf(false, false, true, true), open())
+            press()
+            assertEquals("$name: the sheet", listOf(false, false, false, true), open())
+            assertEquals(name, "p1", projectShown)
+        }
+    }
+
     @Test fun theShareMenuComesOnWithTheReport() {
         val hold = CompletableDeferred<Unit>()
         window {

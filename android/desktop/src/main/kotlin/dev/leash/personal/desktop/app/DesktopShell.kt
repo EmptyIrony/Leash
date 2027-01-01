@@ -71,7 +71,20 @@ class DesktopShell(
     val canGoBack: Boolean get() = openReport != null || navigation.canGoBack
 
     fun goBack() {
-        if (!leaveReport()) navigation.goBack()
+        if (!closeOverProject()) navigation.goBack()
+    }
+
+    /** Closes what lies over the project on screen, the topmost alone; false when nothing does. */
+    internal fun closeOverProject(): Boolean {
+        val drafts = projectShown ?: return false
+        when {
+            drafts.file != null -> drafts.file = null
+            drafts.openReportId != null -> drafts.openReportId = null
+            // a hand-over that is on its way keeps its sheet
+            drafts.handoff != null -> if (drafts.handoff?.busy != true) drafts.handoff = null
+            else -> return false
+        }
+        return true
     }
 
     /** What was attached to the reply to a task goes with the task. */
