@@ -316,7 +316,8 @@ class MarkdownSoftEdgeRenderTest {
             }
         }
         return try {
-            Bitmap.makeFromImage(scene.render(0L))
+            scene.render(0L)
+            Bitmap.makeFromImage(scene.render(16_666_667L))
         } finally {
             scene.close()
         }

@@ -176,6 +176,7 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -516,8 +517,14 @@ private fun ProjectTaskHeader(
                     add(agentLabel(task.agent))
                     add(stringResource(Res.string.proj_started_at, projectRelativeAgeText(task.createdAt, nowMs)))
                     if (activeSec >= 1.0) add(stringResource(Res.string.proj_active_time, projectActiveDurationText(activeSec)))
-                    if (task.stats.turns > 0L) add(stringResource(Res.string.proj_turns_count, task.stats.turns.toInt()))
-                    if (task.stats.tools > 0L) add(stringResource(Res.string.proj_tools_count, task.stats.tools.toInt()))
+                    if (task.stats.turns > 0L) {
+                        val n = task.stats.turns.toInt()
+                        add(pluralStringResource(Res.plurals.proj_turns_count, n, n))
+                    }
+                    if (task.stats.tools > 0L) {
+                        val n = task.stats.tools.toInt()
+                        add(pluralStringResource(Res.plurals.proj_tools_count, n, n))
+                    }
                 }
                 DotSeparatedMetaFlow(parts = parts)
             }
@@ -1128,7 +1135,8 @@ private fun ProjectRecordRow(
             }
             entry.work?.let { work ->
                 val dur = projectActiveDurationText(work.ms / 1000.0)
-                val tools = stringResource(Res.string.proj_tools_count, work.tools.toInt())
+                val n = work.tools.toInt()
+                val tools = pluralStringResource(Res.plurals.proj_tools_count, n, n)
                 Text("$dur · $tools", style = DeskType.stats, color = c.textTertiary)
             }
         }

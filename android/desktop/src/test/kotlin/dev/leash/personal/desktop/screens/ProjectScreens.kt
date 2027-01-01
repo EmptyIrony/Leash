@@ -86,7 +86,7 @@ internal object ProjectScreens {
             summary = null,
             isolation = ProjectIsolation.Worktree,
             worktree = ProjectWorktree(
-                path = "C:\\Users\\JerryZhou\\.leash\\worktrees\\0c5c68b6\\f91210",
+                path = "C:\\Users\\me\\.leash\\worktrees\\0c5c68b6\\f91210",
                 branch = "leash/cc-remote-claude",
                 base = "main",
                 state = ProjectWorktreeState.Active,
@@ -167,7 +167,7 @@ internal object ProjectScreens {
             summary = "### Part A — Desktop pane parity\nPorted `MacProjectPane`, flat hairline task rows, hero dispatch graph, and `ProjectNoteRow`.",
             isolation = ProjectIsolation.Worktree,
             worktree = ProjectWorktree(
-                path = "C:\\Users\\JerryZhou\\.leash\\worktrees\\0c5c68b6\\ee99ef",
+                path = "C:\\Users\\me\\.leash\\worktrees\\0c5c68b6\\ee99ef",
                 branch = "leash/desktop-project-pane",
                 base = "main",
                 state = ProjectWorktreeState.Active,
@@ -239,7 +239,7 @@ internal object ProjectScreens {
             name = "LeashWindows",
             tint = ProjectTint.Indigo,
             agent = "claude",
-            cwd = "C:\\Users\\JerryZhou\\workspace\\Leash",
+            cwd = "C:\\Users\\me\\workspace\\Leash",
             workspace = null,
             coordinator = ProjectCoordinator(
                 sessionId = "coord-demo",

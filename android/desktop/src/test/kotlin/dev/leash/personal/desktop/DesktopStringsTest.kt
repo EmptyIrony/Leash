@@ -1,7 +1,15 @@
 package dev.leash.personal.desktop
 
+import dev.leash.personal.desktop.res.Res
+import dev.leash.personal.desktop.res.proj_coord_requests_waiting
+import dev.leash.personal.desktop.res.proj_files_count
+import dev.leash.personal.desktop.res.proj_tools_count
+import dev.leash.personal.desktop.res.proj_turns_count
 import java.io.File
+import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getPluralString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +50,29 @@ class DesktopStringsTest {
             format.findAll(text).forEach { assertTrue("$where: only %N\$s / %N\$d are replaced, not ${it.value}", allowed.matches(it.value)) }
             assertTrue("$where: %% is a plain % in composeResources", "%%" !in text)
             assertTrue("$where: no Android escapes", "\\'" !in text && "\\\"" !in text)
+        }
+    }
+
+    @Test fun projectCountPluralsInEnglish() = runBlocking {
+        val saved = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            assertEquals("1 file", getPluralString(Res.plurals.proj_files_count, 1, 1))
+            assertEquals("2 files", getPluralString(Res.plurals.proj_files_count, 2, 2))
+            assertEquals("1 turn", getPluralString(Res.plurals.proj_turns_count, 1, 1))
+            assertEquals("2 turns", getPluralString(Res.plurals.proj_turns_count, 2, 2))
+            assertEquals("1 tool", getPluralString(Res.plurals.proj_tools_count, 1, 1))
+            assertEquals("2 tools", getPluralString(Res.plurals.proj_tools_count, 2, 2))
+            assertEquals(
+                "1 request is waiting in the coordinator’s conversation",
+                getPluralString(Res.plurals.proj_coord_requests_waiting, 1, 1),
+            )
+            assertEquals(
+                "2 requests are waiting in the coordinator’s conversation",
+                getPluralString(Res.plurals.proj_coord_requests_waiting, 2, 2),
+            )
+        } finally {
+            Locale.setDefault(saved)
         }
     }
 }

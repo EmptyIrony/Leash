@@ -130,6 +130,7 @@ import dev.leash.personal.ui.projects.isExceptional
 import dev.leash.personal.ui.projects.projectTaskListRows
 import dev.leash.personal.ui.projects.replyKey
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -873,7 +874,7 @@ private fun DesktopCoordinatorWaitCard(
                 )
             }
         } else {
-            Text(stringResource(Res.string.proj_coord_requests_waiting, pendingCount), style = DeskType.trayBody, color = c.textPrimary)
+            Text(pluralStringResource(Res.plurals.proj_coord_requests_waiting, pendingCount, pendingCount), style = DeskType.trayBody, color = c.textPrimary)
         }
         Text(projectWaitingSinceText(item.sinceMs, nowMs), style = DeskType.meta.tabular(), color = c.textSecondary)
         if (perm != null) {
