@@ -1,0 +1,43 @@
+<resources>
+    <string name="rep_title">Report</string>
+    <string name="rep_done">done</string>
+    <string name="rep_done_of">%1$d of %2$d tasks done</string>
+    <string name="rep_tone_good">Good</string>
+    <string name="rep_tone_attention">Needs attention</string>
+    <string name="rep_tone_bad">Bad</string>
+    <string name="rep_who_worked">Who Worked When</string>
+    <string name="rep_agents_at_work">Agents at Work</string>
+    <string name="rep_timeline">Task timeline</string>
+    <plurals name="rep_lanes_summary">
+        <item quantity="one">%1$d task · %2$s of agent time</item>
+        <item quantity="other">%1$d tasks · %2$s of agent time</item>
+    </plurals>
+    <string name="rep_at_work">%1$d at work</string>
+    <string name="rep_range">%1$s to %2$s</string>
+    <string name="rep_no_turns">No turns: %1$s</string>
+    <string name="rep_list_separator">, </string>
+    <string name="rep_changes">Changes</string>
+    <plurals name="rep_commits">
+        <item quantity="one">%1$d commit</item>
+        <item quantity="other">%1$d commits</item>
+    </plurals>
+    <string name="rep_lines">%1$d lines added, %2$d removed</string>
+    <string name="rep_checks">Checks</string>
+    <string name="rep_no_checks">No checks were run</string>
+    <string name="rep_checks_line">%1$d passed · %2$d failed</string>
+    <string name="rep_effort">Effort</string>
+    <string name="rep_turns">Turns</string>
+    <string name="rep_tools">Tools</string>
+    <string name="rep_active_time">Active time</string>
+    <string name="rep_written_by">Written by the coordinator (%1$s) · %2$s</string>
+    <string name="rep_not_opened">Not opened yet</string>
+    <string name="rep_empty_title">No Reports Yet</string>
+    <string name="rep_empty_body">The coordinator writes one when a batch of work is finished. You can also ask it for one.</string>
+    <string name="rep_share">Share</string>
+    <string name="rep_copy_image">Copy Image</string>
+    <string name="rep_copy_markdown">Copy as Markdown</string>
+    <string name="rep_save_image">Save Image…</string>
+    <string name="rep_image_saved">Image saved</string>
+    <string name="rep_copy_failed">Couldn’t copy the image</string>
+    <string name="rep_save_failed">Couldn’t save the image</string>
+</resources>

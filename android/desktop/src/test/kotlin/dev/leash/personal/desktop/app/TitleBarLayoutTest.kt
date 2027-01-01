@@ -7,7 +7,9 @@ import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
 import dev.leash.personal.desktop.SettingsWindowSize
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.projects.ReportSamples
 import dev.leash.personal.desktop.screens.ProjectFileScreens
+import dev.leash.personal.desktop.screens.ReportScreens
 import dev.leash.personal.desktop.settings.SettingsTab
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.util.Locale
@@ -98,6 +100,21 @@ class TitleBarLayoutTest {
             open(shell)
             shell.sidebarHidden = !sidebar
             regions(760, 560, scale) { DesktopRoot(shell) }.check("$name, $locale, $scale, sidebar $sidebar", (760 * scale).roundToInt(), 3)
+        }
+    }
+
+    @Test fun aReportsPageNeither() = run({ ReportScreens.demo(it) }) { shell ->
+        shell.model.start()
+        withTimeout(15_000) { shell.model.state.first { it.projectsBoard != null } }
+        shell.navigation.openProject("p1")
+        shell.projectDrafts("p1").openReportId = ReportSamples.full.head.id
+        shell.sidebarWidth = DesktopShell.SIDEBAR_MAX
+        for (locale in listOf(Locale.US, Locale.SIMPLIFIED_CHINESE)) for (scale in listOf(1f, 1.25f, 1.5f, 2f)) for (sidebar in listOf(true, false)) {
+            Locale.setDefault(locale)
+            shell.sidebarHidden = !sidebar
+            val regions = regions(760, 560, scale) { DesktopRoot(shell) }
+            regions.check("report, $locale, $scale, sidebar $sidebar", (760 * scale).roundToInt(), 3)
+            assertTrue("back and the share menu take their clicks", regions.controls.size >= 2)
         }
     }
 

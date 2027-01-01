@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -34,8 +33,6 @@ import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 
-private const val WIDTH = 1100
-private const val HEIGHT = 860
 // enough frames for the overlays' enter animations to settle
 private const val FRAMES = 40
 private const val FRAME_NANOS = 16_000_000L
@@ -43,7 +40,7 @@ private const val FRAME_NANOS = 16_000_000L
 private val locales = listOf("en" to Locale.US, "zh" to Locale.SIMPLIFIED_CHINESE)
 
 /**
- * `:desktop:renderScreens`: every [screens] entry off-screen at 1100x860, light and dark, en and zh, each on a fresh model
+ * `:desktop:renderScreens`: every [screens] entry off-screen (at 1100x860 unless it says otherwise), light and dark, en and zh, each on a fresh model
  * connected to the demo bridge. Args: the output directory, then an optional comma-separated list of screen names.
  */
 fun main(args: Array<String>) {
@@ -61,7 +58,7 @@ fun main(args: Array<String>) {
             Locale.setDefault(locale)
             for (dark in listOf(false, true)) {
                 val file = File(out, "${spec.name}-$tag-${if (dark) "dark" else "light"}.png")
-                file.writeBytes(renderPng(dark, spec.waitMs, spec.drag, spec.menuAt) { spec.content(shell) })
+                file.writeBytes(renderPng(dark, spec) { spec.content(shell) })
                 println("rendered ${file.absolutePath}")
             }
         }
@@ -94,10 +91,10 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
  * the middle of measuring ("performMeasureAndLayout called during measure layout") and the scene stops animating.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, menuAt: Offset?, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+private fun renderPng(dark: Boolean, spec: ScreenSpec, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
     val titleBar = TitleBar().apply { fused = true }
     val scene = ImageComposeScene(
-        width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
+        width = (spec.size.width * spec.scale).toInt(), height = (spec.size.height * spec.scale).toInt(), density = Density(spec.scale), coroutineContext = Dispatchers.Swing,
         // as in the app's window: no native title bar, the window's buttons in the top row
         content = { DesktopTheme(dark) { CompositionLocalProvider(LocalTitleBar provides titleBar) { content() } } },
     )
@@ -109,11 +106,11 @@ private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, 
             yield()   // the effects that frame dispatched
         }
         frames(FRAMES)
-        if (waitMs > 0) {
-            delay(waitMs)
+        if (spec.waitMs > 0) {
+            delay(spec.waitMs)
             frames(FRAMES)
         }
-        if (drag != null) {
+        spec.drag?.let { drag ->
             val down = PointerButtons(isPrimaryPressed = true)
             scene.sendPointerEvent(PointerEventType.Press, drag.first, buttons = down, button = PointerButton.Primary)
             scene.sendPointerEvent(PointerEventType.Move, (drag.first + drag.second) / 2f, buttons = down)
@@ -121,7 +118,7 @@ private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, 
             scene.sendPointerEvent(PointerEventType.Release, drag.second, button = PointerButton.Primary)
             frames(4)
         }
-        if (menuAt != null) {
+        spec.menuAt?.let { menuAt ->
             scene.sendPointerEvent(PointerEventType.Move, menuAt)
             scene.sendPointerEvent(PointerEventType.Press, menuAt, buttons = PointerButtons(isSecondaryPressed = true), button = PointerButton.Secondary)
             frames(2)

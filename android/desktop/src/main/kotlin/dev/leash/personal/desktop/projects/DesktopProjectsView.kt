@@ -118,8 +118,16 @@ fun DesktopProjectsView() {
 
     var editingProject by remember { mutableStateOf<Project?>(null) }
 
+    val drafts = projectId?.let { shell.projectDrafts(it) }
+    val reportId = drafts?.openReportId
+    val gone = board != null && selected == null
+    LaunchedEffect(drafts, gone) { if (gone) drafts?.openReportId = null }
+
     Box(Modifier.fillMaxSize()) {
-        if (selected != null) {
+        if (selected != null && drafts != null && reportId != null) {
+            // in the workspace's place: nothing under the page is drawn meanwhile
+            DesktopProjectReportPage(selected, reportId, drafts)
+        } else if (selected != null) {
             ProjectWorkspace(selected, onOpenSettings = { editingProject = selected })
         } else {
             ProjectsHome(onNew = { nav.showNewProject = true })

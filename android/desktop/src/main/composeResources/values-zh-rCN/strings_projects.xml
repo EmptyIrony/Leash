@@ -18,7 +18,6 @@
     <string name="proj_notes_empty">项目共享备忘录，大管家和每个新任务都会看到。</string>
     <string name="proj_notes_save">保存备忘录</string>
     <string name="proj_notes_saved">备忘录已保存</string>
-    <string name="proj_reports_empty">一轮任务完成后，大管家撰写的报告会显示在这里。</string>
     <string name="proj_coordinator_starting">正在启动大管家…</string>
     <string name="proj_coordinator_retry">重试</string>
     <string name="proj_status_working">工作中</string>

@@ -1,0 +1,41 @@
+<resources>
+    <string name="rep_title">报告</string>
+    <string name="rep_done">已完成</string>
+    <string name="rep_done_of">%2$d 个任务完成了 %1$d 个</string>
+    <string name="rep_tone_good">良好</string>
+    <string name="rep_tone_attention">需要留意</string>
+    <string name="rep_tone_bad">不佳</string>
+    <string name="rep_who_worked">谁在什么时候干活</string>
+    <string name="rep_agents_at_work">同时在干活的 agent</string>
+    <string name="rep_timeline">任务时间线</string>
+    <plurals name="rep_lanes_summary">
+        <item quantity="other">%1$d 个任务 · agent 共工作 %2$s</item>
+    </plurals>
+    <string name="rep_at_work">%1$d 个在干活</string>
+    <string name="rep_range">%1$s 到 %2$s</string>
+    <string name="rep_no_turns">没有运行过：%1$s</string>
+    <string name="rep_list_separator">、</string>
+    <string name="rep_changes">改动</string>
+    <plurals name="rep_commits">
+        <item quantity="other">%1$d 个 commit</item>
+    </plurals>
+    <string name="rep_lines">增加 %1$d 行，删除 %2$d 行</string>
+    <string name="rep_checks">检查</string>
+    <string name="rep_no_checks">没有跑检查</string>
+    <string name="rep_checks_line">%1$d 项通过 · %2$d 项未通过</string>
+    <string name="rep_effort">投入</string>
+    <string name="rep_turns">轮次</string>
+    <string name="rep_tools">工具调用</string>
+    <string name="rep_active_time">工作时长</string>
+    <string name="rep_written_by">由大管家（%1$s）撰写 · %2$s</string>
+    <string name="rep_not_opened">还没看过</string>
+    <string name="rep_empty_title">还没有报告</string>
+    <string name="rep_empty_body">一批活干完后大管家会写一份，你也可以直接让它写。</string>
+    <string name="rep_share">分享</string>
+    <string name="rep_copy_image">复制图片</string>
+    <string name="rep_copy_markdown">复制为 Markdown</string>
+    <string name="rep_save_image">保存图片…</string>
+    <string name="rep_image_saved">图片已保存</string>
+    <string name="rep_copy_failed">图片复制失败</string>
+    <string name="rep_save_failed">图片保存失败</string>
+</resources>

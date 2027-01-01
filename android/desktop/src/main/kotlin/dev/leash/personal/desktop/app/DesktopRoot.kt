@@ -40,6 +40,7 @@ import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.chat.DesktopChatHost
 import dev.leash.personal.desktop.overlays.DesktopQuickSwitcher
 import dev.leash.personal.desktop.res.Res
+import dev.leash.personal.desktop.res.proj_back_esc
 import dev.leash.personal.desktop.res.shell_back_help
 import dev.leash.personal.desktop.res.shell_forward_help
 import dev.leash.personal.desktop.res.shell_toggle_sidebar_help
@@ -225,8 +226,12 @@ private fun DetailToolbar(shell: DesktopShell) {
         if (shell.sidebarHidden) {
             ToolbarIconButton(Icons.AutoMirrored.Outlined.ViewSidebar, stringResource(Res.string.shell_toggle_sidebar_help)) { shell.run(ShellCommand.ToggleSidebar) }
         }
-        if ((nav.canGoBack || nav.canGoForward) && nav.selectedThreadId == null) {
-            ToolbarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(Res.string.shell_back_help), enabled = nav.canGoBack) { nav.goBack() }
+        val inReport = shell.openReport != null
+        if ((shell.canGoBack || nav.canGoForward) && nav.selectedThreadId == null) {
+            ToolbarIconButton(
+                Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                stringResource(if (inReport) Res.string.proj_back_esc else Res.string.shell_back_help), enabled = shell.canGoBack,
+            ) { shell.goBack() }
             ToolbarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(Res.string.shell_forward_help), enabled = nav.canGoForward) { nav.goForward() }
         }
     }

@@ -143,6 +143,17 @@ registered, so with Leash not running a click starts nothing. Starting it from t
   Settings, which says so, whenever its window gets the keyboard.
 - `get_Setting` fails with "element not found" until the app has shown its first toast: that means enabled.
 
+## Project reports
+
+`projects/DesktopProjectReport*.kt`, after the Mac's `ProjectReportPage`. What the charts draw (lanes, steps, ring arcs, the
+Markdown that is copied) is `ProjectReportLayout` in `:shared`, with tests.
+
+- `ProjectDrafts.openReportId` is the open report: the page stands in the workspace's place, and leaving it (Esc, Alt+Left,
+  the back button) shows the workspace as it was.
+- `ReportEntrance` plays once per report on this device (`SeenReports`, kept in the preferences). A press or a scroll ends
+  it, Reduce Motion skips it, and a page at rest asks for no frames (`ProjectReportPageTest`).
+- The picture that is copied or saved is drawn off screen by `reportPicture`, without the page's scroll or entrance.
+
 ## Phases
 
 ### Phase 1 (two agents in parallel)

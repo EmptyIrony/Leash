@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,6 +37,9 @@ class ScreenSpec(
     val drag: Pair<Offset, Offset>? = null,
     /** Where the right button is pressed before the picture is taken. */
     val menuAt: Offset? = null,
+    /** The window in dp, and how many pixels a dp is. */
+    val size: IntSize = IntSize(1100, 860),
+    val scale: Float = 1f,
     val content: @Composable (DesktopShell) -> Unit = { DesktopRoot(it) },
 )
 
@@ -143,6 +147,7 @@ val screens: List<ScreenSpec> = listOf(
     ScreenSpec("reply-attachments", prepare = { it.navigation.openProject("p1") }, shell = ProjectTaskScreens::shell, waitMs = 600) { ProjectTaskScreens.Reply(it) },
     // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
     ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
+) + ReportScreens.all + listOf(
     // the Quota sheet with a toast over it; last, as the toast outlives its screen
     ScreenSpec("sheet-toast", prepare = { shell ->
         shell.navigation.showQuota = true

@@ -10,29 +10,20 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -43,10 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,16 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.loadProjectContext
-import dev.leash.personal.core.loadProjectReport
 import dev.leash.personal.core.protocol.Project
-import dev.leash.personal.core.protocol.ProjectReport
 import dev.leash.personal.core.protocol.ProjectTask
 import dev.leash.personal.core.protocol.ProjectTaskStatus
 import dev.leash.personal.core.saveProjectContext
 import dev.leash.personal.core.setProjectTaskStatus
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.res.Res
-import dev.leash.personal.desktop.res.proj_close
 import dev.leash.personal.desktop.res.proj_marked_done_toast
 import dev.leash.personal.desktop.res.proj_notes_conflict
 import dev.leash.personal.desktop.res.proj_notes_empty
@@ -88,7 +73,6 @@ import dev.leash.personal.desktop.res.proj_remove_worktree_body
 import dev.leash.personal.desktop.res.proj_remove_worktree_title
 import dev.leash.personal.desktop.res.proj_remove_worktree_unmerged_body
 import dev.leash.personal.desktop.res.proj_remove_worktree_unmerged_title
-import dev.leash.personal.desktop.res.proj_reports_empty
 import dev.leash.personal.desktop.res.proj_tab_notes
 import dev.leash.personal.desktop.res.proj_tab_reports
 import dev.leash.personal.desktop.res.proj_tab_tasks
@@ -99,12 +83,9 @@ import dev.leash.personal.desktop.ui.Desk
 import dev.leash.personal.desktop.ui.DeskButton
 import dev.leash.personal.desktop.ui.DeskButtonStyle
 import dev.leash.personal.desktop.ui.DeskType
-import dev.leash.personal.desktop.ui.DesktopSheet
 import dev.leash.personal.desktop.ui.DesktopToasts
 import dev.leash.personal.desktop.ui.RollingCount
 import dev.leash.personal.desktop.ui.SheetBanner
-import dev.leash.personal.desktop.ui.SheetFooter
-import dev.leash.personal.desktop.ui.SheetHeader
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.desktopErrorText
 import dev.leash.personal.ui.design.ContinuousShape
@@ -117,7 +98,6 @@ import dev.leash.personal.ui.projects.neighbourId
 import dev.leash.personal.ui.projects.open
 import dev.leash.personal.ui.projects.projectTaskListRows
 import dev.leash.personal.ui.projects.projectWaitingItems
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -274,7 +254,7 @@ internal fun DesktopProjectPane(
                         }
                     }
                     ProjectSideTab.Notes -> ProjectNotesPane(project, drafts, onError = onError)
-                    ProjectSideTab.Reports -> ProjectReportsPane(project, drafts, onError = onError)
+                    ProjectSideTab.Reports -> ProjectReportsPane(project, drafts)
                 }
             }
         }
@@ -524,65 +504,6 @@ internal fun ProjectNotesPane(project: Project, drafts: ProjectDrafts, onError: 
                 enabled = !drafts.savingNotes && draft.canSave,
                 busy = drafts.savingNotes,
             )
-        }
-    }
-}
-
-@Composable
-internal fun ProjectReportsPane(project: Project, drafts: ProjectDrafts, onError: (String?) -> Unit) {
-    val shell = LocalDesktopShell.current
-    val scope = rememberCoroutineScope()
-    val c = Leash.colors
-    var openReport by remember { mutableStateOf<ProjectReport?>(null) }
-
-    if (project.reports.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-            Text(stringResource(Res.string.proj_reports_empty), style = DeskType.of(12.5f), color = c.textTertiary)
-        }
-    } else {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(project.reports, key = { it.id }) { head ->
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(c.bgRaised)
-                        .border(1.dp, c.hairline, RoundedCornerShape(10.dp))
-                        .deskHover(10.dp)
-                        .clickable {
-                            drafts.markReportSeen(head.id)
-                            scope.launch {
-                                runCatching { shell.model.loadProjectReport(project.id, head.id) }
-                                    .onSuccess { openReport = it }
-                                    .onFailure { if (it !is CancellationException) onError(desktopErrorText(it)) }
-                            }
-                        }
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(head.title, style = DeskType.of(13f, FontWeight.SemiBold), color = c.textPrimary)
-                    Text(head.headline, style = DeskType.of(12f), color = c.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-
-    val r = openReport
-    DesktopSheet(visible = r != null, onDismiss = { openReport = null }, maxWidth = 600.dp) {
-        if (r == null) return@DesktopSheet
-        SheetHeader(r.head.title, close = { openReport = null }, subtitle = r.head.headline)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 460.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(r.body, style = DeskType.of(13f), color = c.textPrimary)
-        }
-        SheetFooter(leading = {}) {
-            DeskButton(stringResource(Res.string.proj_close), { openReport = null }, style = DeskButtonStyle.Prominent)
         }
     }
 }
