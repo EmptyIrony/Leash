@@ -136,7 +136,7 @@ struct MarkdownView: View {
     /// immediately before a GFM table row, keeping at least the tail block mutable while streaming.
     private static func safeStreamSplitIndex(in text: String) -> String.Index? {
         guard text.utf8.count >= 600 else { return nil }
-        var inFence = false
+        var fence: CodeFence?
         var lineStart = text.startIndex
         var lastSafeSplit: String.Index? = nil
         var prevWasBlank = false
@@ -144,12 +144,12 @@ struct MarkdownView: View {
         while lineStart < text.endIndex {
             let lineEnd = text[lineStart...].firstIndex(of: "\n") ?? text.endIndex
             let line = text[lineStart..<lineEnd]
-            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-            if trimmed.hasPrefix("```") {
-                inFence.toggle()
+            let nextFence = CodeFence.after(line, open: fence)
+            if nextFence != fence {
+                fence = nextFence
                 prevWasBlank = false
-            } else if !inFence {
-                let isBlank = trimmed.isEmpty
+            } else if fence == nil {
+                let isBlank = line.allSatisfy { $0 == " " || $0 == "\t" }
                 if isBlank && !prevWasBlank {
                     // Only split if there is content after this newline and next line isn't starting a table separator
                     if lineEnd < text.endIndex {
@@ -268,8 +268,7 @@ struct MarkdownView: View {
     static func parseBlocksWithoutMentions(_ text: String, streaming: Bool = false) -> [Block] {
         var blocks: [Block] = []
         var para: [String] = []
-        var code: [String]? = nil
-        var lang = ""
+        var code: (fence: CodeFence, lines: [String])?
         func flush() { if !para.isEmpty { blocks.append(.paragraph(para.joined(separator: "\n"))); para = [] } }
         let lines = text.components(separatedBy: "\n")
         var i = 0
@@ -306,12 +305,12 @@ struct MarkdownView: View {
                 let next = i < lines.count ? lines[i].trimmingCharacters(in: .whitespaces) : nil
                 if i == lines.count || (i == lines.count - 1 && (next!.isEmpty || next!.hasPrefix("|"))) { break }
             }
-            if code != nil {
-                if trimmed.hasPrefix("```") { blocks.append(.code(code!.joined(separator: "\n"), lang: lang)); code = nil }
-                else { code!.append(line) }
+            if let open = code?.fence {
+                if open.isClosed(by: line) { blocks.append(.code(code!.lines.joined(separator: "\n"), lang: open.info)); code = nil }
+                else { code!.lines.append(line) }
                 continue
             }
-            if trimmed.hasPrefix("```") { flush(); code = []; lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces); continue }
+            if let fence = CodeFence(opening: line) { flush(); code = (fence, []); continue }
             if let pieces = MarkdownImages.pieces(line) {
                 for p in pieces {
                     switch p {
@@ -357,8 +356,8 @@ struct MarkdownView: View {
             para.append(line)
         }
         if let code {
-            if !streaming || MarkdownStreamSanitizer.shouldShowCodeBlock(lines: code, closed: false) {
-                blocks.append(.code(code.joined(separator: "\n"), lang: lang))
+            if !streaming || MarkdownStreamSanitizer.shouldShowCodeBlock(lines: code.lines, closed: false) {
+                blocks.append(.code(code.lines.joined(separator: "\n"), lang: code.fence.info))
             }
         }
         flush()

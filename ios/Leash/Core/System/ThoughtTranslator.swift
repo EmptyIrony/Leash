@@ -298,16 +298,17 @@ final class ThoughtTranslator {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         var out: [String] = []
         out.reserveCapacity(lines.count)
-        var inFence = false
+        var fence: CodeFence?
         for rawLine in lines {
             let line = String(rawLine)
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("```") {
-                inFence.toggle()
+            let nextFence = CodeFence.after(line, open: fence)
+            if nextFence != fence {
+                fence = nextFence
                 out.append(line)
                 continue
             }
-            if inFence || trimmed.isEmpty || !Self.needsEnglishToChinese(trimmed) {
+            if fence != nil || trimmed.isEmpty || !Self.needsEnglishToChinese(trimmed) {
                 out.append(line)
                 continue
             }
