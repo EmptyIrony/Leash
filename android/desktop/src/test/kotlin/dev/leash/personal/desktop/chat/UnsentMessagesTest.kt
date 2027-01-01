@@ -8,6 +8,7 @@ import dev.leash.personal.core.Settings
 import dev.leash.personal.core.array
 import dev.leash.personal.core.get
 import dev.leash.personal.core.string
+import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.screens.ProjectScreens
 import dev.leash.personal.desktop.soak.SoakBridge
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +31,7 @@ import org.junit.Test
 
 /** What is kept for a conversation that no pane shows, and until when. */
 class UnsentMessagesTest {
-    private class Bridge(private val soak: SoakBridge) : BridgeLink by soak {
+    private class Bridge(val soak: SoakBridge) : BridgeLink by soak {
         val deleted = mutableSetOf<String>()
         override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
             val r = soak.call(method, params, timeoutMs)
@@ -102,6 +103,21 @@ class UnsentMessagesTest {
         assertTrue(model.state.value.sessions.isEmpty())
         all.sessionsChanged()
         assertEquals(setOf("soak-1"), all.sessionIds)
+    }
+
+    @Test
+    fun anotherBridgesBoardTakesNoTeamThreadsMessage() = test { model, all, bridge ->
+        bridge.soak.teamThreads("one", "two")
+        all.teamBoardChanged()
+        for (id in listOf("one", "two")) model.setDraft("text", DesktopNavigation.threadTag(id))
+        model.setUseDemo(false)
+        all.teamBoardChanged()
+        assertEquals("no board", 2, model.state.value.drafts.size)
+        model.setConnection("other", 1, "token")
+        bridge.soak.teamThreads("three")
+        assertEquals("three", model.state.value.teamBoard?.threads?.single()?.id)
+        all.teamBoardChanged()
+        assertEquals("another bridge's", 2, model.state.value.drafts.size)
     }
 
     @Test

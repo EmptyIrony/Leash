@@ -16,6 +16,10 @@ import dev.leash.personal.core.BridgeError
 import dev.leash.personal.core.BridgeLink
 import dev.leash.personal.core.get
 import dev.leash.personal.core.InMemorySettingsStore
+import dev.leash.personal.core.protocol.BoardMember
+import dev.leash.personal.core.protocol.BoardSnapshot
+import dev.leash.personal.core.protocol.BoardThread
+import dev.leash.personal.core.protocol.toProtocolJson
 import dev.leash.personal.core.Settings
 import dev.leash.personal.core.string
 import dev.leash.personal.desktop.app.DesktopNavigation
@@ -27,12 +31,14 @@ import dev.leash.personal.desktop.screens.ProjectScreens
 import dev.leash.personal.desktop.soak.SoakBridge
 import dev.leash.personal.desktop.welcome.WelcomeEnvironment
 import dev.leash.personal.ui.res.remove_photo
+import dev.leash.personal.ui.res.team_choose_files
 import java.awt.image.BufferedImage
 import java.io.File
 import java.time.LocalDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +51,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
@@ -55,12 +62,32 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import dev.leash.personal.ui.res.Res as SharedRes
 
+/** The bridge's Team board has these threads now. */
+internal fun SoakBridge.teamThreads(vararg ids: String) {
+    val board = BoardSnapshot(
+        members = listOf(BoardMember("claude", "Claude Code", ready = true, remote = false, home = "/home/me", working = false)),
+        threads = ids.map {
+            BoardThread(
+                id = it, title = "Thread $it", createdAt = 1, updatedAt = 1, holder = "claude", usual = "claude", heldSince = 1, sessions = hashMapOf(),
+                participants = listOf("claude"), retired = emptyList(), step = "", entries = emptyList(), auto = 0, running = false, waiting = false,
+            )
+        },
+        done = emptyList(), doneToday = 0, schedules = emptyList(), autoLimit = 3, standing = hashMapOf(), updatedAt = 1,
+    )
+    onMessage!!(JsonObject(mapOf("op" to JsonPrimitive("team"), "board" to board.toProtocolJson())))
+}
+
 /** What is typed or attached and not sent stays with its conversation, wherever the user goes. In the whole window. */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class UnsentMessageTest {
     @get:Rule val folder = TemporaryFolder()
 
     private class Bridge(private val soak: SoakBridge) : BridgeLink by soak {
+        /** What team/send waits for. */
+        var teamSend: suspend () -> Unit = {}
+        var teamSends = 0
+        fun threads(vararg ids: String) = soak.teamThreads(*ids)
+
         var refuses = false
         var prompts = 0
         var startsNothing = false
@@ -69,6 +96,11 @@ class UnsentMessageTest {
             if (method == "session/prompt") {
                 prompts++
                 if (refuses) throw BridgeError(-32000, "agent is down")
+            }
+            if (method == "team/send") {
+                teamSends++
+                teamSend()
+                return JsonObject(emptyMap())
             }
             if (startsNothing && method == "session/new") throw BridgeError(-32000, "no room")
             val r = soak.call(method, params, timeoutMs)
@@ -132,6 +164,15 @@ class UnsentMessageTest {
             until { !shows(item) }   // an open menu takes the keys
             frames(20)
         }
+
+        /** The attach button of a Team thread; no menu. */
+        suspend fun chooseThreadFiles() {
+            val attach = getString(SharedRes.string.team_choose_files)
+            nodes().first { it.config.getOrNull(SemanticsActions.OnClick)?.label == attach }.config[SemanticsActions.OnClick].action!!()
+            frames(4)
+        }
+
+        suspend fun thread(id: String) = go(DesktopNavigation.threadTag(id))
 
         /** The names in the order they are shown in. */
         fun inOrder(vararg names: String) = names.sortedWith(compareBy({ start(it).y }, { start(it).x }))
@@ -399,6 +440,100 @@ class UnsentMessageTest {
             go(null)
             assertEquals("start this", typed())
         }
+    }
+
+    // the threads are named like a conversation and like the home page's message: each has its own all the same
+    @Test
+    fun eachTeamThreadKeepsItsMessage() = inWindow {
+        bridge.threads("soak-1", "home.composer")
+        open("soak-1")
+        type("for the conversation")
+        go(null)
+        type("for the home page")
+        thread("soak-1")
+        assertEquals("", typed())
+        type("for one")
+        openDialog = { listOf(text("b.txt"), text("a.txt")) }
+        chooseThreadFiles()
+        suspend fun one() {
+            thread("soak-1")
+            assertEquals("for one", typed())
+            assertEquals(listOf("b.txt", "a.txt"), inOrder("a.txt", "b.txt"))
+        }
+        one()
+        thread("home.composer")
+        assertEquals("", typed())
+        assertNull(place("a.txt"))
+        type("for two")
+        one()
+        go(DesktopNavigation.USAGE_TAG)
+        one()
+        thread("home.composer")
+        assertEquals("for two", typed())
+        type("")
+        one()
+        thread("home.composer")
+        assertEquals("", typed())
+        open("soak-1")
+        assertEquals("for the conversation", typed())
+        go(null)
+        assertEquals("for the home page", typed())
+    }
+
+    @Test
+    fun aTeamThreadsMessageGoesWhenItIsSentAlsoAfterTheThreadWasLeft() = inWindow {
+        bridge.threads("one", "two")
+        thread("one")
+        type("send me")
+        bridge.teamSend = { throw BridgeError(-32000, "no way") }
+        focus()
+        enter()
+        until { shows("no way") }
+        thread("two")
+        thread("one")
+        assertEquals("send me", typed())
+        val arrived = CompletableDeferred<Unit>()
+        bridge.teamSend = { arrived.await() }
+        focus()
+        enter()
+        until { bridge.teamSends == 2 }
+        thread("two")
+        thread("one")
+        focus()
+        enter()
+        assertEquals("on its way already", 2, bridge.teamSends)
+        thread("two")
+        arrived.complete(Unit)
+        frames(10)
+        thread("one")
+        assertEquals("", typed())
+        assertEquals(2, bridge.teamSends)
+        assertTrue(shell.model.state.value.drafts.isEmpty())
+    }
+
+    @Test
+    fun aDeletedTeamThreadTakesItsMessageAlong() = inWindow {
+        bridge.threads("one", "two", "three")
+        for (id in listOf("one", "two", "three")) {
+            thread(id)
+            type("for $id")
+            openDialog = { listOf(text("$id.txt")) }
+            chooseThreadFiles()
+            assertTrue(shows("$id.txt"))
+        }
+        // three is on screen
+        bridge.threads("two")
+        frames(20)
+        bridge.threads("one", "two", "three")
+        for (id in listOf("one", "three")) {
+            thread(id)
+            assertEquals("", typed())
+            assertNull(place("$id.txt"))
+        }
+        thread("two")
+        assertEquals("for two", typed())
+        assertTrue(shows("two.txt"))
+        assertEquals(1, shell.model.state.value.drafts.size)
     }
 
     @Test

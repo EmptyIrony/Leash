@@ -10,15 +10,22 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import dev.leash.personal.core.AppModel
+import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
-/** What is written but not sent in one conversation. Every pane that shows the conversation has the same one. */
+/**
+ * What is written but not sent in one conversation, on the home page ([HOME_MESSAGE]) or in a Team thread (its
+ * DesktopNavigation.threadTag, which no conversation is called). Every pane that shows the conversation has the same one.
+ */
 class UnsentMessage internal constructor(private val all: UnsentMessages, val sessionId: String, text: String) {
     var draft by mutableStateOf(TextFieldValue(text, TextRange(text.length)))
     var images by mutableStateOf<List<ByteArray>>(emptyList())
     var files by mutableStateOf<List<DeskAttachment>>(emptyList())
+
+    /** A Team thread's message is on its way; until it has arrived it is not sent again. */
+    var sending by mutableStateOf(false)
 
     /** The panes that show it now. */
     internal var panes = 0
@@ -67,6 +74,9 @@ internal const val HOME_MESSAGE = "home.composer"
 class UnsentMessages(private val model: AppModel) {
     private val kept = HashMap<String, UnsentMessage>()
 
+    /** The bridge, and the Team threads it had last. */
+    private var threads: Pair<String, Set<String>>? = null
+
     /** The conversations something is kept for. */
     internal val sessionIds: Set<String> get() = kept.keys
 
@@ -108,6 +118,27 @@ class UnsentMessages(private val model: AppModel) {
 
     /** The bridge's list changed: what is kept for a conversation that was deleted goes. */
     fun sessionsChanged() = kept.values.toList().forEach(::letGo)
+
+    /** The Team board changed: what was written in a thread that was deleted goes, its saved text too. Another bridge's board says nothing. */
+    fun teamBoardChanged() {
+        val state = model.state.value
+        val board = state.teamBoard ?: return
+        val now = (board.threads + board.done).mapTo(HashSet()) { it.id }
+        val before = threads
+        val bridge = if (state.useDemo) "" else state.host
+        threads = bridge to now
+        if (before == null || before.first != bridge) return
+        for (id in before.second - now) {
+            val key = DesktopNavigation.threadTag(id)
+            kept[key]?.let {
+                it.setText("")
+                it.images = emptyList()
+                it.files = emptyList()
+                letGo(it)
+            }
+            model.setDraft("", key)
+        }
+    }
 
     private fun letGo(m: UnsentMessage) {
         val gone = isGone(m)

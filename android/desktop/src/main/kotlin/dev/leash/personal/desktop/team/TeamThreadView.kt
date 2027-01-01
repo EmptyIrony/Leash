@@ -64,9 +64,13 @@ import dev.leash.personal.core.team.TEAM_NEEDS_FOLDER_CODE
 import dev.leash.personal.core.team.TeamBoard
 import dev.leash.personal.core.team.TeamMember
 import dev.leash.personal.core.team.TeamThread
+import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.DeskAttachment
 import dev.leash.personal.desktop.chat.DesktopChatHost
+import dev.leash.personal.desktop.chat.KeepUnsent
+import dev.leash.personal.desktop.chat.UnsentMessage
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.team_desk_back_help
 import dev.leash.personal.desktop.res.team_desk_chip_live_help
@@ -91,6 +95,7 @@ import dev.leash.personal.desktop.ui.DesktopToolbarItems
 import dev.leash.personal.desktop.ui.ToolbarIconButton
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.deskShadow
+import dev.leash.personal.desktop.welcome.LocalWelcomeEnvironment
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.components.LocalErrorText
 import dev.leash.personal.ui.design.ContinuousShape
@@ -129,8 +134,6 @@ import dev.leash.personal.ui.team.teamIsWriting
 import dev.leash.personal.ui.team.teamLiveAgent
 import dev.leash.personal.ui.team.teamThreadStatus
 import dev.leash.personal.ui.team.teamTimelineRows
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -138,15 +141,17 @@ import kotlinx.serialization.json.JsonElement
 import org.jetbrains.compose.resources.stringResource
 
 /** The composer and the hand-over it sets up (ios TeamThreadView's @State), kept apart so typing never recomposes the timeline. */
-private class TeamThreadComposer {
-    var draft by mutableStateOf("")
+private class TeamThreadComposer(val unsent: UnsentMessage) {
+    var draft: String
+        get() = unsent.draft.text
+        set(value) = unsent.setText(value)
     var handOverTarget by mutableStateOf<String?>(null)
     var handOverFolder by mutableStateOf("")
     var handOverNeedsFolder by mutableStateOf(false)
     var handOverBusy by mutableStateOf(false)
     var handOverError by mutableStateOf<String?>(null)
-    var files by mutableStateOf<List<PendingFile>>(emptyList())
-    var uploading by mutableStateOf(false)
+    val files: List<PendingFile> get() = unsent.files.mapNotNull { (it as? DeskAttachment.Upload)?.file }
+    val uploading: Boolean get() = unsent.sending && unsent.files.isNotEmpty()
     var composerError by mutableStateOf<String?>(null)
     /** Files already stored on an agent's computer ("agent|file id"): a hand-over retried after the folder question doesn't upload them again. */
     val uploaded = mutableMapOf<String, JsonElement>()
@@ -199,7 +204,8 @@ internal fun TeamThreadView(threadId: String) {
         }
         return
     }
-    val composer = remember(threadId) { TeamThreadComposer() }
+    val composer = remember(threadId) { TeamThreadComposer(shell.unsent.of(DesktopNavigation.threadTag(threadId))) }
+    KeepUnsent(composer.unsent)
     /** The participant whose live conversation shows in place of the timeline (null: the timeline). */
     var watching by remember(threadId) { mutableStateOf<String?>(null) }
     // the baton moved while watching the old holder: follow it
@@ -592,16 +598,20 @@ private fun ComposerCard(shell: DesktopShell, t: TeamThread, b: TeamBoard, compo
     val canSubmit = teamComposerCanSubmit(t, target, isHandOverMode, busy, folderMissing, composer.draft, composer.files.isNotEmpty())
     val tooLarge = stringResource(Res.string.team_desk_file_too_large, "%NAME%")
     val shape = ContinuousShape(DeskRadius.composer)
+    val env = LocalWelcomeEnvironment.current
 
     fun submit() {
-        if (!canSubmit) return
+        val unsent = composer.unsent
+        if (!canSubmit || unsent.sending) return
         val text = composer.draft.trim()
         val picked = composer.files
         val handing = teamComposerHandsOver(t, target, isHandOverMode)
         val folder = if (handing && composer.handOverNeedsFolder) composer.handOverFolder.trim() else null
         if (handing) { composer.handOverBusy = true; composer.handOverError = null }
-        composer.uploading = picked.isNotEmpty()
         composer.composerError = null
+        // it stays the thread's message until it is sent, also when the thread is left meanwhile
+        unsent.sending = true
+        shell.unsent.shown(unsent)
         shell.scope.launch {
             try {
                 val links = picked.map { f ->
@@ -616,7 +626,7 @@ private fun ComposerCard(shell: DesktopShell, t: TeamThread, b: TeamBoard, compo
                 }
                 if (composer.draft.trim() == text) composer.draft = ""
                 val ids = picked.mapTo(HashSet()) { it.id }
-                composer.files = composer.files.filterNot { it.id in ids }
+                unsent.files = unsent.files.filterNot { it.id in ids }
                 composer.uploaded.clear()
             } catch (e: CancellationException) {
                 throw e
@@ -626,17 +636,16 @@ private fun ComposerCard(shell: DesktopShell, t: TeamThread, b: TeamBoard, compo
                 else composer.composerError = errorText(e)
             } finally {
                 composer.handOverBusy = false
-                composer.uploading = false
+                unsent.sending = false
+                shell.unsent.left(unsent)
             }
         }
     }
 
     fun chooseFiles(title: String) {
-        val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD).apply { isMultipleMode = true }
-        dialog.isVisible = true
-        val picked = dialog.files.orEmpty().toList()
-        val (ok, big) = picked.partition { it.length() <= FileLimits.MAX_UPLOAD_BYTES }
-        composer.files = composer.files + ok.mapNotNull { f: File -> runCatching { PendingFile(f.name, f.readBytes()) }.getOrNull() }
+        val (ok, big) = env.pickFiles(title).partition { it.length() <= FileLimits.MAX_UPLOAD_BYTES }
+        val read = ok.mapNotNull { f: File -> runCatching { PendingFile(f.name, f.readBytes()) }.getOrNull() }
+        shell.unsent.attach(composer.unsent.sessionId, emptyList(), read.map { DeskAttachment.Upload(it) })
         if (big.isNotEmpty()) composer.composerError = big.joinToString("\n") { tooLarge.replace("%NAME%", it.name) }
     }
 
@@ -670,7 +679,7 @@ private fun ComposerCard(shell: DesktopShell, t: TeamThread, b: TeamBoard, compo
                                 Text(f.name, style = DeskType.of(12f), color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
                                 Box(
                                     Modifier.size(22.dp).pressable(enabled = !composer.uploading, scale = PressScale.Compact) {
-                                        composer.files = composer.files.filterNot { it.id == f.id }; composer.composerError = null
+                                        composer.unsent.files = composer.unsent.files.filterNot { it.id == f.id }; composer.composerError = null
                                     },
                                     contentAlignment = Alignment.Center,
                                 ) { Icon(LeashIcons.close, null, Modifier.size(11.dp), tint = c.textSecondary) }
