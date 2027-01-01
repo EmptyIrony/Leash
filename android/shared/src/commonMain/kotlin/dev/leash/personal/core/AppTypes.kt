@@ -341,4 +341,12 @@ data class AppState(
         sessions.firstOrNull { it.id == sid }?.displayTitle
             ?: projectsBoard?.projects?.firstOrNull { it.coordinator.sessionId == sid }?.name
     }
+    /** True when [sessionId] is the current coordinator conversation of an active project. */
+    fun isProjectCoordinator(sessionId: String): Boolean {
+        if (sessionId.isEmpty()) return false
+        projectsBoard?.let { board -> return board.projects.any { it.coordinator.sessionId == sessionId } }
+        return sessions.firstOrNull { it.id == sessionId }?.project?.let {
+            it.taskId == null && !it.earlier && !it.archived
+        } ?: false
+    }
 }

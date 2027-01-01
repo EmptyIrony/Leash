@@ -183,6 +183,7 @@
     <string name="confirm_turbo_title">Turn on Turbo?</string>
     <string name="confirm_bypass_text">Claude Code will run every command and edit in this conversation without asking you first.</string>
     <string name="confirm_turbo_text">Every command and edit the agent asks for in this conversation will be approved automatically on the computer running the bridge.</string>
+    <string name="confirm_project_tasks_follow">The project’s tasks follow, including those already running, except where you set a task’s mode yourself.</string>
     <string name="confirm_bypass_action">Bypass permissions — never ask</string>
     <string name="confirm_turbo_action">Turbo — approve everything</string>
     <string name="cancel">Cancel</string>

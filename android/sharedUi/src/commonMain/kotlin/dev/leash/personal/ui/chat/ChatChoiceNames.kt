@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import dev.leash.personal.ui.design.LeashIcons
 import org.jetbrains.compose.resources.stringResource
 import dev.leash.personal.ui.res.Res
+import dev.leash.personal.ui.res.confirm_bypass_text
+import dev.leash.personal.ui.res.confirm_project_tasks_follow
+import dev.leash.personal.ui.res.confirm_turbo_text
 import dev.leash.personal.ui.res.effort_default
 import dev.leash.personal.ui.res.effort_extra
 import dev.leash.personal.ui.res.effort_high
@@ -95,4 +98,11 @@ fun quotaChipLabel(window: String): String = when (window) {
     "daily" -> stringResource(Res.string.quota_chip_daily)
     "monthly" -> stringResource(Res.string.quota_chip_monthly)
     else -> window.replaceFirstChar { it.uppercase() }
+}
+
+/** Confirmation copy before switching to Bypass permissions or Turbo; a project coordinator's tasks follow. */
+@Composable
+fun approveAllConfirmMessage(bypass: Boolean, projectCoordinator: Boolean): String {
+    val base = stringResource(if (bypass) Res.string.confirm_bypass_text else Res.string.confirm_turbo_text)
+    return if (projectCoordinator) base + "\n\n" + stringResource(Res.string.confirm_project_tasks_follow) else base
 }

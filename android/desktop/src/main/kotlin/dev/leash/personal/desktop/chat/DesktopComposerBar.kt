@@ -54,6 +54,7 @@ import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.voice.DesktopVoiceButton
 import dev.leash.personal.ui.chat.DraftKind
 import dev.leash.personal.ui.chat.SecondOpinion
+import dev.leash.personal.ui.chat.approveAllConfirmMessage
 import dev.leash.personal.ui.chat.compactNumber
 import dev.leash.personal.ui.chat.effortName
 import dev.leash.personal.ui.chat.modeIcon
@@ -77,10 +78,8 @@ import dev.leash.personal.ui.res.ask_side_question
 import dev.leash.personal.ui.res.cancel
 import dev.leash.personal.ui.res.choose_files
 import dev.leash.personal.ui.res.confirm_bypass_action
-import dev.leash.personal.ui.res.confirm_bypass_text
 import dev.leash.personal.ui.res.confirm_bypass_title
 import dev.leash.personal.ui.res.confirm_turbo_action
-import dev.leash.personal.ui.res.confirm_turbo_text
 import dev.leash.personal.ui.res.confirm_turbo_title
 import dev.leash.personal.ui.res.mode
 import dev.leash.personal.ui.res.mode_turbo_all
@@ -298,7 +297,7 @@ private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, label: 
         LeashDialog(
             onDismiss = { confirm = null },
             title = stringResource(if (bypass) SharedRes.string.confirm_bypass_title else SharedRes.string.confirm_turbo_title),
-            message = stringResource(if (bypass) SharedRes.string.confirm_bypass_text else SharedRes.string.confirm_turbo_text),
+            message = approveAllConfirmMessage(bypass, state.isProjectCoordinator(store.sessionId)),
             confirmLabel = stringResource(if (bypass) SharedRes.string.confirm_bypass_action else SharedRes.string.confirm_turbo_action),
             onConfirm = { model.confirmApproveAll(mode); confirm = null; model.choose(mode, store) },
             dismissLabel = stringResource(SharedRes.string.cancel),

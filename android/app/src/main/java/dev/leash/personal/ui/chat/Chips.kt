@@ -40,10 +40,8 @@ import org.jetbrains.compose.resources.stringResource
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.cancel
 import dev.leash.personal.ui.res.confirm_bypass_action
-import dev.leash.personal.ui.res.confirm_bypass_text
 import dev.leash.personal.ui.res.confirm_bypass_title
 import dev.leash.personal.ui.res.confirm_turbo_action
-import dev.leash.personal.ui.res.confirm_turbo_text
 import dev.leash.personal.ui.res.confirm_turbo_title
 import dev.leash.personal.ui.res.context_usage
 import dev.leash.personal.ui.res.mode
@@ -135,7 +133,7 @@ fun ChipRow(
                 LeashDialog(
                     onDismiss = { confirm = null },
                     title = stringResource(if (bypass) Res.string.confirm_bypass_title else Res.string.confirm_turbo_title),
-                    message = stringResource(if (bypass) Res.string.confirm_bypass_text else Res.string.confirm_turbo_text),
+                    message = approveAllConfirmMessage(bypass, state.isProjectCoordinator(store.sessionId)),
                     confirmLabel = stringResource(if (bypass) Res.string.confirm_bypass_action else Res.string.confirm_turbo_action),
                     onConfirm = { model.confirmApproveAll(mode); confirm = null; model.choose(mode, store) },
                     dismissLabel = stringResource(Res.string.cancel),
