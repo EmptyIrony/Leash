@@ -100,12 +100,14 @@ impl Projects {
     fn follow(&self, pid: &str, tid: &str, up: bool) {
         let Some(turn) = self.lock().task_mut(pid, tid).map(|t| t.follow_turn.clone()) else { return };
         let _turn = turn.lock().unwrap();
-        for _ in 0..2 {
+        let (mut tried, mut again) = (None, true);
+        loop {
             let job = {
                 let st = self.lock();
                 st.project(pid).and_then(|p| self.job(p, p.task(tid)?, up))
             };
             let Some((h, sid, on, before)) = job else { return };
+            if tried == Some(on) { return; }
             let r = h.follow_approve_all(&sid, on, before.as_deref());
             let failed = r.is_err();
             let mut st = self.lock();
@@ -118,8 +120,10 @@ impl Projects {
             }
             self.note(tid, &mut t.follow, on, r);
             self.save_soon(&mut st);
+            // once more around: a switch in the meantime did not find it out of line, as what we did was not noted yet
+            tried = Some(on);
             // off is worth another try
-            if !failed || on { return; }
+            if failed && !on && std::mem::take(&mut again) { tried = None; }
         }
     }
 

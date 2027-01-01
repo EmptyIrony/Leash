@@ -38,6 +38,8 @@ impl T {
         self.call("taskHandoff", q).unwrap();
         self.wait("handed on", || Some(self.task(pid, tid)).filter(|x| x.agent == to && x.handoff.is_none() && x.status == ReadyForReview)).session_id.unwrap()
     }
+    /// What the bridge has noted: the task is on approve-all through it, or not.
+    fn followed(&self, pid: &str, tid: &str, on: bool) { self.wait(&format!("follow.on {}", on), || (self.p.lock().task_mut(pid, tid).unwrap().follow.on == on).then_some(())); }
     fn logged(&self, what: &str) { self.wait(what, || self.said.lock().unwrap().iter().any(|l| l.contains(what)).then_some(())); }
     /// What a switch sets off has had the time to happen.
     fn settle(&self) { rt::sleep_ms(250); }
@@ -261,7 +263,32 @@ fn plan_beats_approve_all_in_a_task_and_is_no_way_to_keep_it() {
     // its agent goes back to where it was before the plan: that is over by now
     reply("mock: setmode:bypassPermissions say three");
     t.in_mode(&t.claude, &s, "default");
-    assert!(!t.p.lock().task_mut(&pid, &x).unwrap().follow.on);
+    // the agent tells its mode before it answers the call, and only the answer is noted
+    t.followed(&pid, &x, false);
+    t.done();
+}
+
+#[test]
+fn a_switch_while_the_last_one_is_under_way_is_not_missed() {
+    // the agent is in the mode at once and answers later
+    let t = with_modes(&[("claude", "MOCK_SLOW_MODE", "1")]);
+    let pid = t.create(Value::object());
+    let c = t.coordinator(&pid);
+    let x = t.spawn(&pid, "Task", "mock: say hi", Value::object());
+    t.until(&pid, &x, ReadyForReview);
+    let s = t.sid(&pid, &x);
+    t.choose(&t.claude, &c, ALL);
+    t.in_mode(&t.claude, &s, ALL);
+    t.choose(&t.claude, &c, "default");
+    t.in_mode(&t.claude, &s, "default");
+    t.choose(&t.claude, &c, ALL);
+    t.in_mode(&t.claude, &s, ALL);
+    t.followed(&pid, &x, true);
+    assert_eq!(mode(&t.claude, &s), ALL);
+    t.choose(&t.claude, &c, "default");
+    t.in_mode(&t.claude, &s, "default");
+    t.followed(&pid, &x, false);
+    assert_eq!(mode(&t.claude, &s), "default");
     t.done();
 }
 
@@ -347,14 +374,22 @@ fn a_task_that_cannot_switch_holds_up_no_other() {
 
 #[test]
 fn an_undone_coordinator_hands_it_on_a_fresh_one_ends_it_and_an_archived_project_waits() {
-    let t = with_modes(&[]);
+    // one that can go back: to a later message in a fork, to the first in a new conversation
+    let t = with_modes(&[("claude", "MOCK_AIR_FORK", "1")]);
     let pid = t.create(Value::object());
     let old = t.coordinator(&pid);
     t.says(&t.claude, &old, "hello");
+    t.says(&t.claude, &old, "again");
     t.choose(&t.claude, &old, ALL);
-    t.claude.handle_call(Some(&t.phone), "bridge/undo", obj! { "sessionId" => old.as_str(), "userIndex" => 0, "revertFiles" => false }).unwrap();
-    let c = t.coordinator(&pid);
-    assert!(c != old && mode(&t.claude, &c) == ALL);
+    let undo = |from: &str, index: u64, how: &str| {
+        let r = t.claude.handle_call(Some(&t.phone), "bridge/undo", obj! { "sessionId" => from, "userIndex" => index, "revertFiles" => false }).unwrap();
+        let to = t.coordinator(&pid);
+        assert_eq!((r.get("mode").as_str(), r.get("newSessionId").as_str()), (Some(how), Some(to.as_str())));
+        assert!(to != from && mode(&t.claude, &to) == ALL && t.p.lock().project(&pid).unwrap().coordinator.approve_all);
+        to
+    };
+    let forked = undo(&old, 1, "fork");
+    let c = undo(&forked, 0, "newSession");
     let x = t.spawn(&pid, "Task", "mock: edit", Value::object());
     let s = t.until(&pid, &x, ReadyForReview).session_id.unwrap();
     assert_eq!(mode(&t.claude, &s), ALL);

@@ -15,6 +15,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // "no-auto" (no "auto" choice), or "plan" (starts in "plan"). In "auto" mode, plain edits run without asking.
 // "claude" and "codex": the modes those have; in Bypass permissions and Full access edits run without asking too.
 // MOCK_KEEP_MODE=1: a loaded conversation is in the mode it was left in. MOCK_REFUSE_MODE: an id it does not switch to.
+// MOCK_SLOW_MODE=1: it answers session/set_config_option a while after it has switched, and has said so.
 // "setmode:<id>" in a prompt: the agent goes to that mode by itself.
 const MOCK_MODES = process.env.MOCK_MODES || '';
 // MOCK_ORCHESTRATOR: "1" starts sessions on an agy-like Orchestrator model (with no thought_level option) and restores
@@ -254,6 +255,7 @@ async function handle(m) {
         const opts = configOptions(s?.model, p.value);
         update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.value });
         update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts });
+        if (process.env.MOCK_SLOW_MODE === '1') await sleep(300);
         return r({ configOptions: opts });
       }
       if (s && p.configId === 'model') s.model = p.value;
@@ -359,7 +361,8 @@ async function prompt(m, p, r) {
         sObj.mode = goes;
         update(sid, { sessionUpdate: 'current_mode_update', currentModeId: goes });
       }
-      if (text.includes('edit')) {
+      // not in an "ext:" prompt: there it is in the tool's arguments
+      if (text.includes('edit') && !text.startsWith('ext:')) {
         update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit README.md', kind: 'edit', status: 'pending', locations: [{ path: '/tmp/proj/README.md' }], content: [{ type: 'diff', path: '/tmp/proj/README.md', oldText: 'a\nb\n', newText: 'a\nc\n' }] });
         const autoOk = (sessions.get(sid)?.mode === 'auto' && !text.includes('risky')) || RUNS_ALL.includes(sessions.get(sid)?.mode);
         let ok = true;
