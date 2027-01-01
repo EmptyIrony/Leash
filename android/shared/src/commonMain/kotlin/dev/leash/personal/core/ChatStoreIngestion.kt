@@ -235,7 +235,7 @@ internal fun ChatStore.applyUpdate(u: JsonElement, live: Boolean = false, seq: I
             true
         }
         "config_option_update" -> { setConfigOptions(u["configOptions"]); false }
-        "current_mode_update" -> { currentMode = u["currentModeId"].string; false }
+        "current_mode_update" -> { modeChanged(u["currentModeId"].string); false }
         "session_info_update" -> { u["title"].string?.let { title = it }; false }
         "available_commands_update" -> { setCommands(u["availableCommands"]); false }
         "prompt_suggestions_update" -> { setPromptSuggestions(u["suggestions"]); false }

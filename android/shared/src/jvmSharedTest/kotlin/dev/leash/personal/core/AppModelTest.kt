@@ -1118,6 +1118,22 @@ class AppModelTest {
         assertTrue(AppModel.approvesAll("bypassPermissions"))
     }
 
+    @Test fun aChoiceTheBridgeDidNotTakeIsNotShown() = runTest {
+        val r = Rig(this)
+        connect(r)
+        val st = r.model.store("a")
+        st.agent = "agy"
+        st.setConfigOptions(parseJson("""[{"id":"mode","category":"mode","name":"Mode","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}]"""))
+        r.link.on("session/set_config_option") { throw BridgeError(-32603, "no") }
+        r.link.on("bridge/setAutoApprove") { throw BridgeError(-32603, "no") }
+        r.model.choose("turbo", st)
+        assertTrue(st.autoApprove)
+        runCurrent()
+        assertFalse(st.autoApprove)
+        assertEquals("default", st.modeOption!!.current.string)
+        assertTrue(st.composerError != null)
+    }
+
     @Test fun newSessionRegistersTheStoreAndTheRow() = runTest {
         val r = Rig(this)
         connect(r)

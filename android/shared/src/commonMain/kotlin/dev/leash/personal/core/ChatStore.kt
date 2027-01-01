@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Per-session transcript store (ported from ios Core/Chat/ChatStore*.swift). Plain fields; every change bumps [version],
@@ -185,9 +186,18 @@ class ChatStore(
         configOptions = configOptions.map { if (it.id == id) it.withCurrent(value) else it }
     }
 
+    /**
+     * The agent's whole list: ACP sends all of it every time, so an option that is not in it is gone. A list without any
+     * option says nothing about the conversation (it always runs on some model), so what is known stays.
+     */
     fun setConfigOptions(j: JsonElement?) {
-        val arr = j.array ?: return
-        configOptions = arr.mapNotNull(ConfigOption::parse)
+        configOptions = j.array?.mapNotNull(ConfigOption::parse)?.takeIf { it.isNotEmpty() } ?: return
+    }
+
+    /** The agent changed its mode: it may say so only here, so the mode option, which the composer shows, follows. */
+    internal fun modeChanged(id: String?) {
+        currentMode = id ?: return
+        modeOption?.let { setLocalConfigValue(it.id, JsonPrimitive(id)) }
     }
 
     fun setCommands(j: JsonElement?) {
@@ -224,11 +234,11 @@ class ChatStore(
 
     fun setModes(j: JsonElement?) {
         if (j == null || j.isJsonNull) return
-        modes = (j["availableModes"].array ?: emptyList()).mapNotNull { m ->
+        (j["availableModes"].array ?: emptyList()).mapNotNull { m ->
             val id = m["id"].string ?: return@mapNotNull null
             SessionMode(id, m["name"].string ?: id)
-        }
-        currentMode = j["currentModeId"].string
+        }.takeIf { it.isNotEmpty() }?.let { modes = it }
+        j["currentModeId"].string?.let { currentMode = it }
     }
 
     fun reset(events: List<JsonElement>) = resetEntries(events)

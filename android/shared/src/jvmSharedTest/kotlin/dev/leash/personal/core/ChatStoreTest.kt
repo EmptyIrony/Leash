@@ -4,6 +4,7 @@ import dev.leash.personal.core.protocol.CompactionCause
 import dev.leash.personal.core.protocol.NoticeKind
 import dev.leash.personal.core.protocol.QueuedPrompt
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -364,6 +365,34 @@ class ChatStoreTest {
         assertEquals(NoticeKind.PromptFailed to "boom", (s.entries.last() as ChatEntry.Notice).item.let { it.kind to it.detail })
         s.setLocalConfigValue("model", j("a"))
         assertEquals("A", s.modelOption!!.currentName)
+    }
+
+    @Test fun whatTheComposerOffersOutlivesAnEmptyAnswer() {
+        fun option(id: String, current: String) = jsonObj("id" to id, "category" to id, "currentValue" to current, "options" to listOf(jsonObj("value" to current, "name" to current)))
+        val s = ChatStore("s1")
+        s.setConfigOptions(j(listOf(option("model", "opus"), option("mode", "auto"))))
+        s.setModes(parseJson("""{"currentModeId":"auto","availableModes":[{"id":"auto","name":"Auto"}]}"""))
+        for (nothing in listOf(null, JsonNull, j(emptyList<Any>()), j(listOf(jsonObj("name" to "no id"))))) {
+            s.setConfigOptions(nothing)
+            s.feed(jsonObj("sessionUpdate" to "config_option_update", "configOptions" to nothing))
+            assertEquals(listOf("model", "mode"), s.configOptions.map { it.id })
+        }
+        s.feed(jsonObj("sessionUpdate" to "config_option_update"), jsonObj("sessionUpdate" to "current_mode_update"))
+        s.setModes(jsonObj())
+        assertEquals(listOf("auto"), s.modes.map { it.id })
+        assertEquals("auto", s.currentMode)
+        // the list is always the whole one: an agent that no longer has the choice leaves it out
+        s.setConfigOptions(j(listOf(option("model", "haiku"))))
+        assertNull(s.modeOption)
+        assertEquals("haiku", s.modelOption!!.currentName)
+    }
+
+    @Test fun theModeOptionFollowsTheAgentsMode() {
+        val s = ChatStore("s1")
+        s.setConfigOptions(parseJson("""[{"id":"mode","category":"mode","currentValue":"plan","options":[{"value":"plan","name":"Plan"},{"value":"auto","name":"Auto"}]}]"""))
+        s.feed(jsonObj("sessionUpdate" to "current_mode_update", "currentModeId" to "auto"))
+        assertEquals("auto", s.modeOption!!.current.string)
+        assertEquals("auto", s.currentMode)
     }
 
     @Test fun modesComeFromAttachResults() {

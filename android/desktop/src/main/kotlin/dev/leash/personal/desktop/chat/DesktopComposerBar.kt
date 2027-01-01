@@ -30,7 +30,9 @@ import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
 import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.ConfigChoice
+import dev.leash.personal.core.ConfigOption
 import dev.leash.personal.core.QuotaFormat
+import dev.leash.personal.core.SessionMode
 import dev.leash.personal.core.fraction
 import dev.leash.personal.core.limiting
 import dev.leash.personal.core.string
@@ -60,6 +62,7 @@ import dev.leash.personal.ui.chat.modeIcon
 import dev.leash.personal.ui.chat.modeName
 import dev.leash.personal.ui.chat.quotaChipLabel
 import dev.leash.personal.ui.chat.shortModel
+import dev.leash.personal.ui.components.ObserveChat
 import dev.leash.personal.ui.components.Provider
 import dev.leash.personal.ui.components.ProviderIcon
 import dev.leash.personal.ui.design.ContinuousShape
@@ -112,6 +115,15 @@ internal fun RowScope.DesktopComposerBar(
 ) {
     val c = Leash.colors
     val text = cs.draft.text
+    // The store stays the same object whatever it holds, so a control that is only given the store is skipped when the
+    // conversation's options come or its mode changes: what the controls show is read here and handed to them.
+    ObserveChat()
+    val modelOption = store.modelOption
+    val effortOption = store.effortOption
+    val modeOption = store.modeOption
+    val modes = store.modes
+    val currentMode = if (store.autoApprove && state.hasTurbo(store.agent)) "turbo" else (modeOption?.current.string ?: store.currentMode ?: "default")
+    val usage = store.usage?.takeIf { it.second > 0 }
     // Send and the mic keep their size; the rest folds step by step rather than cut a word: first context's number goes, then
     // context itself, then quota folds to its ring alongside context's glyph (both numbers in their tooltips), then context
     // goes and the effort, the mode's name and the model's name fold while quota's ring stays at the right end; a last
@@ -140,14 +152,14 @@ internal fun RowScope.DesktopComposerBar(
             BarToggle(LeashIcons.command, slashOn, c.accent, stringResource(Res.string.chatd_slash_toggle), enabled) {
                 if (!slashOn) cs.setText("/" + text); cs.requestFocus()
             }
-            ModelEffortMenu(model, state, store, modelLabel = fit.modelLabel, effortLabel = fit.effortLabel)
-            ModeMenu(model, state, store, label = fit.modeLabel)
+            ModelEffortMenu(model, state, store, modelOption, effortOption, modelLabel = fit.modelLabel, effortLabel = fit.effortLabel)
+            ModeMenu(model, state, store, modeOption, modes, currentMode, label = fit.modeLabel)
             val showQuota = fit.quota != GaugeFit.None && state.isConnected
-            val showContext = fit.context != GaugeFit.None && store.usage?.let { it.second > 0 } == true
+            val showContext = fit.context != GaugeFit.None && usage != null
             if (showQuota || showContext) {
                 Spacer(if (fill) Modifier.weight(1f) else Modifier)
-                if (showQuota) QuotaButton(state, store, showLabel = fit.quota == GaugeFit.Full, onOpenQuota = onOpenQuota)
-                if (showContext) ContextIndicator(store, showLabel = fit.context == GaugeFit.Full)
+                if (showQuota) QuotaButton(state, store.agent, modelOption?.current.string, showLabel = fit.quota == GaugeFit.Full, onOpenQuota = onOpenQuota)
+                if (showContext) ContextIndicator(usage, showLabel = fit.context == GaugeFit.Full)
             }
         }
     }
@@ -194,9 +206,7 @@ private fun AddMenu(
  * drops the effort ([effortLabel]), then the model's name too ([modelLabel]: the provider mark alone), naming both in a tooltip.
  */
 @Composable
-private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore, modelLabel: Boolean, effortLabel: Boolean) {
-    val m = store.modelOption
-    val e = store.effortOption
+private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore, m: ConfigOption?, e: ConfigOption?, modelLabel: Boolean, effortLabel: Boolean) {
     if (m == null && e == null) return
     val c = Leash.colors
     var open by remember { mutableStateOf(false) }
@@ -259,13 +269,12 @@ private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore, 
  * [label] (a narrow pane) only its glyph shows, the name in a tooltip.
  */
 @Composable
-private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, label: Boolean) {
-    val choices: List<ConfigChoice> = store.modeOption?.choices ?: store.modes.map { ConfigChoice(it.id, it.name, null, null) }
+private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, option: ConfigOption?, modes: List<SessionMode>, current: String, label: Boolean) {
+    val choices: List<ConfigChoice> = option?.choices ?: modes.map { ConfigChoice(it.id, it.name, null, null) }
     if (choices.isEmpty()) return
     val c = Leash.colors
     val agent = store.agent
     val turbo = state.hasTurbo(agent)
-    val current = if (store.autoApprove && turbo) "turbo" else (store.modeOption?.current.string ?: store.currentMode ?: "default")
     val approveAll = AppModel.approvesAll(current)
     val ink = when { approveAll -> c.turbo; current == "plan" -> c.running; else -> c.textSecondary }
     val fill = when { approveAll -> c.turbo.copy(alpha = 0.12f); current == "plan" -> c.running.copy(alpha = 0.10f); else -> Color.Transparent }
@@ -309,10 +318,10 @@ private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, label: 
 
 /** What is left of the pool the selected model draws from (its tightest window); opens Quota & Capacity. */
 @Composable
-private fun QuotaButton(state: AppState, store: ChatStore, showLabel: Boolean, onOpenQuota: () -> Unit) {
+private fun QuotaButton(state: AppState, agent: String, modelId: String?, showLabel: Boolean, onOpenQuota: () -> Unit) {
     if (!state.isConnected) return
     val c = Leash.colors
-    val limit = state.quotas[store.agent]?.limiting(store.modelOption?.current.string, store.agent)
+    val limit = state.quotas[agent]?.limiting(modelId, agent)
     val b = limit?.second
     val f = b?.fraction
     val tight = QuotaFormat.isTight(f)
@@ -337,8 +346,8 @@ private fun QuotaButton(state: AppState, store: ChatStore, showLabel: Boolean, o
 
 /** Context-window use, with its own glyph so it isn't taken for quota; the numbers in the tooltip. */
 @Composable
-private fun ContextIndicator(store: ChatStore, showLabel: Boolean) {
-    val (used, size) = store.usage?.takeIf { it.second > 0 } ?: return
+private fun ContextIndicator(usage: Pair<Int, Int>, showLabel: Boolean) {
+    val (used, size) = usage
     val c = Leash.colors
     val f = used.toDouble() / size
     val tip = stringResource(Res.string.chatd_context, compactNumber(used), compactNumber(size))
