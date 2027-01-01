@@ -5,19 +5,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.InMemorySettingsStore
+import dev.leash.personal.core.PendingFile
 import dev.leash.personal.core.Settings
 import dev.leash.personal.core.protocol.CallFailure
 import dev.leash.personal.core.protocol.ProjectEntry
 import dev.leash.personal.core.protocol.ProjectEntryKind
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.chat.DeskAttachment
 import dev.leash.personal.desktop.projects.ProjectHandoffDraft
 import dev.leash.personal.desktop.projects.ProjectTaskBridge
+import dev.leash.personal.desktop.projects.ReplyAttachments
+import dev.leash.personal.desktop.projects.ReplyPicture
+import dev.leash.personal.desktop.projects.SentProjectReply
+import java.awt.Color
+import java.awt.GradientPaint
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
+import javax.imageio.ImageIO
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 
-/** A task's page with the hand-over open over it. */
+/** A task's page with the hand-over open over it, or with pictures and files in its reply. */
 internal object ProjectTaskScreens {
     fun shell(scope: CoroutineScope): DesktopShell {
         val at = ProjectTaskBridge.AT
@@ -30,6 +40,37 @@ internal object ProjectTaskScreens {
         }
         val model = AppModel(scope, InMemorySettingsStore(Settings(useDemo = true)), realLink = bridge, demoLink = { bridge })
         return DesktopShell(model, scope, coldIgnition = false, workspaceConfig = File("build/no-workspace.json"))
+    }
+
+    /** A picture and two files in the reply; above it, one that is on its way. */
+    @Composable
+    fun Reply(shell: DesktopShell) {
+        LaunchedEffect(Unit) {
+            val drafts = shell.projectDrafts("p1")
+            drafts.openTask("t1", openReply = true)
+            drafts.replies["t1"] = "按截图里的样子改，样例在这两个文件里。"
+            if (drafts.attachments("t1").isEmpty) {
+                drafts.attach("t1", ReplyAttachments(listOf(ReplyPicture(screenshot())), listOf(file("错误样例.txt", 2_400), file("parser-trace.log", 184_000))))
+                drafts.sentReplies["t1"] = listOf(SentProjectReply("s1", "先看这几张图。", ProjectTaskBridge.AT, attachments = 3))
+            }
+        }
+        DesktopRoot(shell)
+    }
+
+    private fun file(name: String, size: Int) = DeskAttachment.Upload(PendingFile(name, ByteArray(size)))
+
+    /** A drawn window with a few lines, as JPEG. */
+    private fun screenshot(): ByteArray {
+        val image = BufferedImage(320, 240, BufferedImage.TYPE_INT_RGB)
+        val g = image.createGraphics()
+        g.paint = GradientPaint(0f, 0f, Color(0x5B5BD6), 320f, 240f, Color(0x7CC6D6))
+        g.fillRect(0, 0, 320, 240)
+        g.color = Color.WHITE
+        g.fillRoundRect(40, 40, 240, 160, 16, 16)
+        g.color = Color(0xC9CDD8)
+        for (i in 0..4) g.fillRect(60, 64 + i * 26, 200 - i * 28, 10)
+        g.dispose()
+        return ByteArrayOutputStream().also { ImageIO.write(image, "jpg", it) }.toByteArray()
     }
 
     @Composable

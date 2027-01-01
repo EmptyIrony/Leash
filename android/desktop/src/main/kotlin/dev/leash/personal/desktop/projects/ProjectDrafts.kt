@@ -4,8 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.protocol.ProjectContextResult
+import dev.leash.personal.core.protocol.ProjectEntry
+import dev.leash.personal.core.protocol.ProjectEntryKind
 import dev.leash.personal.core.protocol.ProjectTaskDetail
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.serialization.json.JsonElement
 
 internal enum class ProjectSideTab { Tasks, Notes, Reports }
 
@@ -13,7 +18,7 @@ internal enum class ProjectSideTab { Tasks, Notes, Reports }
 internal data class WorktreeRemovalAsk(val projectId: String, val taskId: String, val unmerged: Boolean = false)
 
 /** Optimistic reply shown dimmed in the task record until the bridge echoes it. */
-internal data class SentProjectReply(val id: String, val text: String, val atMs: Long)
+internal data class SentProjectReply(val id: String, val text: String, val atMs: Long, val attachments: Int = 0)
 
 /** Short-lived Undo banner after marking a task done (ios `ProjectTaskPresenter.Undo`). */
 internal data class UndoDoneOffer(val id: String, val taskId: String, val title: String)
@@ -60,6 +65,14 @@ internal class ProjectDrafts {
     /** Their tasks, the latest last. */
     private val recentDetails = linkedSetOf<String>()
     val sentReplies = mutableStateMapOf<String, List<SentProjectReply>>()
+    /** The entries of a task's record that [settle] has seen. */
+    private val seenEntries = HashMap<String, MutableSet<String>>()
+
+    private val attached = mutableStateMapOf<String, ReplyAttachments>()
+    /** Attachments whose copy is already where an agent works, with that agent: a reply sent again does not upload them again. */
+    private val uploads = HashMap<PlatformUuid, Pair<String, JsonElement>>()
+    /** Held while files are read for a reply: two drops one after the other do not pass the limit of pictures together. */
+    val reading = Mutex()
 
     var removalAsk by mutableStateOf<WorktreeRemovalAsk?>(null)
     var undoDone by mutableStateOf<UndoDoneOffer?>(null)
@@ -104,7 +117,74 @@ internal class ProjectDrafts {
         if (reportId !in seenReports) seenReports = seenReports + reportId
     }
 
-    fun hasReplyDraft(taskId: String): Boolean = !replies[taskId].isNullOrBlank()
+    fun hasReplyDraft(taskId: String): Boolean = !replies[taskId].isNullOrBlank() || taskId in attached
+
+    /** The pictures and files that go with the reply to a task. */
+    fun attachments(taskId: String): ReplyAttachments = attached[taskId] ?: ReplyAttachments.None
+
+    private fun setAttachments(taskId: String, all: ReplyAttachments) {
+        if (all.isEmpty) attached -= taskId else attached[taskId] = all
+    }
+
+    fun attach(taskId: String, more: ReplyAttachments) = setAttachments(taskId, attachments(taskId) + more)
+
+    /** The user took them out again. */
+    fun detach(taskId: String, those: ReplyAttachments) {
+        setAttachments(taskId, attachments(taskId) - those)
+        forgetUploads(those)
+    }
+
+    fun uploaded(id: PlatformUuid, agent: String): JsonElement? = uploads[id]?.takeIf { it.first == agent }?.second
+
+    fun keepUpload(id: PlatformUuid, agent: String, link: JsonElement) {
+        uploads[id] = agent to link
+    }
+
+    fun forgetUploads(those: ReplyAttachments) {
+        uploads -= those.ids
+    }
+
+    /** [sent] leaves the field for the record (ios `ProjectReplyState.take`); what was typed or attached since stays. */
+    fun take(taskId: String, sent: SentProjectReply, with: ReplyAttachments) {
+        if (replies[taskId]?.trim() == sent.text) replies.remove(taskId)
+        setAttachments(taskId, attachments(taskId) - with)
+        sentReplies[taskId] = sentReplies[taskId].orEmpty() + sent
+    }
+
+    /** It was refused: back into the field, in front of what was typed or attached meanwhile (ios `giveBack`). */
+    fun giveBack(taskId: String, sent: SentProjectReply, with: ReplyAttachments) {
+        keepSent(taskId, sentReplies[taskId].orEmpty().filterNot { it.id == sent.id })
+        val typed = replies[taskId].orEmpty()
+        replies[taskId] = if (typed.isBlank()) sent.text else if (sent.text.isEmpty()) typed else sent.text + "\n" + typed
+        setAttachments(taskId, with + attachments(taskId))
+    }
+
+    private fun keepSent(taskId: String, rest: List<SentProjectReply>) {
+        if (rest.isEmpty()) sentReplies -= taskId else sentReplies[taskId] = rest
+    }
+
+    /**
+     * The bridge's record holds the user's words now: as many of ours leave as there are new entries of theirs (ios `settle`).
+     * A reply of attachments alone gets no entry there; it leaves when its agent has answered.
+     */
+    fun settle(taskId: String, entries: List<ProjectEntry>) {
+        val seen = seenEntries.getOrPut(taskId) { HashSet() }
+        var rest = sentReplies[taskId].orEmpty()
+        for (e in entries) {
+            if (!seen.add(e.id)) continue
+            // an older entry of a record that has just loaded is not the answer to a reply sent meanwhile
+            fun follows(s: SentProjectReply) = e.at > s.atMs - 120_000L
+            when (e.kind) {
+                ProjectEntryKind.You -> rest.firstOrNull { it.text.isNotEmpty() }?.takeIf(::follows)?.let { rest = rest - it }
+                ProjectEntryKind.Agent -> rest = rest.filterNot { it.text.isEmpty() && follows(it) }
+                else -> Unit
+            }
+        }
+        keepSent(taskId, rest)
+    }
+
+    /** Lets go of what was attached for the tasks that are [gone]. */
+    fun forgetAttachments(gone: (taskId: String) -> Boolean) = attached.keys.filter(gone).forEach { detach(it, attachments(it)) }
 }
 
 /**

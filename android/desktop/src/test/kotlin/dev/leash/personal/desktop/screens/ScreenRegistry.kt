@@ -131,6 +131,8 @@ val screens: List<ScreenSpec> = listOf(
     // a task given to another agent: the sheet, and after the bridge asked for the folder on the other computer
     ScreenSpec("handoff", prepare = { it.navigation.openProject("p1") }, shell = ProjectTaskScreens::shell, waitMs = 600) { ProjectTaskScreens.Handoff(it, needsFolder = false) },
     ScreenSpec("handoff-folder", prepare = { it.navigation.openProject("p1") }, shell = ProjectTaskScreens::shell, waitMs = 600) { ProjectTaskScreens.Handoff(it, needsFolder = true) },
+    // the reply to a task with a picture and two files
+    ScreenSpec("reply-attachments", prepare = { it.navigation.openProject("p1") }, shell = ProjectTaskScreens::shell, waitMs = 600) { ProjectTaskScreens.Reply(it) },
     // script-aware italics: mixed CJK/Latin/code markdown and Chinese/English thought rows
     ScreenSpec("markdown-italics", content = { MarkdownItalicsScreen() }),
     // the Quota sheet with a toast over it; last, as the toast outlives its screen

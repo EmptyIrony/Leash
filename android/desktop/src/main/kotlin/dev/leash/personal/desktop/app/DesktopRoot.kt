@@ -173,6 +173,7 @@ fun DesktopRoot(shell: DesktopShell) {
             if (state.ignitionEnabled) showIgnition = true
         }
     }
+    LaunchedEffect(state.projectsBoard) { state.projectsBoard?.let(shell::forgetLostAttachments) }
     LaunchedEffect(nav.ignitionReplayTick) { if (nav.ignitionReplayTick > 0) showIgnition = true }
     // a trailing inspector in a narrow window takes the sidebar's room; a bottom deck sits with it
     LaunchedEffect(nav.showInspector) {

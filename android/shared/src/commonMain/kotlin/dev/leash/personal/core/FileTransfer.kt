@@ -102,12 +102,14 @@ fun splitLineSuffix(path: String): Pair<String, Int?> {
  * Stores a picked file on the agent's host and returns the prompt block that points at it (a `resource_link`).
  * Fails at once, before anything is sent, for a file over [FileLimits.MAX_UPLOAD_BYTES].
  */
-suspend fun AppModel.upload(f: PendingFile, st: ChatStore): JsonElement {
+suspend fun AppModel.upload(f: PendingFile, st: ChatStore): JsonElement = upload(f, st.agent, st.sessionId)
+
+suspend fun AppModel.upload(f: PendingFile, agent: String, sessionId: String?): JsonElement {
     if (f.size > FileLimits.MAX_UPLOAD_BYTES) {
         throw BridgeError(FileLimits.FILE_TOO_LARGE, f.name + " is larger than " + FileLimits.MAX_UPLOAD_TEXT, issue = Issue.FileTooLarge, detail = f.name)
     }
     val data = withContext(Dispatchers.Default) { Base64Codec.encode(f.data) }
-    val r = decodeResult<UploadResult>(link.call("bridge/upload", UploadParams(st.sessionId, f.name, data, st.agent).toProtocolJson(), 300_000), "bridge/upload result")
+    val r = decodeResult<UploadResult>(link.call("bridge/upload", UploadParams(sessionId, f.name, data, agent).toProtocolJson(), 300_000), "bridge/upload result")
     return j(linkedMapOf<String, Any?>("type" to "resource_link", "uri" to r.uri, "name" to r.name, "size" to f.size, "mimeType" to r.mimeType))
 }
 

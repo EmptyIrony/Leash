@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
@@ -71,6 +72,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -95,6 +97,7 @@ import dev.leash.personal.core.protocol.ProjectWorktree
 import dev.leash.personal.core.protocol.ProjectWorktreeState
 import dev.leash.personal.desktop.DesktopOpener
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.DesktopAttachmentLoader.ClipboardContent
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.proj_active_time
 import dev.leash.personal.desktop.res.proj_ahead
@@ -108,6 +111,7 @@ import dev.leash.personal.desktop.res.proj_copy_hash
 import dev.leash.personal.desktop.res.proj_copy_link
 import dev.leash.personal.desktop.res.proj_copy_name
 import dev.leash.personal.desktop.res.proj_copy_path
+import dev.leash.personal.desktop.res.proj_dismiss
 import dev.leash.personal.desktop.res.proj_entry_brief
 import dev.leash.personal.desktop.res.proj_entry_coordinator
 import dev.leash.personal.desktop.res.proj_entry_you
@@ -153,6 +157,7 @@ import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.desktopErrorText
+import dev.leash.personal.ui.chat.AttachmentPolicy
 import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.ContinuousShape
@@ -168,6 +173,7 @@ import dev.leash.personal.ui.markdown.MarkdownView
 import dev.leash.personal.ui.projects.activeSeconds
 import dev.leash.personal.ui.projects.hasOpenWorktree
 import dev.leash.personal.ui.projects.needsYou
+import dev.leash.personal.ui.projects.replyKey
 import dev.leash.personal.ui.res.Res as SharedRes
 import dev.leash.personal.ui.res.copy
 import java.net.URI
@@ -215,14 +221,7 @@ internal fun DesktopProjectTaskPage(
             val detail = shell.model.loadProjectTask(project.id, task.id)
             drafts.keepDetail(task.id, detail)
             loadError = null
-            // Settle optimistic sent replies once the bridge's record catches up.
-            val currentSent = drafts.sentReplies[task.id].orEmpty()
-            if (currentSent.isNotEmpty()) {
-                val echoedTexts = detail.entries.filter { it.kind == ProjectEntryKind.You }.mapNotNull { it.text?.trim() }.toSet()
-                val latestYouAt = detail.entries.filter { it.kind == ProjectEntryKind.You }.maxOfOrNull { it.at } ?: 0L
-                val remaining = currentSent.filterNot { s -> s.text.trim() in echoedTexts || latestYouAt >= s.atMs }
-                if (remaining.isEmpty()) drafts.sentReplies.remove(task.id) else drafts.sentReplies[task.id] = remaining
-            }
+            drafts.settle(task.id, detail.entries)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -1156,6 +1155,12 @@ private fun ProjectSentRow(reply: SentProjectReply, isLast: Boolean) {
                 if (reply.text.isNotEmpty()) {
                     Text(reply.text, style = DeskType.trayBody, color = c.textSecondary)
                 }
+                if (reply.attachments > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.AttachFile, null, Modifier.size(12.dp), tint = c.textTertiary)
+                        Text(reply.attachments.toString(), style = DeskType.meta.tabular(), color = c.textTertiary)
+                    }
+                }
             }
         }
     }
@@ -1280,7 +1285,8 @@ private fun MacProjectTaskDock(
         (task.status == ProjectTaskStatus.Done && task.hasOpenWorktree)
     val replying = task.id in drafts.replyOpenTasks ||
         drafts.hasReplyDraft(task.id) ||
-        task.id in drafts.sending
+        task.id in drafts.sending ||
+        task.replyKey in drafts.cardErrors
     var moreMenu by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().background(Desk.colors.sunkenBg)) {
@@ -1411,9 +1417,13 @@ private fun DesktopProjectReplyField(
     val sixDpPx = with(LocalDensity.current) { 6.dp.roundToPx() }
     val text = drafts.replies[task.id].orEmpty()
     val sending = task.id in drafts.sending
-    val canSend = commands.canReply && !sending && text.isNotBlank()
+    val attachments = drafts.attachments(task.id)
+    val error = drafts.cardErrors[task.replyKey]
+    val canSend = commands.canReply && !sending && (text.isNotBlank() || !attachments.isEmpty)
     val focusRequester = remember(task.id) { FocusRequester() }
     var focused by remember(task.id) { mutableStateOf(false) }
+    var dropTargeted by remember(task.id) { mutableStateOf(false) }
+    val sources = LocalAttachmentSources.current
 
     LaunchedEffect(drafts.pendingReplyTaskId, task.id) {
         if (drafts.pendingReplyTaskId == task.id) {
@@ -1425,89 +1435,121 @@ private fun DesktopProjectReplyField(
 
     val sendNow: () -> Unit = {
         if (canSend) {
-            commands.sendReply(text) {
-                if (drafts.replies[task.id].isNullOrBlank()) {
+            commands.sendReply(text, attachments) {
+                if (!drafts.hasReplyDraft(task.id)) {
                     drafts.replyOpenTasks = drafts.replyOpenTasks - task.id
                 }
             }
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .alpha(if (commands.canReply) 1f else 0.5f)
-            .clip(ContinuousShape(DeskRadius.card))
-            .background(c.panel)
-            .border(1.dp, if (focused) c.accent.copy(alpha = 0.55f) else Desk.colors.cardBorder, ContinuousShape(DeskRadius.card))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    /** True when the clipboard holds something else than text. */
+    fun paste(): Boolean = when (val clip = sources.clipboard()) {
+        is ClipboardContent.Files -> { commands.attachFiles(clip.files); true }
+        is ClipboardContent.Picture -> commands.attachPicture(clip.image)
+        null -> false
+    }
+
+    Box(
+        Modifier.replyDropTarget(
+            takes = { commands.canAttach && drafts.openTaskId == task.id },
+            onOver = { dropTargeted = it },
+            onDrop = commands::attachFiles,
+        ),
     ) {
-        AnimatedVisibility(
-            visible = task.running && (focused || canSend),
-            enter = Motion.revealEnter(reduced, sixDpPx),
-            exit = Motion.revealExit(reduced),
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .alpha(if (commands.canReply) 1f else 0.5f)
+                .clip(ContinuousShape(DeskRadius.card))
+                .background(c.panel)
+                .border(
+                    1.dp,
+                    if (dropTargeted) c.accent else if (focused) c.accent.copy(alpha = 0.55f) else Desk.colors.cardBorder,
+                    ContinuousShape(DeskRadius.card),
+                )
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                stringResource(Res.string.proj_reply_delivered_hint),
-                style = DeskType.meta,
-                color = c.textSecondary,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 26.dp, max = 104.dp)
-                    .padding(horizontal = 2.dp, vertical = 4.dp),
-                contentAlignment = Alignment.CenterStart,
+            AnimatedVisibility(error != null, enter = Motion.layoutEnter(reduced), exit = Motion.layoutExit(reduced)) {
+                lastShown(error)?.let { ReplyErrorLine(it, stringResource(Res.string.proj_dismiss)) { drafts.cardErrors.remove(task.replyKey) } }
+            }
+            AnimatedVisibility(!attachments.isEmpty, enter = Motion.layoutEnter(reduced), exit = Motion.layoutExit(reduced)) {
+                lastShown(attachments.takeUnless { it.isEmpty })?.let { ReplyAttachmentStrip(it, uploading = sending, onRemove = { those -> drafts.detach(task.id, those) }) }
+            }
+            AnimatedVisibility(
+                visible = task.running && (focused || canSend),
+                enter = Motion.revealEnter(reduced, sixDpPx),
+                exit = Motion.revealExit(reduced),
             ) {
-                if (text.isEmpty()) {
-                    Text(
-                        stringResource(Res.string.proj_reply_prompt),
-                        style = DeskType.trayBody,
-                        color = c.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = text,
-                    onValueChange = { drafts.replies[task.id] = it },
-                    enabled = commands.canReply && !sending,
-                    textStyle = DeskType.trayBody.copy(color = c.textPrimary),
-                    cursorBrush = SolidColor(c.accent),
-                    maxLines = 5,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { focused = it.isFocused }
-                        .onPreviewKeyEvent { e ->
-                            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when {
-                                (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed -> {
-                                    if (canSend) sendNow()
-                                    true
-                                }
-                                e.key == Key.Escape && text.isBlank() && !sending -> {
-                                    onClose()
-                                    true
-                                }
-                                else -> false
-                            }
-                        },
+                Text(
+                    stringResource(Res.string.proj_reply_delivered_hint),
+                    style = DeskType.meta,
+                    color = c.textSecondary,
+                    modifier = Modifier.padding(horizontal = 2.dp),
                 )
             }
-            ProjectSendCircleButton(
-                enabled = canSend,
-                busy = sending,
-                onClick = sendNow,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ReplyAddMenu(
+                    enabled = commands.canAttach,
+                    photos = commands.takesPictures && attachments.pictures.size < AttachmentPolicy.MAX_PHOTOS,
+                    onPick = commands::attachFiles,
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 26.dp, max = 104.dp)
+                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (text.isEmpty()) {
+                        Text(
+                            stringResource(Res.string.proj_reply_prompt),
+                            style = DeskType.trayBody,
+                            color = c.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = text,
+                        onValueChange = { drafts.replies[task.id] = it },
+                        enabled = commands.canReply && !sending,
+                        textStyle = DeskType.trayBody.copy(color = c.textPrimary),
+                        cursorBrush = SolidColor(c.accent),
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focused = it.isFocused }
+                            .onPreviewKeyEvent { e ->
+                                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    (e.key == Key.Enter || e.key == Key.NumPadEnter) && !e.isShiftPressed -> {
+                                        if (canSend) sendNow()
+                                        true
+                                    }
+                                    e.key == Key.V && e.isCtrlPressed && !e.isShiftPressed -> paste()
+                                    e.key == Key.Escape && text.isBlank() && attachments.isEmpty && error == null && !sending -> {
+                                        onClose()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
+                    )
+                }
+                ProjectSendCircleButton(
+                    enabled = canSend,
+                    busy = sending,
+                    onClick = sendNow,
+                )
+            }
         }
+        if (dropTargeted) ReplyDropHint(Modifier.align(Alignment.Center))
     }
 }
