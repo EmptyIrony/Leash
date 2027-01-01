@@ -66,7 +66,10 @@ class DesktopApp(private val demo: Boolean) {
         folder = if (demo) null else FileSettingsStore.settingsFile().toFile().parentFile,
     )
     val prefs = DesktopPrefs(if (demo) null else DesktopPrefs.beside(FileSettingsStore.settingsFile()))
-    val shell = DesktopShell(model, scope, prefs)
+    val shell = DesktopShell(model, scope, prefs).apply {
+        notificationsOff = hooks.offByUser
+        lookAtNotifications = hooks::refreshCanAlert
+    }
     private val network = NetworkWatcher(scope, onChange = { model.networkChanged() })
 
     fun start() {

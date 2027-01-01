@@ -14,6 +14,8 @@ import dev.leash.personal.desktop.ui.ToolbarHost
 import dev.leash.personal.desktop.voice.DesktopVoiceInput
 import dev.leash.personal.ui.projects.ownerOfSession
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
@@ -103,6 +105,10 @@ class DesktopShell(
     var openSettings: () -> Unit = {}
     /** Quits the app (Ctrl+Q, the tray's Quit). */
     var quit: () -> Unit = {}
+
+    /** The user has Windows not show Leash's notifications, as last looked ([lookAtNotifications] looks again). */
+    var notificationsOff: StateFlow<Boolean> = MutableStateFlow(false)
+    var lookAtNotifications: () -> Unit = {}
 
     private var _sidebarWidth by mutableFloatStateOf(prefs.double(DesktopPrefs.SIDEBAR_WIDTH)?.toFloat()?.coerceIn(SIDEBAR_MIN, SIDEBAR_MAX) ?: SIDEBAR_IDEAL)
 

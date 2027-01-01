@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +44,8 @@ import dev.leash.personal.desktop.res.set_feel
 import dev.leash.personal.desktop.res.set_feel_footer
 import dev.leash.personal.desktop.res.set_ignition
 import dev.leash.personal.desktop.res.set_notif_footer
+import dev.leash.personal.desktop.res.set_notif_off
+import dev.leash.personal.desktop.res.set_notif_off_detail
 import dev.leash.personal.desktop.res.set_notif_on
 import dev.leash.personal.desktop.res.set_notif_open
 import dev.leash.personal.desktop.res.set_notif_unavailable
@@ -275,19 +279,26 @@ private fun FeelSection() {
     }
 }
 
-/** Windows shows Leash's alerts from the notification area; with no tray there is nowhere to show them. */
+/**
+ * Windows shows Leash's alerts from the notification area; with no tray there is nowhere to show them. The switch is Windows'
+ * own, and it does not say when it moves: looked at again whenever this window gets the keyboard (back from Windows' settings).
+ */
 @Composable
 private fun NotificationsSection() {
     val c = Leash.colors
+    val shell = LocalDesktopShell.current
     val scope = rememberCoroutineScope()
-    val on = isTraySupported
+    val off by shell.notificationsOff.collectAsState()
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) shell.lookAtNotifications() }
+    val (status, tint) = when {
+        off -> Res.string.set_notif_off to c.attention
+        !isTraySupported -> Res.string.set_notif_unavailable to c.textSecondary
+        else -> Res.string.set_notif_on to c.success
+    }
     FormSection(stringResource(Res.string.set_notifications), footer = stringResource(Res.string.set_notif_footer)) {
-        FormRow(stringResource(Res.string.set_status)) {
-            Text(
-                stringResource(if (on) Res.string.set_notif_on else Res.string.set_notif_unavailable),
-                style = DeskType.of(13f),
-                color = if (on) c.success else c.textSecondary,
-            )
+        FormRow(stringResource(Res.string.set_status), detail = if (off) stringResource(Res.string.set_notif_off_detail) else null) {
+            Text(stringResource(status), style = DeskType.of(13f), color = tint)
         }
         FormDivider()
         FormBlock {

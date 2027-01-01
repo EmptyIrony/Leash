@@ -19,6 +19,8 @@
     <string name="set_status">Status</string>
     <string name="set_notif_on">On</string>
     <string name="set_notif_unavailable">Unavailable</string>
+    <string name="set_notif_off">Off in Windows</string>
+    <string name="set_notif_off_detail">Windows is set not to show Leash’s notifications. While Leash isn’t in front, your phone is alerted instead.</string>
     <string name="set_notif_open">Open Windows Notification Settings</string>
     <string name="set_notif_footer">While Leash isn’t in front, it alerts you with Windows notifications when an agent needs approval, asks a question, finishes a long turn, or hands over a Team thread. When this PC is locked, or gets no keyboard or mouse input for 5 minutes, your phone is alerted instead.</string>
     <string name="set_connected_agents">Connected Agents</string>

@@ -139,7 +139,8 @@ registered, so with Leash not running a click starts nothing. Starting it from t
 - The user's own switch in Windows makes `alertRequest` / `alertTurnEnd` return false. A policy or a failing call falls back
   to the tray's balloon, logged once. `--demo` always uses the tray, so it writes nothing.
 - That switch also goes into the presence (`notifications off`), so the phones alert while Leash is not in front. Windows does
-  not announce it: `Main.kt` looks again with each presence check, at most 15 s apart while someone is at the PC.
+  not announce it: `Main.kt` looks again with each presence check, at most 15 s apart while someone is at the PC, and
+  Settings, which says so, whenever its window gets the keyboard.
 - `get_Setting` fails with "element not found" until the app has shown its first toast: that means enabled.
 
 ## Phases
