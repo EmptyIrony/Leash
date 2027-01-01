@@ -119,6 +119,8 @@ pub struct Session {
     pub auto_approve: bool,
     /// Tool keys (`leash_workspace:Write`, `local_mcp:db__write`, …) the user chose `allow_always` for in this conversation.
     pub allowed_tools: HashSet<String>,
+    /// Logged once per session when an unrecognized Antigravity permission request arrives in Auto on a workspace conversation.
+    pub logged_unrecognized_agy_auto: bool,
     pub queue: Vec<QueueItem>,
     /// the queue outlived a rewind: what the user writes in place of the undone message goes before it
     pub queue_rewound: bool,
@@ -167,7 +169,7 @@ impl Session {
             media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, last_error: None, agent_gone: false, config_options: Value::Null,
             modes: Value::Null, chosen_mode: None, title: Value::Null, title_source: TitleSource::None, last_list_title: None, updated_at: Value::Null, unlisted: None,
-            synth_user_text: String::new(), auto_approve: false, allowed_tools: HashSet::new(), queue: Vec::new(), queue_rewound: false, steer_after_pending: false, hold_queue: false, accum_usage: None,
+            synth_user_text: String::new(), auto_approve: false, allowed_tools: HashSet::new(), logged_unrecognized_agy_auto: false, queue: Vec::new(), queue_rewound: false, steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
             context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
             turn_start: 0, turn_first_output: 0, speed_clock: crate::usage::TurnSpeedClock::default(), subscribers: Vec::new(), commands: None, prompt_suggestions: None, last_active: 0, ext_baseline: None,
@@ -326,6 +328,8 @@ pub struct State {
     pub synth_manage_tools: HashMap<String, SynthManageAction>,
     pub subagent_poll_inflight: bool,
     pub mcp_calls: HashMap<String, rt::Cancel>,
+    /// Active Antigravity `call_mcp_tool` calls tracked by `(session, toolCallId)` so bare updates/requests can be tied.
+    pub(crate) agy_calls: super::inbound::AgyCallTracker,
     pub locks_cache: Option<LocksCache>,
     pub locks_inflight: Option<Deferred<Value>>,
     pub lock_own_writes: bool,

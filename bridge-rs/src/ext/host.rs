@@ -28,6 +28,8 @@ pub(super) struct Srv {
     cwd: String,
     in_mcp: bool,
     key: Option<String>,
+    /// The MCP server `name` sent on the wire for this session (may carry a per-session suffix on `agy`).
+    wire_name: String,
     instructions: Option<String>,
 }
 
@@ -55,7 +57,7 @@ pub struct ExtensionHost {
     me: Weak<ExtensionHost>,
 }
 
-struct Open<'a> { hub_id: &'a str, agent_id: &'a str, cwd: &'a str, transport: &'a str, in_mcp: bool, session_id: Option<&'a str>, forked_from: Option<&'a str>, cached: bool }
+struct Open<'a> { hub_id: &'a str, agent_id: &'a str, cwd: &'a str, transport: &'a str, in_mcp: bool, unique_names: bool, session_id: Option<&'a str>, forked_from: Option<&'a str>, cached: bool }
 
 impl ExtensionHost {
     pub fn new(o: HostOptions) -> Arc<Self> {
@@ -100,18 +102,28 @@ impl ExtensionHost {
                 Ok(t) => t.filter(|t| !t.is_empty()),
                 Err(e) => { self.log(format!("extension {}: instructions failed: {}", ext.name(), e)); None }
             };
+            let wire_name = if o.transport == "stdio" && o.unique_names && super::RESERVED.contains(&ext.name()) {
+                let st = self.st.lock().unwrap();
+                let mut candidate = format!("{}_{}", ext.name(), crate::crypto::random_hex(4));
+                while st.servers.values().any(|s| s.wire_name == candidate) {
+                    candidate = format!("{}_{}", ext.name(), crate::crypto::random_hex(4));
+                }
+                candidate
+            } else {
+                ext.name().to_string()
+            };
             let mut srv = Srv { hub_id: o.hub_id.into(), agent_id: o.agent_id.into(), ext: ext.clone(), binding, session_id: o.session_id.map(String::from),
-                cwd: o.cwd.into(), in_mcp: o.in_mcp, key: None, instructions: instructions.clone() };
+                cwd: o.cwd.into(), in_mcp: o.in_mcp, key: None, wire_name: wire_name.clone(), instructions: instructions.clone() };
             if o.transport == "stdio" {
                 let url = self.listen().map_err(|e| RpcError::internal(format!("the extensions' relay could not listen: {}", e)))?;
                 let key = crate::crypto::random_b64url(32);
                 let env = arr![obj! { "name" => "LEASH_MCP_URL", "value" => url }, obj! { "name" => "LEASH_MCP_KEY", "value" => key.as_str() }];
                 let (cmd, args) = self.relay.split_first().map(|(c, a)| (c.clone(), a.to_vec())).unwrap_or_default();
-                servers.push(obj! { "name" => ext.name(), "command" => cmd, "args" => args, "env" => env });
+                servers.push(obj! { "name" => wire_name.as_str(), "command" => cmd, "args" => args, "env" => env });
                 self.st.lock().unwrap().by_key.insert(key.clone(), server_id.clone());
                 srv.key = Some(key);
             } else {
-                servers.push(obj! { "type" => "acp", "name" => ext.name(), "serverId" => server_id.as_str() });
+                servers.push(obj! { "type" => "acp", "name" => wire_name.as_str(), "serverId" => server_id.as_str() });
             }
             self.st.lock().unwrap().servers.insert(server_id.clone(), srv);
             if let Some(t) = instructions { if !o.in_mcp { prompts.push(Value::from(t)); } }
@@ -240,7 +252,7 @@ impl ExtensionsApi for ExtensionHost {
             }
             picked.push((ext.clone(), if binding.as_bool() == Some(true) { Value::object() } else { binding }));
         }
-        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: None, forked_from, cached: a.get("cached").truthy() }, picked)
+        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, unique_names: a.get("uniqueNames").truthy(), session_id: None, forked_from, cached: a.get("cached").truthy() }, picked)
     }
 
     fn declarations(&self, a: Value) -> RpcResult<Value> {
@@ -252,7 +264,7 @@ impl ExtensionsApi for ExtensionHost {
         let Some(kept_map) = kept.as_object() else { return Ok(empty()); };
         // a binding saved by an earlier session is only re-served when the extension still allows it for this agent
         let picked = kept_map.iter().filter_map(|(n, b)| self.ext(n).filter(|e| e.allows(hub_id, agent_id, b)).map(|e| (e.clone(), b.clone()))).collect();
-        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, session_id: Some(sid), forked_from: None, cached: a.get("cached").truthy() }, picked)
+        self.open(Open { hub_id, agent_id, cwd, transport, in_mcp, unique_names: a.get("uniqueNames").truthy(), session_id: Some(sid), forked_from: None, cached: a.get("cached").truthy() }, picked)
     }
 
     fn bind(&self, ids: &Value, session_id: &str) {
@@ -314,6 +326,21 @@ impl ExtensionsApi for ExtensionHost {
 
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool {
         self.st.lock().unwrap().servers.values().any(|e| e.hub_id == hub_id && e.session_id.as_deref() == Some(session_id) && e.ext.name() == name)
+    }
+
+    fn wire_name(&self, hub_id: &str, session_id: &str, name: &str) -> Option<String> {
+        self.st.lock().unwrap().servers.values()
+            .find(|e| e.hub_id == hub_id && e.session_id.as_deref() == Some(session_id) && e.ext.name() == name)
+            .map(|e| e.wire_name.clone())
+    }
+
+    fn serves_wire(&self, hub_id: &str, session_id: &str, name: &str, wire_name: &str) -> bool {
+        self.st.lock().unwrap().servers.values().any(|e| {
+            e.hub_id == hub_id
+                && e.session_id.as_deref() == Some(session_id)
+                && e.ext.name() == name
+                && e.wire_name == wire_name
+        })
     }
 
     fn names(&self, hub_id: &str, session_id: &str) -> Vec<String> {

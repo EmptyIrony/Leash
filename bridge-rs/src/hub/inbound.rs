@@ -95,6 +95,85 @@ fn agy_unjudged_auto_review(params: &Value) -> bool {
         && ar.at(&["trigger", "type"]).as_str() == Some("default_fallback")
 }
 
+use std::collections::VecDeque;
+
+const MAX_TRACKED_AGY_CALLS: usize = 200;
+
+#[derive(Clone, Debug, PartialEq)]
+enum AgyTracked {
+    Call { server: String, tool: String, args: Value },
+    Other,
+}
+
+/// Tracks active Antigravity `call_mcp_tool` calls by `(session, toolCallId)` so a bare `session/request_permission`
+/// or `tool_call_update` that omits `name`/`args`/`rawInput` is tied to its `tool_call` in the same session.
+/// A title alone is never proof, and any contradiction taints the id.
+#[derive(Default)]
+pub(crate) struct AgyCallTracker {
+    known: VecDeque<(String, AgyTracked)>,
+}
+
+impl AgyCallTracker {
+    /// Inspects an `agy` tool event or permission `toolCall`. Returns `Some(enriched)` when `u` lacked
+    /// structured `call_mcp_tool` fields (or arguments) that were supplied by an earlier update of the same
+    /// `(session, toolCallId)`.
+    pub(crate) fn resolve(&mut self, session: &str, u: &Value) -> Option<Value> {
+        let ended = matches!(u.get("status").as_str(), Some("completed" | "failed" | "cancelled"));
+        let now = match crate::workspace::cards::agy_mcp_call(u) {
+            Some((server, tool, args)) => Some(AgyTracked::Call { server, tool, args }),
+            None => {
+                let name = u.get("name");
+                let has_input = ["args", "rawInput"].into_iter().any(|k| {
+                    let v = u.get(k);
+                    !v.is_null() && !v.as_object().is_some_and(|m| m.is_empty())
+                });
+                if name.as_str() == Some("call_mcp_tool") && !has_input {
+                    None
+                } else if !name.is_null() || has_input {
+                    Some(AgyTracked::Other)
+                } else {
+                    None
+                }
+            }
+        };
+        let id = u.get("toolCallId").as_str().filter(|i| !i.is_empty())?;
+        let key = format!("{}\n{}", session, id);
+        let before = self.known.iter().position(|(k, _)| *k == key).and_then(|i| self.known.remove(i)).map(|(_, v)| v);
+        let before = before.filter(|_| u.get("sessionUpdate").as_str() != Some("tool_call"));
+        let had_input_now = matches!(&now, Some(AgyTracked::Call { args, .. }) if !args.as_object().is_some_and(|m| m.is_empty()));
+        let merged = match (before, now.clone()) {
+            (Some(b), None) => Some(b),
+            (Some(AgyTracked::Call { server: bs, tool: bt, args: ba }), Some(AgyTracked::Call { server, tool, args }))
+                if bs == server && bt == tool =>
+            {
+                let args = if had_input_now { args } else { ba };
+                Some(AgyTracked::Call { server, tool, args })
+            }
+            (Some(_), Some(_)) => Some(AgyTracked::Other),
+            (None, n) => n,
+        };
+        if !ended && let Some(m) = &merged {
+            self.known.push_back((key, m.clone()));
+            if self.known.len() > MAX_TRACKED_AGY_CALLS { self.known.pop_front(); }
+        }
+        let Some(AgyTracked::Call { server, tool, args }) = merged else { return None };
+        // Already fully described on `u` itself.
+        if now.is_some() && had_input_now { return None; }
+        // Bare progress updates carry no display fields; leave them untouched so clients keep prior content.
+        let shows = ["args", "rawInput", "title", "name"].iter().any(|k| u.has(k)) || ended || u.get("sessionUpdate").is_null();
+        if !shows { return None; }
+        let mut out = u.clone();
+        out.set("name", "call_mcp_tool");
+        out.remove("args");
+        out.set("rawInput", obj! { "ServerName" => server, "ToolName" => tool, "Arguments" => args });
+        Some(out)
+    }
+
+    pub(crate) fn forget(&mut self, session: &str) {
+        self.known.retain(|(k, _)| k.split('\n').next() != Some(session));
+    }
+}
+
 /// What a harness `session/request_permission` targets when it names a tool of a bridge-served extension.
 enum BridgeTool {
     /// A mutating tool of `leash_workspace` (`workspace == true`) or `local_mcp` (`workspace == false`).
@@ -138,7 +217,13 @@ impl Hub {
         }
         self.session_mut(&mut st, &sid, None);
         let raw = params.get("update");
-        let u = self.ordinary_card(&sid, normalize_update(if raw.is_null() { &Value::Null } else { raw }));
+        let resolved = if self.is_agy(&st) && super::util::is_tool(raw) {
+            st.agy_calls.resolve(&sid, raw)
+        } else {
+            None
+        };
+        let src = resolved.as_ref().unwrap_or(raw);
+        let u = self.ordinary_card(&sid, normalize_update(if src.is_null() { &Value::Null } else { src }));
         let mut u = if u.is_null() { Value::object() } else { u };
         let synth_u = if u.get("rawOutput").is_null() && !raw.get("rawOutput").is_null() && super::util::is_tool(&u) {
             let mut c = u.clone();
@@ -294,6 +379,7 @@ impl Hub {
                 }
             }
             let mut sid = sid.unwrap();
+            let asked_in = sid.clone();
             // a subagent's request names its child session: file it under the root, which shows and cancels it
             let subagent = match st.children.get(&sid) {
                 Some(c) => {
@@ -304,7 +390,13 @@ impl Hub {
                 None => None,
             };
             let is_agy = self.is_agy(&st);
-            if method == "session/request_permission" && subagent.is_none() && self.own_tool(is_agy, &sid, params.get("toolCall")) {
+            let resolved_tc = if method == "session/request_permission" && is_agy && params.get("toolCall").is_object() {
+                st.agy_calls.resolve(&asked_in, params.get("toolCall"))
+            } else {
+                None
+            };
+            let tc_ref = resolved_tc.as_ref().unwrap_or_else(|| params.get("toolCall"));
+            if method == "session/request_permission" && subagent.is_none() && self.own_tool(is_agy, &sid, tc_ref) {
                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
             }
             // Tools of bridge-served `leash_workspace` and `local_mcp` servers (R1, PR6 R2):
@@ -319,7 +411,7 @@ impl Hub {
             //     `default_fallback` escalation (and let the bridge's own gate decide on arrival); real agy reviewer
             //     triggers, Claude Auto classifier escalations, and local_mcp still show the card unless allow_always.
             let bridge_tool = if method == "session/request_permission" {
-                self.bridge_tool(is_agy, &sid, params.get("toolCall"))
+                self.bridge_tool(is_agy, &sid, tc_ref)
             } else {
                 None
             };
@@ -375,10 +467,23 @@ impl Hub {
                     return;
                 }
             }
+            if method == "session/request_permission" && is_agy && bridge_tool.is_none() && self.serves_workspace(&sid) {
+                let should_log = st.sessions.get_mut(&sid).is_some_and(|s| {
+                    let in_auto = !s.auto_approve && session_mode(s).is_some_and(|m| normalized_mode(&m) == "auto");
+                    in_auto && !std::mem::replace(&mut s.logged_unrecognized_agy_auto, true)
+                });
+                if should_log {
+                    self.log(format!(
+                        "unrecognized permission request in Auto on workspace conversation (card kept): {}",
+                        crate::workspace::cards::agy_request_shape(params.get("toolCall")),
+                    ));
+                }
+            }
             // the phone shows a permission's tool from the request alone: it gets the notes the log's events carry
             let mut params = params;
             if method == "session/request_permission" && params.get("toolCall").is_object() {
-                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, params.get("toolCall").clone()));
+                let tc_in = resolved_tc.unwrap_or_else(|| params.get("toolCall").clone());
+                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, tc_in));
                 params.set("toolCall", tc);
             }
             let key = self.next_key(&mut st, 'r');
@@ -427,8 +532,10 @@ impl Hub {
     /// A permission request for a tool of a server of the bridge's own that it serves to this conversation.
     fn own_tool(&self, is_agy: bool, sid: &str, tool_call: &Value) -> bool {
         if is_agy && let Some((server, tool, _)) = crate::workspace::cards::agy_mcp_call(tool_call) {
-            let matched = OWN_TOOLS.iter().any(|(s, tools)| *s == server && tools.contains(&tool));
-            return matched && self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, server));
+            let Some(ext) = &self.extensions else { return false };
+            return OWN_TOOLS.iter().any(|(s, tools)| {
+                tools.contains(&tool.as_str()) && ext.serves_wire(&self.id, sid, s, &server)
+            });
         }
         let cc = tool_call.get("_meta").get("claudeCode");
         let name = if tool_call.get("name").is_null() { cc.get("toolName") } else { tool_call.get("name") };
@@ -440,12 +547,19 @@ impl Hub {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, own))
     }
 
+    fn serves_workspace(&self, sid: &str) -> bool {
+        self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, crate::workspace::WORKSPACE_SERVER))
+    }
+
+    fn workspace_wire_name(&self, sid: &str) -> Option<String> {
+        self.extensions.as_ref()?.wire_name(&self.id, sid, crate::workspace::WORKSPACE_SERVER)
+    }
+
     /// A tool event or an approval's `toolCall` as the phones get it: a call of the workspace's tools looks like a call of
     /// the harness's own (workspace/cards.rs), in the conversations that have a workspace.
     pub(super) fn ordinary_card(&self, sid: &str, u: Value) -> Value {
-        let Some(card) = crate::workspace::cards::ordinary(&u) else { return u };
-        let srv = crate::workspace::WORKSPACE_SERVER;
-        if self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, srv)) { card } else { u }
+        let Some(ws_wire) = self.workspace_wire_name(sid) else { return u };
+        crate::workspace::cards::ordinary_for(&u, &ws_wire).unwrap_or(u)
     }
 
     /// Identifies a tool of a bridge-served `leash_workspace` or `local_mcp` server attached to `sid`, using structured
@@ -455,16 +569,17 @@ impl Hub {
         let ws_srv = crate::workspace::WORKSPACE_SERVER;
 
         // Antigravity invokes MCP servers via `call_mcp_tool` with `{ServerName, ToolName, Arguments}`.
-        // Match only `leash_workspace` with a known tool; `local_mcp` keeps asking as before.
+        // Match only the exact per-session wire name registered for `leash_workspace` with a known tool;
+        // `local_mcp` keeps asking as before.
         if is_agy && let Some((server, tool, _)) = crate::workspace::cards::agy_mcp_call(tool_call) {
-            if server != ws_srv || !ext.serves(&self.id, sid, ws_srv) {
+            if !ext.serves_wire(&self.id, sid, ws_srv, &server) {
                 return None;
             }
-            if crate::workspace::ext::needs_no_approval(tool) {
+            if crate::workspace::ext::needs_no_approval(&tool) {
                 return Some(BridgeTool::WorkspaceNoApproval);
             }
-            if crate::workspace::ext::is_known_mutating_tool(tool) {
-                let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
+            if crate::workspace::ext::is_known_mutating_tool(&tool) {
+                let kind = if matches!(tool.as_str(), "Write" | "Edit") { "edit" } else { "execute" };
                 return Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, tool), kind, workspace: true });
             }
             return None;
@@ -479,15 +594,16 @@ impl Hub {
         let server = mcp_server.get("name").as_str();
         let raw = tool_call.get("name").as_str().or_else(|| cc.get("toolName").as_str())?;
 
-        if server.is_none() || server == Some(ws_srv) {
-            let ws_double = format!("mcp__{}__", ws_srv);
-            let ws_single = format!("mcp_{}_", ws_srv);
+        if let Some(ws_wire) = ext.wire_name(&self.id, sid, ws_srv)
+            && (server.is_none() || server == Some(ws_wire.as_str()))
+        {
+            let ws_double = format!("mcp__{}__", ws_wire);
+            let ws_single = format!("mcp_{}_", ws_wire);
             if let Some(tool) = raw
                 .strip_prefix(ws_double.as_str())
                 .or_else(|| raw.strip_prefix(ws_single.as_str()))
-                .or_else(|| if server == Some(ws_srv) { Some(raw) } else { None })
+                .or_else(|| if server == Some(ws_wire.as_str()) { Some(raw) } else { None })
                 && !tool.is_empty()
-                && ext.serves(&self.id, sid, ws_srv)
             {
                 if crate::workspace::ext::needs_no_approval(tool) {
                     return Some(BridgeTool::WorkspaceNoApproval);

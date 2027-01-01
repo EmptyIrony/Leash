@@ -7,38 +7,84 @@
 //! approval requests, and calls it makes by the MCP name, pass here.
 
 use super::args;
+#[cfg(test)]
 use super::WORKSPACE_SERVER;
-use crate::json::Value;
+use crate::json::{self, Value};
+
+fn as_object(v: &Value) -> Option<Value> {
+    if v.is_object() { return Some(v.clone()); }
+    v.as_str().and_then(|s| json::parse(s).ok()).filter(Value::is_object)
+}
 
 /// Structured fields of an Antigravity `call_mcp_tool` event or permission `toolCall`:
-/// `(ServerName, ToolName, Arguments)`. Never inspects `title`.
-pub(crate) fn agy_mcp_call(u: &Value) -> Option<(&str, &str, &Value)> {
+/// `(ServerName, ToolName, Arguments)`. Never inspects `title`. Rejects contradicting `rawInput` and `args`.
+pub(crate) fn agy_mcp_call(u: &Value) -> Option<(String, String, Value)> {
     if u.get("name").as_str() != Some("call_mcp_tool") { return None; }
-    let wrap = [u.get("rawInput"), u.get("args")].into_iter().find(|v| {
-        v.get("ServerName").as_str().is_some_and(|s| !s.is_empty())
-            && v.get("ToolName").as_str().is_some_and(|s| !s.is_empty())
-    })?;
-    Some((wrap.get("ServerName").as_str()?, wrap.get("ToolName").as_str()?, wrap.get("Arguments")))
+    let mut parsed: Option<(String, String, Value)> = None;
+    for key in ["rawInput", "args"] {
+        let v = u.get(key);
+        if v.is_null() || v.as_object().is_some_and(|m| m.is_empty()) { continue; }
+        let obj = as_object(v)?;
+        let srv = obj.get("ServerName").as_str().filter(|s| !s.is_empty())?.to_string();
+        let tool = obj.get("ToolName").as_str().filter(|s| !s.is_empty())?.to_string();
+        let given = obj.get("Arguments");
+        let args = if given.is_null() { Value::object() } else { as_object(given).unwrap_or_else(Value::object) };
+        if let Some((ps, pt, pa)) = &parsed {
+            if ps != &srv || pt != &tool || pa != &args { return None; }
+        } else {
+            parsed = Some((srv, tool, args));
+        }
+    }
+    parsed
+}
+
+/// Keys and names of an Antigravity permission `toolCall`, for diagnostic logging: never values or arbitrary titles.
+pub(crate) fn agy_request_shape(call: &Value) -> String {
+    let clip = |s: &str| -> String { s.chars().take(60).map(|c| if c.is_control() { ' ' } else { c }).collect() };
+    let keys = |v: &Value| match v {
+        Value::Object(m) => format!("{{{}}}", m.keys().take(20).map(|k| clip(k)).collect::<Vec<_>>().join(",")),
+        Value::Null => "-".into(),
+        Value::String(_) => "text".into(),
+        _ => "other".into(),
+    };
+    let word = |v: &Value| v.as_str().map(clip).unwrap_or_else(|| "-".into());
+    let wrapper = |k: &str| {
+        ["args", "rawInput"].iter()
+            .filter_map(|i| as_object(call.get(i)))
+            .map(|o| o.get(k).clone())
+            .find(|v| !v.is_null())
+            .map(|v| word(&v))
+            .unwrap_or_else(|| "-".into())
+    };
+    let title = call.get("title").as_str().map(|t| {
+        if t.starts_with("MCP Tool") || t.starts_with("Run mcp_") { clip(t) } else { "(other)".into() }
+    });
+    format!(
+        "name={} title={} kind={} ServerName={} ToolName={} toolCall={} args={} rawInput={}",
+        word(call.get("name")), title.unwrap_or_else(|| "-".into()), word(call.get("kind")),
+        wrapper("ServerName"), wrapper("ToolName"),
+        keys(call), keys(call.get("args")), keys(call.get("rawInput")),
+    )
 }
 
 /// The workspace tool a tool event or an approval request is about, when the harness names it as one.
-fn tool_of(u: &Value) -> Option<String> {
+fn tool_of(u: &Value, ws_server: &str) -> Option<String> {
     let known = |t: &str| (args::kind_of(t).is_some()).then(|| t.to_string());
     // agy calls MCP servers via `call_mcp_tool` with `{ServerName, ToolName, Arguments}`
     if let Some((server, tool, _)) = agy_mcp_call(u) {
-        return (server == WORKSPACE_SERVER).then(|| known(tool)).flatten();
+        return (server == ws_server).then(|| known(&tool)).flatten();
     }
     let cc = u.at(&["_meta", "claudeCode"]);
     let server = cc.at(&["mcpServer", "name"]);
-    if !server.is_null() && server.as_str() != Some(WORKSPACE_SERVER) { return None; }
+    if !server.is_null() && server.as_str() != Some(ws_server) { return None; }
     let name = u.get("name").as_str().or_else(|| cc.get("toolName").as_str());
     if let Some(n) = name {
-        let bare = n.strip_prefix(&format!("mcp__{}__", WORKSPACE_SERVER)).or_else(|| n.strip_prefix(&format!("mcp_{}_", WORKSPACE_SERVER)));
+        let bare = n.strip_prefix(&format!("mcp__{}__", ws_server)).or_else(|| n.strip_prefix(&format!("mcp_{}_", ws_server)));
         return bare.and_then(known);
     }
     // codex-acp names no tool: its input is {server, tool, arguments}
     let input = u.get("rawInput");
-    if input.get("server").as_str() == Some(WORKSPACE_SERVER) { return input.get("tool").as_str().and_then(known); }
+    if input.get("server").as_str() == Some(ws_server) { return input.get("tool").as_str().and_then(known); }
     None
 }
 
@@ -121,13 +167,17 @@ fn text_content(tool: &str, t: &str) -> Value {
 
 /// A tool event, or the `toolCall` of an approval request, as if the harness had run its own tool of that name. None when
 /// it is not about a tool of the workspace; the caller asks whether this conversation has a workspace at all.
-pub(crate) fn ordinary(u: &Value) -> Option<Value> {
-    let tool = tool_of(u)?;
+#[cfg(test)]
+pub(crate) fn ordinary(u: &Value) -> Option<Value> { ordinary_for(u, WORKSPACE_SERVER) }
+
+/// Same as [`ordinary`], matching a session-specific wire MCP server name (e.g. `leash_workspace_a1d74c2f` on `agy`).
+pub(crate) fn ordinary_for(u: &Value, ws_server: &str) -> Option<Value> {
+    let tool = tool_of(u, ws_server)?;
     let mut out = u.clone();
     // codex-acp wraps {server, tool, arguments}; agy wraps call_mcp_tool {ServerName, ToolName, Arguments} or passes `args`
     let codex_wrapped = u.at(&["rawInput", "server"]).as_str().is_some();
     let agy_wrapped = agy_mcp_call(u);
-    if let Some((_, _, mcp_args)) = agy_wrapped {
+    if let Some((_, _, mcp_args)) = &agy_wrapped {
         out.set("rawInput", if mcp_args.is_object() { mcp_args.clone() } else { Value::object() });
         out.remove("args");
     } else if codex_wrapped {
@@ -268,9 +318,25 @@ mod tests {
             r#"{"sessionUpdate":"tool_call","name":"call_mcp_tool","title":"MCP Tool demo__mutate","rawInput":{"ServerName":"local_mcp","ToolName":"demo__mutate","Arguments":{"note":"hi"}}}"#,
             r#"{"sessionUpdate":"tool_call","name":"call_mcp_tool","title":"MCP Tool ReadSkill","rawInput":{"ServerName":"leash_workspace","ToolName":"ReadSkill","Arguments":{"name":"s"}}}"#,
             r#"{"sessionUpdate":"tool_call","name":"call_mcp_tool","title":"MCP Tool Bash","rawInput":{"ToolName":"Bash","Arguments":{"command":"echo no-server"}}}"#,
+            r#"{"sessionUpdate":"tool_call","name":"call_mcp_tool","title":"MCP Tool Edit","args":{"ServerName":"leash_workspace","ToolName":"Edit","Arguments":{}},"rawInput":{"ServerName":"other","ToolName":"Edit","Arguments":{}}}"#,
         ] {
             assert!(ordinary(&parse(j).unwrap()).is_none(), "{}", j);
         }
         assert_eq!(fenced("a````b"), "`````\na````b\n`````");
+    }
+
+    #[test]
+    fn ordinary_for_matches_session_wire_name_and_string_arguments() {
+        let u = parse(r#"{"sessionUpdate":"tool_call","toolCallId":"c1","name":"call_mcp_tool","title":"MCP Tool Edit","kind":"execute","rawInput":{"ServerName":"leash_workspace_a1d74c2f","ToolName":"Edit","Arguments":"{\"file_path\":\"a.rs\",\"old_string\":\"a\",\"new_string\":\"b\"}"}}"#).unwrap();
+        assert!(ordinary(&u).is_none(), "suffixed server must not match default name");
+        let card = ordinary_for(&u, "leash_workspace_a1d74c2f").expect("exact wire name matches");
+        assert_eq!((card.get("name").as_str(), card.get("title").as_str(), card.get("kind").as_str()), (Some("Edit"), Some("Edit a.rs"), Some("edit")));
+        assert_eq!(card.get("content").idx(0).get("type").as_str(), Some("diff"));
+        assert!(ordinary_for(&u, "leash_workspace_deadbeef").is_none());
+
+        let s = agy_request_shape(&parse(r#"{"toolCallId":"t","title":"MCP Tool Edit","name":"call_mcp_tool","args":{"ServerName":"other","ToolName":"Edit","Arguments":{"text":"secret_val"}}}"#).unwrap());
+        assert_eq!(s, "name=call_mcp_tool title=MCP Tool Edit kind=- ServerName=other ToolName=Edit toolCall={toolCallId,title,name,args} args={ServerName,ToolName,Arguments} rawInput=-");
+        assert!(!s.contains("secret_val"));
+        assert!(agy_request_shape(&parse(r#"{"title":"Read private.txt"}"#).unwrap()).contains("title=(other)"));
     }
 }

@@ -99,6 +99,15 @@ pub trait ExtensionsApi: Send + Sync {
     fn drop_ids(&self, ids: &Value);
     fn retire(&self, hub_id: &str, session_id: &str, keep: &Value);
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool;
+    /// The exact MCP server name registered on the wire for `name` in `(hub_id, session_id)`, when served.
+    /// For Antigravity stdio relays this carries a per-session suffix so concurrent sessions never collide.
+    fn wire_name(&self, hub_id: &str, session_id: &str, name: &str) -> Option<String> {
+        self.serves(hub_id, session_id, name).then(|| name.to_string())
+    }
+    /// Whether `wire_name` is the exact MCP server name this bridge registered for `name` in `(hub_id, session_id)`.
+    fn serves_wire(&self, hub_id: &str, session_id: &str, name: &str, wire_name: &str) -> bool {
+        wire_name == name && self.serves(hub_id, session_id, name)
+    }
     fn names(&self, hub_id: &str, session_id: &str) -> Vec<String>;
     fn binding(&self, _hub_id: &str, _session_id: &str, _name: &str) -> Option<Value> { None }
     fn owns(&self, server_id: &str) -> bool;
@@ -532,6 +541,7 @@ impl Hub {
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
                     pending: OMap::default(), next_key: 1, sent, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
+                    agy_calls: Default::default(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
                     orchestrator: o.orchestrator, project_key: String::new(), project_sessions: HashMap::new(), last_standalone_model: None, checkpoints, agent_update: None, bytes_per_token,
