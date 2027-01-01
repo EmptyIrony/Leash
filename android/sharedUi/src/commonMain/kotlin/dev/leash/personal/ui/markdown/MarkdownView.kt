@@ -2,12 +2,12 @@ package dev.leash.personal.ui.markdown
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,6 +71,7 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.CodeBlock as CodeBlockView
 import dev.leash.personal.ui.design.components.Hairline
+import dev.leash.personal.ui.design.components.HorizontalScrollBox
 import dev.leash.personal.ui.design.isDesktopPlatform
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.semibold
@@ -518,22 +519,25 @@ private fun MarkdownTable(t: Block.Table, number: Int, onOpenFile: (String) -> U
         val widths = remember(columns, maxWidth) { columns.fit(maxWidth.value).map { it.dp } }
         val numeric = columns.numeric
         val tableWidth = widths.fold(0.dp) { acc, w -> acc + w }
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
-            (listOf(t.header) + t.rows).forEachIndexed { ri, row ->
-                Row(Modifier.background(if (ri == 0) headerTint else Color.Transparent)) {
-                    for (col in 0 until n) {
-                        val a = t.align.getOrElse(col) { 0 }
-                        val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
-                        InlineText(
-                            rememberInline(row.getOrNull(col) ?: "", onOpenFile),
-                            if (ri == 0) Leash.type.subheadline.semibold() else Leash.type.subheadline.copy(fontFeatureSettings = if (numeric[col]) "tnum" else null),
-                            if (ri == 0) c.textSecondary else color,
-                            Modifier.width(widths[col]).padding(horizontal = 12.dp, vertical = 9.dp),
-                            textAlign = align, index = blockIndex(number, ri * n + col),
-                        )
+        val scroll = rememberScrollState()
+        HorizontalScrollBox(scroll, barPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)) { scrollModifier ->
+            Column(scrollModifier) {
+                (listOf(t.header) + t.rows).forEachIndexed { ri, row ->
+                    Row(Modifier.background(if (ri == 0) headerTint else Color.Transparent)) {
+                        for (col in 0 until n) {
+                            val a = t.align.getOrElse(col) { 0 }
+                            val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
+                            InlineText(
+                                rememberInline(row.getOrNull(col) ?: "", onOpenFile),
+                                if (ri == 0) Leash.type.subheadline.semibold() else Leash.type.subheadline.copy(fontFeatureSettings = if (numeric[col]) "tnum" else null),
+                                if (ri == 0) c.textSecondary else color,
+                                Modifier.width(widths[col]).padding(horizontal = 12.dp, vertical = 9.dp),
+                                textAlign = align, index = blockIndex(number, ri * n + col),
+                            )
+                        }
                     }
+                    if (ri < t.rows.size) Box(Modifier.width(tableWidth).height(with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }).background(c.hairline))
                 }
-                if (ri < t.rows.size) Box(Modifier.width(tableWidth).height(with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }).background(c.hairline))
             }
         }
     }
