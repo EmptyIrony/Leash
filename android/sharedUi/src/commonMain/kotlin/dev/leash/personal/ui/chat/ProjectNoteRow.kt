@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Help
@@ -70,10 +69,12 @@ import dev.leash.personal.ui.design.Motion
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.markdown.BlockKind
+import dev.leash.personal.ui.markdown.BlockText
+import dev.leash.personal.ui.markdown.LocalSelectionRow
+import dev.leash.personal.ui.markdown.MessageBlock
 import dev.leash.personal.ui.markdown.SelectableMessage
-import dev.leash.personal.ui.markdown.rememberMessageSelection
-import dev.leash.personal.ui.markdown.tableCell
-import dev.leash.personal.ui.markdown.textInBlock
+import dev.leash.personal.ui.markdown.blockIndex
 import dev.leash.personal.ui.res.Res
 import dev.leash.personal.ui.res.copy
 import dev.leash.personal.ui.res.proj_note_brief
@@ -95,6 +96,7 @@ import dev.leash.personal.ui.res.proj_note_wait_permission
 import dev.leash.personal.ui.res.proj_note_wait_question
 import dev.leash.personal.ui.res.proj_note_wait_stopped
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Exact fold rule from `ios/Leash/Views/Projects/ProjectNoteRow.swift`. */
@@ -116,7 +118,24 @@ fun ProjectNoteRow(
     onOpenTask: (taskId: String) -> Unit = {},
     initialExpanded: Boolean = false,
 ) {
+    val labels = projectNoteStatusLabels()
+    SelectableMessage(0, { projectNoteBlocks(note, item.text, unfolded = true, labels) }) { message ->
+        ProjectNoteCard(item, note, message, modifier, canOpenTask, onOpenTask, initialExpanded)
+    }
+}
+
+@Composable
+private fun ProjectNoteCard(
+    item: MessageItem,
+    note: ProjectNote,
+    message: SelectableMessage?,
+    modifier: Modifier,
+    canOpenTask: (taskId: String) -> Boolean,
+    onOpenTask: (taskId: String) -> Unit,
+    initialExpanded: Boolean,
+) {
     val c = Leash.colors
+    val selectionRow = LocalSelectionRow.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val text = remember(item.text) { item.text.trim() }
@@ -124,7 +143,6 @@ fun ProjectNoteRow(
     val events = note.events.orEmpty()
     var expanded by remember(item.id, initialExpanded) { mutableStateOf(initialExpanded) }
     var menuOpen by remember { mutableStateOf(false) }
-    val selection = rememberMessageSelection()
     var copied by remember { mutableStateOf("") }
 
     val headerStyle = remember { TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold) }
@@ -140,14 +158,14 @@ fun ProjectNoteRow(
                     while (true) {
                         val ev = awaitPointerEvent()
                         if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
-                            copied = selection?.text ?: text
+                            copied = message?.clickedText ?: text
                             menuOpen = copied.isNotEmpty()
                         }
                     }
                 }
             },
     ) {
-        SelectableMessage(selection) { Column(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .clip(shape)
@@ -167,14 +185,12 @@ fun ProjectNoteRow(
                     modifier = Modifier.size(14.dp),
                     tint = c.accent,
                 )
-                DisableSelection {
-                    Text(
-                        projectNoteTitle(note.kind),
-                        style = headerStyle,
-                        color = c.accent,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    projectNoteTitle(note.kind),
+                    style = headerStyle,
+                    color = c.accent,
+                    maxLines = 1,
+                )
             }
 
             // Events list (clickable when task is still on a project board)
@@ -203,8 +219,9 @@ fun ProjectNoteRow(
 
             // Words (shown when no events, or when expanded)
             if (text.isNotEmpty() && (events.isEmpty() || expanded)) {
-                Text(
+                BlockText(
                     text,
+                    index = NOTE_WORDS,
                     style = wordsStyle,
                     color = c.textPrimary,
                     maxLines = if (folds && !expanded) 4 else Int.MAX_VALUE,
@@ -218,18 +235,16 @@ fun ProjectNoteRow(
                 Row(
                     Modifier
                         .clip(ContinuousShape(4.dp))
-                        .clickable { expanded = !expanded }
+                        .clickable { expanded = !expanded; selectionRow?.unfolded = expanded }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    DisableSelection {
-                        Text(
-                            stringResource(if (expanded) Res.string.proj_note_show_less else Res.string.proj_note_show_more),
-                            style = headerStyle,
-                            color = c.textSecondary,
-                        )
-                    }
+                    Text(
+                        stringResource(if (expanded) Res.string.proj_note_show_less else Res.string.proj_note_show_more),
+                        style = headerStyle,
+                        color = c.textSecondary,
+                    )
                     Icon(
                         Icons.Rounded.KeyboardArrowDown,
                         contentDescription = null,
@@ -238,7 +253,7 @@ fun ProjectNoteRow(
                     )
                 }
             }
-        } }
+        }
 
         if (copied.isNotEmpty()) {
             DropdownMenu(
@@ -283,8 +298,9 @@ private fun ProjectNoteEventLine(
             tint = statusColor,
         )
         Spacer(Modifier.width(7.dp))
-        Text(
-            remember(event.title, row) { textInBlock(event.title, tableCell(row, 0)) },
+        BlockText(
+            event.title,
+            index = noteEventIndex(row, 0),
             style = wordsStyle,
             color = c.textPrimary,
             maxLines = 2,
@@ -292,8 +308,9 @@ private fun ProjectNoteEventLine(
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        Text(
-            remember(statusLabel, row) { textInBlock(statusLabel, tableCell(row, 1)) },
+        BlockText(
+            statusLabel,
+            index = noteEventIndex(row, 1),
             style = headerStyle,
             color = c.textSecondary,
             maxLines = 1,
@@ -354,21 +371,48 @@ private fun projectNoteStatusIcon(status: ProjectTaskStatus, reason: ProjectWait
 }
 
 @Composable
-private fun projectNoteStatusLabel(status: ProjectTaskStatus, reason: ProjectWaitReason?): String {
+private fun projectNoteStatusLabel(status: ProjectTaskStatus, reason: ProjectWaitReason?): String = stringResource(projectNoteStatusResource(status, reason))
+
+private fun projectNoteStatusResource(status: ProjectTaskStatus, reason: ProjectWaitReason?): StringResource {
     if (status == ProjectTaskStatus.WaitingOnYou && reason != null) {
         return when (reason) {
-            ProjectWaitReason.Permission -> stringResource(Res.string.proj_note_wait_permission)
-            ProjectWaitReason.Question -> stringResource(Res.string.proj_note_wait_question)
-            ProjectWaitReason.Decision -> stringResource(Res.string.proj_note_wait_decision)
-            ProjectWaitReason.Failed -> stringResource(Res.string.proj_note_wait_failed)
-            ProjectWaitReason.AgentDown -> stringResource(Res.string.proj_note_wait_agent_down)
-            ProjectWaitReason.Stopped -> stringResource(Res.string.proj_note_wait_stopped)
+            ProjectWaitReason.Permission -> Res.string.proj_note_wait_permission
+            ProjectWaitReason.Question -> Res.string.proj_note_wait_question
+            ProjectWaitReason.Decision -> Res.string.proj_note_wait_decision
+            ProjectWaitReason.Failed -> Res.string.proj_note_wait_failed
+            ProjectWaitReason.AgentDown -> Res.string.proj_note_wait_agent_down
+            ProjectWaitReason.Stopped -> Res.string.proj_note_wait_stopped
         }
     }
     return when (status) {
-        ProjectTaskStatus.Working -> stringResource(Res.string.proj_note_status_working)
-        ProjectTaskStatus.WaitingOnYou -> stringResource(Res.string.proj_note_status_waiting)
-        ProjectTaskStatus.ReadyForReview -> stringResource(Res.string.proj_note_status_review)
-        ProjectTaskStatus.Done -> stringResource(Res.string.proj_note_status_done)
+        ProjectTaskStatus.Working -> Res.string.proj_note_status_working
+        ProjectTaskStatus.WaitingOnYou -> Res.string.proj_note_status_waiting
+        ProjectTaskStatus.ReadyForReview -> Res.string.proj_note_status_review
+        ProjectTaskStatus.Done -> Res.string.proj_note_status_done
     }
+}
+
+/** The words a note's card shows for the status of an event, to copy them from a card that is not on screen. */
+@Composable
+fun projectNoteStatusLabels(): (ProjectEvent) -> String {
+    val labels = HashMap<StringResource, String>()
+    for (status in ProjectTaskStatus.entries) for (reason in ProjectWaitReason.entries + null) {
+        val res = projectNoteStatusResource(status, reason)
+        if (res !in labels) labels[res] = stringResource(res)
+    }
+    return remember(labels) { { labels.getValue(projectNoteStatusResource(it.status, it.reason)) } }
+}
+
+private fun noteEventIndex(event: Int, column: Int) = blockIndex(0, event * 2 + column)
+private val NOTE_WORDS = blockIndex(1)
+
+/** The texts of a note's card: each event with its status, then the words unless the card folds them away. */
+internal fun projectNoteBlocks(note: ProjectNote, text: String, unfolded: Boolean, statusLabel: (ProjectEvent) -> String): List<MessageBlock> = buildList {
+    val events = note.events.orEmpty()
+    events.forEachIndexed { i, e ->
+        add(MessageBlock(noteEventIndex(i, 0), e.title, BlockKind.Cell(i, 0)))
+        add(MessageBlock(noteEventIndex(i, 1), statusLabel(e), BlockKind.Cell(i, 1)))
+    }
+    val words = text.trim()
+    if (words.isNotEmpty() && (events.isEmpty() || unfolded)) add(MessageBlock(NOTE_WORDS, words))
 }

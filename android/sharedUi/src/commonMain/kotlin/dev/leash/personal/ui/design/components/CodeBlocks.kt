@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +42,7 @@ import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.PressScale
 import dev.leash.personal.ui.design.pressable
+import dev.leash.personal.ui.markdown.BlockText
 import kotlinx.coroutines.delay
 
 /** A line in a [DiffBlock]. */
@@ -107,7 +107,10 @@ fun DiffBlock(
     }
 }
 
-/** A fenced code block: sunken inset box, language + copy feedback header, mono 13 with horizontal scroll edge fades. */
+/**
+ * A fenced code block: sunken inset box, language + copy feedback header, mono 13 with horizontal scroll edge fades. In a message
+ * its code is block [index].
+ */
 @Composable
 fun CodeBlock(
     code: String,
@@ -115,6 +118,7 @@ fun CodeBlock(
     language: String? = null,
     copyLabel: String = "Copy",
     copiedLabel: String = "Copied",
+    index: Long = 0,
     onCopy: () -> Unit = {},
 ) {
     val c = Leash.colors
@@ -127,29 +131,26 @@ fun CodeBlock(
         }
     }
     Column(modifier.fillMaxWidth().clip(LeashShapes.inset).background(c.bgSunken).border(1.dp, c.hairline, LeashShapes.inset)) {
-        // not part of the code when a selection in a message runs across it
-        DisableSelection {
-            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(language ?: "code", style = Leash.type.caption2, color = c.textTertiary, modifier = Modifier.weight(1f))
-                Row(
-                    Modifier
-                        .heightIn(min = 36.dp)
-                        .pressable(onClickLabel = copyLabel) {
-                            copied = true
-                            onCopy()
-                        }
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        if (copied) LeashIcons.check else LeashIcons.copy,
-                        copyLabel,
-                        Modifier.size(14.dp),
-                        tint = if (copied) c.success else c.textTertiary,
-                    )
-                    if (copied) Text(copiedLabel, style = Leash.type.caption2, color = c.success)
-                }
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(language ?: "code", style = Leash.type.caption2, color = c.textTertiary, modifier = Modifier.weight(1f))
+            Row(
+                Modifier
+                    .heightIn(min = 36.dp)
+                    .pressable(onClickLabel = copyLabel) {
+                        copied = true
+                        onCopy()
+                    }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    if (copied) LeashIcons.check else LeashIcons.copy,
+                    copyLabel,
+                    Modifier.size(14.dp),
+                    tint = if (copied) c.success else c.textTertiary,
+                )
+                if (copied) Text(copiedLabel, style = Leash.type.caption2, color = c.success)
             }
         }
         val canBack = scroll.canScrollBackward
@@ -192,9 +193,9 @@ fun CodeBlock(
                         } else Modifier,
                 ),
         ) {
-            Text(
+            BlockText(
                 code, style = Leash.type.mono.copy(lineHeight = Leash.type.mono.lineHeight), color = c.textPrimary, softWrap = false,
-                modifier = Modifier.horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                modifier = Modifier.horizontalScroll(scroll).padding(start = 10.dp, end = 10.dp, bottom = 10.dp), index = index,
             )
         }
     }

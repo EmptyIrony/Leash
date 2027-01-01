@@ -84,6 +84,8 @@ import dev.leash.personal.ui.chat.UndoTarget
 import dev.leash.personal.ui.chat.UserSegment
 import dev.leash.personal.ui.chat.canContinueStop
 import dev.leash.personal.ui.chat.lockText
+import dev.leash.personal.ui.chat.messageBlocks
+import dev.leash.personal.ui.chat.projectNoteStatusLabels
 import dev.leash.personal.ui.chat.stopText
 import dev.leash.personal.ui.components.AgentIcon
 import dev.leash.personal.ui.design.ContinuousShape
@@ -98,7 +100,9 @@ import dev.leash.personal.ui.design.components.LeashButton
 import dev.leash.personal.ui.design.components.LoadingState
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.ScrollToBottomButton
-import dev.leash.personal.ui.markdown.messageSelectionArea
+import dev.leash.personal.ui.markdown.SelectableRow
+import dev.leash.personal.ui.markdown.TranscriptRows
+import dev.leash.personal.ui.markdown.rememberTranscriptSelection
 import dev.leash.personal.ui.res.retry
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
@@ -307,10 +311,24 @@ internal fun DesktopTranscript(
     val outgoing = store.outgoing
     val online = agentReady && store.attached
 
+    val statusLabel = projectNoteStatusLabels()
+    val rows = remember(items, running, outgoing.size, statusLabel) {
+        val tail = if (running) items.lastIndex - outgoing.size else -1
+        TranscriptRows(items.size, { items[it].id }) { i, unfolded -> items[i].messageBlocks(store, liveTail = i == tail, unfolded, statusLabel) }
+    }
+    val selection = rememberTranscriptSelection(store, rows, listState, bottomInset) { delta ->
+        // a drag beyond the edge is a person's scroll, like one with the scroll bar
+        pinController.beginScrollbarScroll()
+        listState.dispatchRawDelta(delta)
+        val changed = pinController.endScrollbarScroll(nearEnd())
+        userScrollTick++
+        if (changed) currentOnPinned(pinController.pinned)
+    }
+
     val c = Leash.colors
     Box(modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(userScrollConnection).messageSelectionArea(),
+            Modifier.fillMaxSize().nestedScroll(userScrollConnection).then(selection.modifier),
             state = listState,
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottomInset + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -350,27 +368,29 @@ internal fun DesktopTranscript(
                 val thinkingAnchor = if (liveTail && (item is DisplayItem.Activity || item is DisplayItem.Thought)) {
                     Modifier.projectThreadThinkingAnchor()
                 } else Modifier
-                Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout()).then(thinkingAnchor)) {
-                    Column {
-                        if (projectNote != null && item is DisplayItem.User) {
-                            val userItem = item.item
-                            val projects = state.projectsBoard?.projects.orEmpty()
-                            ProjectNoteRow(
-                                item = userItem,
-                                note = projectNote,
-                                canOpenTask = { tid -> projects.any { p -> p.tasks.any { it.id == tid } } },
-                                onOpenTask = { tid ->
-                                    val owner = projects.firstOrNull { p -> p.tasks.any { it.id == tid } }
-                                    if (owner != null) onOpenProjectTask(owner.id, tid)
-                                },
-                                modifier = Modifier
-                                    .padding(top = if (idx == 0) 0.dp else 12.dp)
-                                    .projectThreadCardEntrance(userItem.id),
-                            )
-                        } else {
-                            DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
+                SelectableRow(selection, item.id) {
+                    Reading(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.layout()).then(thinkingAnchor)) {
+                        Column {
+                            if (projectNote != null && item is DisplayItem.User) {
+                                val userItem = item.item
+                                val projects = state.projectsBoard?.projects.orEmpty()
+                                ProjectNoteRow(
+                                    item = userItem,
+                                    note = projectNote,
+                                    canOpenTask = { tid -> projects.any { p -> p.tasks.any { it.id == tid } } },
+                                    onOpenTask = { tid ->
+                                        val owner = projects.firstOrNull { p -> p.tasks.any { it.id == tid } }
+                                        if (owner != null) onOpenProjectTask(owner.id, tid)
+                                    },
+                                    modifier = Modifier
+                                        .padding(top = if (idx == 0) 0.dp else 12.dp)
+                                        .projectThreadCardEntrance(userItem.id),
+                                )
+                            } else {
+                                DisplayRow(item, idx == 0, store, blocked, liveTail = liveTail, onUndoUser = undo, onForkAnswer = fork, onOpenSubagent = onOpenSubagent)
+                            }
+                            if (waiting != null) OutgoingCaption(model, store, waiting, online, style = DeskType.meta, height = 32.dp)
                         }
-                        if (waiting != null) OutgoingCaption(model, store, waiting, online, style = DeskType.meta, height = 32.dp)
                     }
                 }
             }

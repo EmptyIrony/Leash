@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +47,7 @@ import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.tabular
+import dev.leash.personal.ui.markdown.BlockText
 import dev.leash.personal.ui.markdown.withScriptAwareItalics
 
 /**
@@ -58,7 +58,7 @@ fun UserBubble(text: String, modifier: Modifier = Modifier, onLongClick: (() -> 
     Row(modifier.fillMaxWidth().padding(start = 48.dp), horizontalArrangement = Arrangement.End) {
         var m: Modifier = Modifier
         if (onLongClick != null) m = m.pressable(scale = PressScale.Row, role = null, onLongClick = onLongClick, onClick = {})
-        Text(
+        BlockText(
             text,
             style = Leash.type.reading,
             color = Leash.colors.textPrimary,
@@ -76,8 +76,8 @@ fun ShellBubble(command: String, modifier: Modifier = Modifier) {
             Modifier.clip(LeashShapes.bubble).background(c.shellBubbleFill).padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            DisableSelection { Text("!", style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize).bold(), color = c.shell) }
-            Text(command, style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize), color = c.textPrimary)
+            Text("!", style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize).bold(), color = c.shell)
+            BlockText(command, style = Leash.type.mono.copy(fontSize = Leash.type.callout.fontSize), color = c.textPrimary)
         }
     }
 }

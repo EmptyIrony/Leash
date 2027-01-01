@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.team.TeamBoard
@@ -46,9 +47,35 @@ import dev.leash.personal.ui.design.rememberLivePhase
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.design.shimmer
 import dev.leash.personal.ui.design.tabular
+import dev.leash.personal.ui.markdown.BlockText
 import dev.leash.personal.ui.markdown.MarkdownView
+import dev.leash.personal.ui.markdown.MessageBlocks
+import dev.leash.personal.ui.markdown.SelectableMessage
+import dev.leash.personal.ui.markdown.markdownBlocks
+import dev.leash.personal.ui.markdown.plainBlocks
 import dev.leash.personal.ui.chat.FileChip
 import dev.leash.personal.ui.chat.MessageMenu
+
+/** The texts of an entry that the mouse can select, as [TeamTimelineEntry] draws them: what someone wrote, not names, times and badges. */
+fun TeamEntry.messageBlocks(): List<MessageBlocks> {
+    val blocks = when (val k = kind) {
+        is TeamEntry.Kind.You -> plainBlocks(k.text)
+        is TeamEntry.Kind.Agent -> markdownBlocks(k.text)
+        is TeamEntry.Kind.Handoff -> plainBlocks(k.question)
+        is TeamEntry.Kind.Passed -> plainBlocks(k.question)
+        is TeamEntry.Kind.Restart -> plainBlocks(k.question)
+        is TeamEntry.Kind.Round -> plainBlocks(k.text)
+        is TeamEntry.Kind.Problem -> plainBlocks(k.text)
+        is TeamEntry.Kind.Event -> return emptyList()
+    }
+    return listOf(MessageBlocks(0, blocks))
+}
+
+/** A text of the timeline without a menu of its own. */
+@Composable
+private fun EntryText(text: String, color: Color, modifier: Modifier = Modifier) {
+    SelectableMessage(0, { plainBlocks(text) }) { BlockText(text, style = Leash.type.subheadline, color = color, modifier = modifier) }
+}
 
 /**
  * One entry of a thread's timeline (ios IOSTeamThreadView+Timeline): your message, an agent's answer or handoff note, a hand-over
@@ -126,7 +153,7 @@ fun TeamTimelineEntry(
                         .background((if (warn) c.attention else c.textTertiary).copy(alpha = 0.14f))
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
-                Text(k.text, style = Leash.type.subheadline, color = c.textSecondary, modifier = Modifier.weight(1f))
+                EntryText(k.text, c.textSecondary, Modifier.weight(1f))
             }
         }
         is TeamEntry.Kind.Problem -> {
@@ -140,7 +167,7 @@ fun TeamTimelineEntry(
                 verticalAlignment = Alignment.Top,
             ) {
                 Icon(LeashIcons.warning, null, Modifier.padding(top = 1.dp).size(16.dp), tint = c.danger)
-                Text(k.text, style = Leash.type.subheadline, color = c.danger, modifier = Modifier.weight(1f))
+                EntryText(k.text, c.danger, Modifier.weight(1f))
             }
         }
         is TeamEntry.Kind.Event -> {
@@ -253,7 +280,7 @@ private fun RelayBridgeCard(from: String?, to: String, badge: String, question: 
             Text(formatShortTime(atMs), style = Leash.type.caption2, color = c.textTertiary)
         }
         if (question.isNotEmpty()) {
-            Text(question, style = Leash.type.subheadline, color = c.textPrimary)
+            EntryText(question, c.textPrimary)
         }
     }
 }

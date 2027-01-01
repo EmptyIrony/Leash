@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.DisableSelection
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,7 +37,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerType
@@ -69,10 +66,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.leash.personal.ui.design.Leash
-import dev.leash.personal.ui.design.LeashIcons
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.CodeBlock as CodeBlockView
 import dev.leash.personal.ui.design.components.Hairline
+import dev.leash.personal.ui.design.isDesktopPlatform
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.semibold
 import dev.leash.personal.ui.res.Res
@@ -108,17 +105,15 @@ interface LinkMenu {
 val LocalLinkMenu = staticCompositionLocalOf<LinkMenu?> { null }
 
 /**
- * Inline markdown as styled text; links open in the browser, file paths call [onOpenFile]. Inline code is tagged [CODE_TAG], a
- * list item or table cell with [BLOCK_TAG] ([block]), which a copied selection asks for.
+ * Inline markdown as styled text; links open in the browser, file paths call [onOpenFile]. Inline code is tagged [CODE_TAG].
  */
 @Composable
-fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color = Color.Unspecified, block: String? = null): AnnotatedString {
+fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color = Color.Unspecified): AnnotatedString {
     val c = Leash.colors
     val spans = remember(text) { MarkdownInline.parse(text) }
     val linkStyle = TextLinkStyles(SpanStyle(color = c.accent))
-    return remember(spans, c, baseColor, block) {
+    return remember(spans, c, baseColor) {
         buildAnnotatedString {
-            if (block != null) pushStringAnnotation(BLOCK_TAG, block)
             for (s in spans) {
                 val style = SpanStyle(
                     color = if (s.code) c.codeInk else baseColor,
@@ -145,10 +140,12 @@ fun rememberInline(text: String, onOpenFile: (String) -> Unit, baseColor: Color 
 
 /**
  * Text whose inline code gets iOS's look: a codeBg fill with 4 dp continuous-looking corners, inset from the line box
- * so wrapped lines don't fuse into one block (a SpanStyle background can't do either).
+ * so wrapped lines don't fuse into one block (a SpanStyle background can't do either). In a message it is its block [index].
  */
 @Composable
-fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: Modifier = Modifier, textAlign: TextAlign? = null) {
+fun InlineText(
+    text: AnnotatedString, style: TextStyle, color: Color, modifier: Modifier = Modifier, textAlign: TextAlign? = null, index: Long = 0,
+) {
     val codeBg = Leash.colors.codeBg
     val ranges = remember(text) { text.getStringAnnotations(CODE_TAG, 0, text.length).map { it.start to it.end } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -175,13 +172,13 @@ fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: 
             }
         }
     }
-    if (!pointerSelectsText) {
+    if (!isDesktopPlatform) {
         Text(text, modifier.then(deco), style = style, color = color, textAlign = textAlign, onTextLayout = { layout = it })
         return
     }
     val linkMenu = LocalLinkMenu.current
     if (linkMenu == null) {
-        PointerText(text, style, color, modifier.then(deco), textAlign, onTextLayout = { layout = it })
+        PointerText(text, style, color, modifier.then(deco), textAlign, index = index, onTextLayout = { layout = it })
         return
     }
     // a secondary click on a link opens the link menu there; anywhere else it goes on to the row's own menu
@@ -189,19 +186,20 @@ fun InlineText(text: AnnotatedString, style: TextStyle, color: Color, modifier: 
     val density = LocalDensity.current
     Box(modifier) {
         PointerText(
-            text, style, color, deco, textAlign, onTextLayout = { layout = it },
+            text, style, color, deco, textAlign, index = index, onTextLayout = { layout = it },
             onLinkMenu = { target, at -> menu = target to with(density) { DpOffset(at.x.toDp(), at.y.toDp()) } },
         )
-        menu?.let { (target, at) -> DisableSelection { linkMenu.Menu(target, at) { menu = null } } }
+        menu?.let { (target, at) -> linkMenu.Menu(target, at) { menu = null } }
     }
 }
 
-/** How far the mouse may move between press and release on a link and still have clicked it. */
-private val LINK_CLICK_SLOP = 4.dp
+/** How far the mouse may move between press and release and still have clicked a link; further, it is a drag that selects. */
+internal val LINK_CLICK_SLOP = 4.dp
 
 /**
- * Text for a mouse. Compose's own link annotations take the press, so no selection could start on a link; here the links of [text]
- * are only drawn, and a click (a press and a release on the same link, not a drag) opens one. The pointer is a hand over them.
+ * Text for a mouse. Compose's own link annotations take the press; here the links of [text] are only drawn, and a click (a press and
+ * a release on the same link, not a drag) opens one. The pointer is a hand over them. In a message it is selectable as its block
+ * [index].
  */
 @Composable
 internal fun PointerText(
@@ -212,26 +210,27 @@ internal fun PointerText(
     textAlign: TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    index: Long = 0,
     onTextLayout: (TextLayoutResult) -> Unit = {},
     onLinkMenu: ((LinkTarget, Offset) -> Unit)? = null,
 ) {
     val drawn = remember(text) { text.withDrawnLinks() }
     val hasLinks = drawn !== text
     val uriHandler = LocalUriHandler.current
-    val selection = LocalMessageSelection.current
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val message = LocalSelectableMessage.current
+    val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
     var overLink by remember { mutableStateOf(false) }
     val currentText by rememberUpdatedState(text)
     val currentMenu by rememberUpdatedState(onLinkMenu)
     val links = if (!hasLinks) Modifier else Modifier
-        .pointerInput(uriHandler, selection) {
+        .pointerInput(uriHandler) {
             val slop = LINK_CLICK_SLOP.toPx()
             awaitPointerEventScope {
                 var pressed: Pair<LinkAnnotation, Offset>? = null
                 while (true) {
                     val ev = awaitPointerEvent()
                     val change = ev.changes.firstOrNull() ?: continue
-                    val at = layout?.charAt(change.position)?.takeIf { it < currentText.length }
+                    val at = layout.value?.charAt(change.position)?.takeIf { it < currentText.length }
                     val link = at?.let { currentText.getLinkAnnotations(it, it + 1).firstOrNull()?.item }
                     when (ev.type) {
                         PointerEventType.Press -> {
@@ -252,9 +251,9 @@ internal fun PointerText(
                         PointerEventType.Release -> {
                             val (down, from) = pressed ?: continue
                             pressed = null
-                            if (down != link || (change.position - from).getDistance() > slop) continue
+                            // the release of a drag is taken by the selection
+                            if (change.isConsumed || down != link || (change.position - from).getDistance() > slop) continue
                             change.consume()   // not a click on the row too
-                            selection?.clear()   // the letter a small movement selected
                             openLink(link, uriHandler)
                         }
                     }
@@ -263,8 +262,9 @@ internal fun PointerText(
         }
         .then(if (overLink) Modifier.pointerHoverIcon(PointerIcon.Hand, overrideDescendants = true) else Modifier)
     Text(
-        drawn, modifier.then(links), style = style, color = color, textAlign = textAlign, maxLines = maxLines, overflow = overflow,
-        onTextLayout = { layout = it; onTextLayout(it) },
+        drawn, modifier.then(links).then(message?.text(index, text.text, layout) ?: Modifier),
+        style = style, color = color, textAlign = textAlign, maxLines = maxLines, overflow = overflow,
+        onTextLayout = { layout.value = it; onTextLayout(it) },
     )
 }
 
@@ -279,7 +279,7 @@ private fun AnnotatedString.withDrawnLinks(): AnnotatedString {
 }
 
 /** The character drawn at [position]; null beside the glyphs (the empty end of a line, below the last one). */
-private fun TextLayoutResult.charAt(position: Offset): Int? {
+internal fun TextLayoutResult.charAt(position: Offset): Int? {
     val offset = getOffsetForPosition(position)
     for (at in offset downTo maxOf(offset - 1, 0)) {
         if (at < layoutInput.text.length && getBoundingBox(at).contains(position)) return at
@@ -384,7 +384,7 @@ fun MarkdownView(
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEachIndexed { idx, b ->
             val isEdgeBlock = edgePacer != null && idx == blocks.lastIndex
-            MarkdownBlock(b, onOpenFile, textColor, softEdgePacer = if (isEdgeBlock) edgePacer else null, shownCount = edgeEnd)
+            MarkdownBlock(b, idx, onOpenFile, textColor, softEdgePacer = if (isEdgeBlock) edgePacer else null, shownCount = edgeEnd)
         }
     }
 }
@@ -426,9 +426,10 @@ internal fun applySoftEdge(
 }
 
 @Composable
-private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, softEdgePacer: StreamPacer? = null, shownCount: Int = 0) {
+private fun MarkdownBlock(b: Block, number: Int, onOpenFile: (String) -> Unit, color: Color, softEdgePacer: StreamPacer? = null, shownCount: Int = 0) {
     val c = Leash.colors
     val body = Leash.type.reading
+    val index = blockIndex(number)
     when (b) {
         is Block.Heading -> {
             val style = when (b.level) {
@@ -437,32 +438,32 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
                 else -> Leash.type.headline
             }
             val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
-            InlineText(inline, style.semibold(), color, Modifier.padding(top = 6.dp))
+            InlineText(inline, style.semibold(), color, Modifier.padding(top = 6.dp), index = index)
         }
         is Block.Paragraph -> {
             val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
-            InlineText(inline, body, color)
+            InlineText(inline, body, color, index = index)
         }
         is Block.Bullet -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
             // a 4 dp tertiary dot centred on the first line
             Box(Modifier.width(20.dp).height(with(androidx.compose.ui.platform.LocalDensity.current) { body.lineHeight.toDp() }), contentAlignment = Alignment.CenterStart) {
                 Box(Modifier.padding(start = 4.dp).size(4.dp).clip(LeashShapes.capsule).background(c.textTertiary))
             }
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color, LIST_ITEM), color, softEdgePacer, shownCount)
-            InlineText(inline, body, color, Modifier.weight(1f))
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
+            InlineText(inline, body, color, Modifier.weight(1f), index = index)
         }
         is Block.Numbered -> Row(Modifier.padding(start = (b.indent * 16).dp)) {
-            DisableSelection { Text(b.number + ".", Modifier.width(26.dp), style = body.copy(fontFeatureSettings = "tnum"), color = c.textSecondary) }
-            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color, LIST_ITEM), color, softEdgePacer, shownCount)
-            InlineText(inline, body, color, Modifier.weight(1f))
+            Text(b.number + ".", Modifier.width(26.dp), style = body.copy(fontFeatureSettings = "tnum"), color = c.textSecondary)
+            val inline = applySoftEdge(rememberInline(b.text, onOpenFile, color), color, softEdgePacer, shownCount)
+            InlineText(inline, body, color, Modifier.weight(1f), index = index)
         }
         is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.padding(vertical = 2.dp).width(2.dp).fillMaxHeight().clip(LeashShapes.capsule).background(c.accent.copy(alpha = 0.35f)))
             val inline = applySoftEdge(rememberInline(b.text, onOpenFile, c.textSecondary), c.textSecondary, softEdgePacer, shownCount)
-            InlineText(inline, body, c.textSecondary, Modifier.padding(start = 12.dp))
+            InlineText(inline, body, c.textSecondary, Modifier.padding(start = 12.dp), index = index)
         }
-        is Block.Code -> CodeBlock(b.code, b.lang)
-        is Block.Table -> MarkdownTable(b, onOpenFile, color)
+        is Block.Code -> CodeBlock(b.code, b.lang, index = index)
+        is Block.Table -> MarkdownTable(b, number, onOpenFile, color)
         Block.Rule -> Hairline(Modifier.padding(vertical = 8.dp))
         is Block.Embed -> LocalMarkdownEmbed.current(b.src, Modifier.padding(vertical = 2.dp))
         is Block.Image -> MarkdownImage(b.src, b.alt, modifier = Modifier.padding(vertical = 2.dp))
@@ -474,7 +475,7 @@ private fun MarkdownBlock(b: Block, onOpenFile: (String) -> Unit, color: Color, 
 
 /** A fenced code block: the design system's sunken block with the language and a copy button. */
 @Composable
-fun CodeBlock(code: String, lang: String, modifier: Modifier = Modifier) {
+fun CodeBlock(code: String, lang: String, modifier: Modifier = Modifier, index: Long = 0) {
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val copiedLabel = stringResource(Res.string.copied)
@@ -482,6 +483,7 @@ fun CodeBlock(code: String, lang: String, modifier: Modifier = Modifier) {
         code, modifier, language = lang.ifEmpty { stringResource(Res.string.code_label) },
         copyLabel = stringResource(Res.string.copy),
         copiedLabel = copiedLabel,
+        index = index,
         onCopy = {
             scope.launch {
                 clipboard.setClipEntry(plainTextClipEntry("code", code))
@@ -493,7 +495,7 @@ fun CodeBlock(code: String, lang: String, modifier: Modifier = Modifier) {
 
 /** GFM table as a raised card: expands to fill width when columns fit, scrolls sideways when wide, header tinted. */
 @Composable
-private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: Color) {
+private fun MarkdownTable(t: Block.Table, number: Int, onOpenFile: (String) -> Unit, color: Color) {
     val c = Leash.colors
     val n = t.header.size
     if (n == 0) return
@@ -511,11 +513,11 @@ private fun MarkdownTable(t: Block.Table, onOpenFile: (String) -> Unit, color: C
                         val a = t.align.getOrElse(col) { 0 }
                         val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
                         InlineText(
-                            rememberInline(row.getOrNull(col) ?: "", onOpenFile, block = tableCell(ri, col)),
+                            rememberInline(row.getOrNull(col) ?: "", onOpenFile),
                             if (ri == 0) Leash.type.subheadline.semibold() else Leash.type.subheadline.copy(fontFeatureSettings = if (numeric[col]) "tnum" else null),
                             if (ri == 0) c.textSecondary else color,
                             Modifier.width(widths[col]).padding(horizontal = 12.dp, vertical = 9.dp),
-                            textAlign = align,
+                            textAlign = align, index = blockIndex(number, ri * n + col),
                         )
                     }
                 }

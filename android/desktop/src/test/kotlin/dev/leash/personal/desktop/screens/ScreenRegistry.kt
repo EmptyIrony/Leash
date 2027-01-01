@@ -63,8 +63,8 @@ val screens: List<ScreenSpec> = listOf(
     },
     // a conversation: toolbar, transcript and composer card
     ScreenSpec("chat-demo", prepare = { ChatScreens.open(it, "demo-refactor") }),
-    // text of an answer selected with the mouse, over every kind of block
-    ScreenSpec("chat-selection", drag = Offset(42f, 115f) to Offset(1046f, 537f), content = { ChatScreens.Selection(it) }),
+    // text selected with the mouse through several messages and every kind of block
+    ScreenSpec("chat-selection", drag = Offset(700f, 40f) to Offset(357f, 690f), content = { ChatScreens.Selection(it) }),
     // context compaction dividers: idle, automatic and manual (wide conversation + 400 dp narrow chat pane)
     ScreenSpec("chat-compaction", prepare = { ChatScreens.compaction(it) }),
     ScreenSpec("chat-compaction-narrow", content = { ChatScreens.CompactionNarrow() }),

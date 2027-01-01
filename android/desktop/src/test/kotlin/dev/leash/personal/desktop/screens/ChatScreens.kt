@@ -9,25 +9,33 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.core.ActivityGroup
+import dev.leash.personal.core.AppState
+import dev.leash.personal.core.ChatEntry
+import dev.leash.personal.core.ChatStore
 import dev.leash.personal.core.Clock
+import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.MessageItem
 import dev.leash.personal.core.NoticeItem
+import dev.leash.personal.core.ToolItem
 import dev.leash.personal.core.jsonObj
+import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.protocol.CompactionCause
 import dev.leash.personal.core.protocol.ContextCompaction
 import dev.leash.personal.core.protocol.NoticeKind
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.InspectorTab
+import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.DesktopTranscript
 import dev.leash.personal.desktop.ui.Desk
-import dev.leash.personal.ui.chat.AnswerView
 import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.chat.NoticeView
-import dev.leash.personal.ui.chat.UserBubble
 import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalChatVersion
 import java.util.Calendar
@@ -84,14 +92,36 @@ internal object ChatScreens {
         shell.navigation.showInspector = true
     }
 
-    /** A question and an answer with every kind of block, to select in. */
+    /** A transcript to select in: an answer with every kind of block, one right below it, a tool group and a thought. */
     @Composable
     fun Selection(shell: DesktopShell) {
-        CompositionLocalProvider(LocalAppModel provides shell.model, LocalChatVersion provides 1L, LocalOpenFile provides {}) {
-            Column(Modifier.fillMaxSize().background(Desk.colors.canvas).padding(40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                UserBubble(MessageItem(MessageItem.Role.User, "Why does the parser drop the last line?", "q"))
-                AnswerView(MessageItem(MessageItem.Role.Agent, SELECTION_ANSWER, "a"))
+        fun message(role: MessageItem.Role, text: String, id: String) = MessageItem(role, text, id)
+        val items = remember {
+            listOf(
+                DisplayItem.User(message(MessageItem.Role.User, "Why does the parser drop the last line?", "q")),
+                DisplayItem.Answer(message(MessageItem.Role.Agent, SELECTION_ANSWER, "a")),
+                DisplayItem.Answer(message(MessageItem.Role.Agent, "I will change `parse` and run its tests.", "b")),
+                DisplayItem.Activity(
+                    ActivityGroup(randomUuid(), mutableListOf(ChatEntry.Tool(ToolItem("t").apply { title = "ParserTest"; kind = "execute"; status = "completed" }))),
+                ),
+                DisplayItem.Thought(message(MessageItem.Role.Thought, "The tests pass, so the tail is kept now.", "c")),
+                DisplayItem.Answer(message(MessageItem.Role.Agent, "Done: the last line is parsed. Nothing after this is selected.", "d")),
+            )
+        }
+        val store = remember {
+            ChatStore("selection").apply {
+                loading = false
+                attached = true
+                items.forEach { d -> if (d is DisplayItem.Answer) entries.add(ChatEntry.Message(d.item)) }
             }
+        }
+        CompositionLocalProvider(LocalAppModel provides shell.model, LocalChatVersion provides 1L, LocalOpenFile provides {}, LocalDesktopShell provides shell) {
+            DesktopTranscript(
+                model = shell.model, state = AppState(), store = store, items = items, listState = rememberLazyListState(), pinned = false,
+                onPinnedChange = {}, scrollToEndTick = 0, bottomInset = 0.dp, blocked = false, agentReady = true, composerEnabled = true,
+                canUndoBase = true, canForkBase = true, onUndoTarget = {}, onForkAnswer = { _, _ -> }, onOpenSubagent = {}, onStarter = {},
+                modifier = Modifier.background(Desk.colors.canvas),
+            )
         }
     }
 
@@ -118,8 +148,6 @@ internal object ChatScreens {
         |---|---|---|
         | `open fence` | 0 | 1 |
         | trailing link | 2 | 3 |
-
-        Nothing below this line is selected.
     """.trimIndent()
 
     /** demo-refactor with demo-changes beside it in Split View. */
