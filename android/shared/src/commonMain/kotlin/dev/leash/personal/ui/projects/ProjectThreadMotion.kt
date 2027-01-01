@@ -96,7 +96,10 @@ object ProjectThreadSpec {
         const val TEXT_LINE_STAGGER = 0.035
         const val GAP_EARLY = 0.22
         const val GAP_ROOM_DURATION = 0.36
-        const val CARD_CLIP_DURATION = 0.50
+        const val CARD_GAP_EARLY = 0.0
+        const val CARD_GAP_DURATION = 0.26
+        const val CARD_EDGE_INSET = 14.0f
+        const val CARD_CLIP_DURATION = 0.36
         const val CARD_CLIP_BOUNCE = 0.021
         const val CARD_SCALE_FROM = 0.975f
         const val CARD_SCALE_BOUNCE = 0.042
@@ -517,10 +520,21 @@ class ProjectThreadStateMachine(
         val agent: String,
     )
 
+    data class CardGeometry(
+        val slotFrame: ThreadRect,
+        val topGap: Float,
+        val cardHeight: Float,
+    ) {
+        val naturalHeight: Float get() = topGap + cardHeight
+    }
+
     data class CardEntrance(
+        val gapOpen: Boolean,
         val landed: Boolean,
         val portrait: Boolean,
         val reduceMotion: Boolean,
+        val upwardFraction: Float = 0f,
+        val arrivalYInCard: Float = ProjectThreadSpec.Entrance.CARD_EDGE_INSET,
     )
 
     data class TaskDeparture(
@@ -559,8 +573,10 @@ class ProjectThreadStateMachine(
     private val rowGeometries = HashMap<String, RowGeometry>()
     private val capsuleFrames = HashMap<String, ThreadRect>()
     private val cardLandingPoints = HashMap<PlatformUuid, ThreadPoint>()
+    private val cardGeometries = HashMap<PlatformUuid, CardGeometry>()
     private var thinkingOriginPoint: ThreadPoint? = null
     private var paneViewport: ThreadRect = ThreadRect.Zero
+    private var transcriptContentBottom: Float? = null
 
     private var pendingOutgoing: PendingOutgoing? = null
     private var pendingReturn: PendingReturn? = null
@@ -604,6 +620,10 @@ class ProjectThreadStateMachine(
         paneViewport = rect
     }
 
+    fun reportTranscriptContentBottom(bottomY: Float?) {
+        transcriptContentBottom = bottomY?.takeIf { it > 1f }
+    }
+
     fun reportCapsuleFrame(sessionId: String, rect: ThreadRect?) {
         if (rect != null && rect.width > 1f && rect.height > 1f) {
             capsuleFrames[sessionId] = rect
@@ -614,6 +634,17 @@ class ProjectThreadStateMachine(
 
     fun reportThinkingOrigin(point: ThreadPoint?) {
         thinkingOriginPoint = point
+    }
+
+    fun reportCardGeometry(messageId: PlatformUuid, geo: CardGeometry?) {
+        if (geo != null) {
+            cardGeometries[messageId] = geo
+            if (pendingReturn?.messageId == messageId) {
+                tryLaunchPendingReturn(force = false)
+            }
+        } else {
+            cardGeometries.remove(messageId)
+        }
     }
 
     fun reportCardLandingPoint(messageId: PlatformUuid, point: ThreadPoint?) {
@@ -700,7 +731,19 @@ class ProjectThreadStateMachine(
             return
         }
 
-        stagedCards = stagedCards + (messageId to CardEntrance(landed = false, portrait = context.isPortrait, reduceMotion = false))
+        pendingReturn?.let { prev ->
+            if (prev.messageId != messageId) {
+                stagedCards = stagedCards - prev.messageId
+            }
+        }
+        stagedCards = stagedCards + (
+            messageId to CardEntrance(
+                gapOpen = false,
+                landed = false,
+                portrait = context.isPortrait,
+                reduceMotion = false,
+            )
+        )
         pendingReturn = PendingReturn(messageId, visibleItems, context.isPortrait, clockSec())
         notifyChanged()
 
@@ -831,6 +874,45 @@ class ProjectThreadStateMachine(
         }
     }
 
+    private data class ResolvedCardLanding(
+        val point: ThreadPoint,
+        val upwardFraction: Float,
+        val arrivalYInCard: Float,
+    )
+
+    private fun resolveCardLanding(messageId: PlatformUuid): ResolvedCardLanding? {
+        val geo = cardGeometries[messageId]
+        if (geo != null && geo.slotFrame.width > 1f && geo.cardHeight > 1f) {
+            val naturalH = geo.naturalHeight
+            val remainingH = max(0f, naturalH - geo.slotFrame.height)
+            val bottomLimit = transcriptContentBottom
+            val overflow = if (bottomLimit != null && remainingH > 0.5f) {
+                max(0f, geo.slotFrame.bottom + remainingH - bottomLimit)
+            } else {
+                0f
+            }
+            val finalSlotTop = geo.slotFrame.top - overflow
+            val finalCardTop = finalSlotTop + geo.topGap
+            val finalCardBottom = finalCardTop + geo.cardHeight
+            val inset = min(ProjectThreadSpec.Entrance.CARD_EDGE_INSET, geo.cardHeight * 0.5f)
+            val minY = finalCardTop + inset
+            val maxY = max(minY, finalCardBottom - inset)
+            val landingY = geo.slotFrame.top.coerceIn(minY, maxY)
+            val upFrac = if (remainingH > 0.5f) (overflow / remainingH).coerceIn(0f, 1f) else 0f
+            return ResolvedCardLanding(
+                point = ThreadPoint(geo.slotFrame.right + 1f, landingY),
+                upwardFraction = upFrac,
+                arrivalYInCard = (landingY - finalCardTop).coerceIn(0f, geo.cardHeight),
+            )
+        }
+        val pt = cardLandingPoints[messageId] ?: return null
+        return ResolvedCardLanding(
+            point = pt,
+            upwardFraction = 0f,
+            arrivalYInCard = ProjectThreadSpec.Entrance.CARD_EDGE_INSET,
+        )
+    }
+
     private fun tryLaunchPendingReturn(force: Boolean) {
         val pending = pendingReturn ?: return
         if (!context.canPlay) {
@@ -839,8 +921,8 @@ class ProjectThreadStateMachine(
             notifyChanged()
             return
         }
-        val target = cardLandingPoints[pending.messageId]
-        if (target == null) {
+        val resolved = resolveCardLanding(pending.messageId)
+        if (resolved == null) {
             if (force) {
                 stagedCards = stagedCards - pending.messageId
                 pendingReturn = null
@@ -849,6 +931,17 @@ class ProjectThreadStateMachine(
             return
         }
         pendingReturn = null
+
+        val target = resolved.point
+        stagedCards[pending.messageId]?.let { cur ->
+            stagedCards = stagedCards + (
+                pending.messageId to cur.copy(
+                    upwardFraction = resolved.upwardFraction,
+                    arrivalYInCard = resolved.arrivalYInCard,
+                )
+            )
+            notifyChanged()
+        }
 
         val count = pending.items.size
         val elapsed = max(0.0, clockSec() - pending.createdAtSec)
@@ -883,10 +976,11 @@ class ProjectThreadStateMachine(
             }
         }
 
-        val openAt = min(remainingBudget, flights[0].landingTime)
+        val firstArrival = flights.indices.minOf { i -> i.toDouble() * stagger + flights[i].landingTime }
+        val openAt = min(remainingBudget, max(0.0, firstArrival - ProjectThreadSpec.Entrance.CARD_GAP_EARLY))
         schedule(openAt) {
             val cur = stagedCards[pending.messageId] ?: return@schedule
-            stagedCards = stagedCards + (pending.messageId to cur.copy(landed = true))
+            stagedCards = stagedCards + (pending.messageId to cur.copy(gapOpen = true, landed = true))
             notifyChanged()
         }
         schedule(openAt + 0.65) {
@@ -961,7 +1055,14 @@ class ProjectThreadStateMachine(
             depNext[item.taskId] = TaskDeparture(pulseId, item.task?.agent ?: "claude", reduceMotion = true)
         }
         departingTasks = depNext
-        stagedCards = stagedCards + (messageId to CardEntrance(landed = false, portrait = context.isPortrait, reduceMotion = true))
+        stagedCards = stagedCards + (
+            messageId to CardEntrance(
+                gapOpen = true,
+                landed = false,
+                portrait = context.isPortrait,
+                reduceMotion = true,
+            )
+        )
         notifyChanged()
 
         schedule(0.02) {
@@ -998,7 +1099,9 @@ class ProjectThreadStateMachine(
     }
 
     private fun enforceReturnTimeout(messageId: PlatformUuid) {
-        if (stagedCards[messageId]?.landed == false) {
+        val cur = stagedCards[messageId]
+        if (cur != null && (!cur.gapOpen || !cur.landed)) {
+            if (pendingReturn?.messageId == messageId) pendingReturn = null
             stagedCards = stagedCards - messageId
             notifyChanged()
         }
