@@ -33,9 +33,22 @@ dependencies {
 // "Installer" in PLAN.md. Two different builds must never share a version: Windows refuses to install the second one.
 val installerVersion = providers.gradleProperty("leashInstallerVersion").orElse("0.0.1")
 
+// How the installed app and `:desktop:run` start. Skiko asks for a full collection every 30 s in which the window drew, and that
+// stops everything for 50 ms and more: here it is done beside the app, with stops of a few ms. The heap starts small and grows
+// with what is in use; its end is far above what very long conversations, large diffs and the translation model need together
+// (by itself Java would take a quarter of the computer's memory). Skia's textures stay within 128 MB instead of 256.
+val appJvmArgs = listOf(
+    "-XX:+ExplicitGCInvokesConcurrent",
+    "-Xms96m",
+    "-Xmx4g",
+    "-XX:G1HeapRegionSize=4m",
+    "-Dskiko.gpu.resourceCacheLimit=${128 * 1024 * 1024}",
+)
+
 compose.desktop {
     application {
         mainClass = "dev.leash.personal.desktop.MainKt"
+        jvmArgs(*appJvmArgs.toTypedArray())
         nativeDistributions {
             targetFormats(TargetFormat.Msi)
             packageName = "Leash"
