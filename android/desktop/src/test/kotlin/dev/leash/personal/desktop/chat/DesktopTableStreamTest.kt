@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppState
@@ -23,6 +24,8 @@ import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalChatVersion
 import dev.leash.personal.ui.components.LocalTranscript
 import dev.leash.personal.ui.components.Transcript
+import dev.leash.personal.ui.design.Leash
+import dev.leash.personal.ui.design.LocalLeashType
 import dev.leash.personal.ui.design.LocalReduceMotion
 import java.io.File
 import kotlin.math.abs
@@ -54,12 +57,13 @@ class DesktopTableStreamTest {
     /** The table as drawn in one frame; y is measured from the message's top. */
     private class Drawn(val top: Int, val headerInk: List<IntRange>, val rowTops: List<Int>)
 
-    private class Frame(val shown: Int, val height: Int, val offset: Int, val table: Drawn?, val atEnd: Boolean)
+    /** [turned]: how often the list had been scrolled by hand. */
+    private class Frame(val shown: Int, val height: Int, val offset: Int, val table: Drawn?, val atEnd: Boolean, val turned: Int = 0)
 
     private class Report(val name: String, val frames: List<Frame>) {
         val shrinks = frames.zipWithNext().filter { (a, b) -> b.height < a.height }.map { (a, b) -> a.height - b.height }
         /** pinned to the end, a growing message only ever moves up */
-        val drops = frames.zipWithNext().filter { (a, b) -> b.offset > a.offset }.map { (a, b) -> b.offset - a.offset }
+        val drops = frames.zipWithNext().filter { (a, b) -> b.offset > a.offset && a.turned == b.turned }.map { (a, b) -> b.offset - a.offset }
         private val tables = frames.filter { it.table != null }.zipWithNext()
         val headerMoves = tables.count { (a, b) -> !sameInk(a.table!!.headerInk, b.table!!.headerInk) }
         /** frames in which a row already shown (not the last one, which has no lower edge yet) is somewhere else in the message */
@@ -137,6 +141,9 @@ class DesktopTableStreamTest {
         scrollUpAt: Int = -1,
         fromStart: Boolean = false,
         pictures: Boolean = false,
+        density: Float = 1f,
+        family: FontFamily? = null,
+        fromFirstFrame: Boolean = false,
         chunk: (frame: Int) -> Int,
     ): Report = runBlocking(Dispatchers.Swing) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
@@ -148,10 +155,12 @@ class DesktopTableStreamTest {
         var pinned by mutableStateOf(true)
         var version by mutableStateOf(1L)
         val scene = ImageComposeScene(
-            width = SCENE_WIDTH, height = 640, density = Density(1f), coroutineContext = Dispatchers.Swing,
+            width = (SCENE_WIDTH * density).toInt(), height = (640 * density).toInt(), density = Density(density), coroutineContext = Dispatchers.Swing,
             content = {
                 DesktopTheme(dark = false) {
+                    val type = Leash.type
                     CompositionLocalProvider(
+                        LocalLeashType provides if (family == null) type else type.copy(reading = type.reading.copy(fontFamily = family), subheadline = type.subheadline.copy(fontFamily = family)),
                         LocalAppModel provides model,
                         LocalChatVersion provides version,
                         LocalTranscript provides Transcript("claude", store.sessionId),
@@ -171,6 +180,7 @@ class DesktopTableStreamTest {
         val out = File("build/table-stream").apply { mkdirs() }
         val frames = mutableListOf<Frame>()
         var t = 0L
+        var turned = 0
         suspend fun frame(shown: Int, record: Boolean = true) {
             val image: Image = scene.render(t)
             t += 16_666_667L
@@ -179,13 +189,13 @@ class DesktopTableStreamTest {
             val bmp = Bitmap.makeFromImage(image)
             val row = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index == items.lastIndex }
             // the picture was drawn before the effects of this frame ran: read the table against what it shows
-            if (row != null) frames += Frame(shown, row.size, row.offset, readTable(bmp, 0), !listState.canScrollForward)
+            if (row != null) frames += Frame(shown, row.size, row.offset, if (density == 1f) readTable(bmp, 0) else null, !listState.canScrollForward, turned)
             if (pictures && frames.size % 40 == 0) {
                 File(out, "$name-${frames.size.toString().padStart(4, '0')}.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
             }
         }
         try {
-            repeat(12) { frame(1, record = false) }
+            repeat(12) { frame(1, record = fromFirstFrame) }
             var fed = answer.text.length
             var n = 0
             while (fed < doc.length) {
@@ -200,6 +210,7 @@ class DesktopTableStreamTest {
                     pinned = false
                     repeat(2) { frame(fed, record = false) }
                     listState.scrollBy(-60f)
+                    turned++
                     repeat(30) { frame(fed, record = false) }
                 }
                 frame(fed)
@@ -215,7 +226,7 @@ class DesktopTableStreamTest {
         }
         // row places relative to the header, so the list's own scrolling does not count
         val relative = frames.map { f ->
-            f.table?.let { d -> Frame(f.shown, f.height, f.offset, Drawn(0, d.headerInk, d.rowTops.map { it - d.top }), f.atEnd) } ?: f
+            f.table?.let { d -> Frame(f.shown, f.height, f.offset, Drawn(0, d.headerInk, d.rowTops.map { it - d.top }), f.atEnd, f.turned) } ?: f
         }
         val report = Report(name, relative)
         File(out, "$name.txt").writeText(
@@ -247,6 +258,24 @@ class DesktopTableStreamTest {
 
     @Test fun unevenChunks() = assertCalm(stream("chunks", ANSWER, pictures = true, chunk = uneven(7)))
 
+    /** Lines are of other heights with other fonts and on a scaled display, by a pixel or by whether they have Chinese in them. */
+    @Test fun otherFontsAndScaledDisplays() {
+        for (density in listOf(1f, 1.25f, 1.5f)) for (family in listOf(null, FontFamily.Serif, FontFamily.Monospace)) {
+            val r = stream("$density-${family ?: "default"}", ANSWER, density = density, family = family, chunk = uneven(7))
+            assertEquals("${r.name}: the message shrank", emptyList<Int>(), r.shrinks)
+            assertEquals("${r.name}: the message dropped on screen", emptyList<Int>(), r.drops)
+        }
+    }
+
+    /** Many lines arrive at once when the ones before have long been shown: they are written too, and do not flash up first. */
+    @Test fun aBurstAfterAPause() {
+        val r = stream("burst", "The first words.\n\n" + "A paragraph of several lines. ".repeat(20), fromFirstFrame = true) { if (it % 90 == 0) 200 else 0 }
+        assertEquals("the message shrank", emptyList<Int>(), r.shrinks)
+        assertEquals("the message dropped on screen", emptyList<Int>(), r.drops)
+        val steps = r.frames.zipWithNext { a, b -> b.height - a.height }
+        assertTrue("it grows line by line: $steps", steps.max() <= 40)
+    }
+
     /** The first row says little about its columns, a later one is long: they may be set anew, but the message still only grows. */
     @Test fun shortFirstRow() {
         val r = stream("short-first-row", SHORT_FIRST, pictures = true, chunk = uneven(3))
@@ -268,6 +297,7 @@ class DesktopTableStreamTest {
         val after = r.frames.dropWhile { it.shown < 420 }
         assertEquals("the message moved", 1, after.map { it.offset }.distinct().size)
         assertEquals("the message shrank", emptyList<Int>(), r.shrinks)
+        assertEquals("the message dropped on screen", emptyList<Int>(), r.drops)
         // the jump-to-latest button floats over the middle of the header here
         val headers = after.map { f -> f.table!!.headerInk.filterNot { it.first in SCENE_WIDTH / 2 - 30..SCENE_WIDTH / 2 + 30 } }
         assertEquals("columns moved", 1, headers.distinct().size)

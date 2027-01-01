@@ -382,8 +382,15 @@ fun MarkdownView(
     // Read frameTick so Compose recomposes while the soft edge is settling even after front reaches text.length.
     @Suppress("UNUSED_VARIABLE")
     val tick = frameTick
-    val animating = active && !reduced && !pacer.isSettled
-    val shownCount = if (animating) pacer.shownCount.coerceIn(0, text.length) else text.length
+    // The effects above run after this frame is drawn: words that have just arrived wait for them, or they would all show for one
+    // frame and be taken back, and the message would jump.
+    val paced = !reduced && when {
+        !initialized -> if (live) text.length <= 48 else animateEntrance
+        live -> wasLive || text.length <= 48
+        else -> wasLive || active
+    }
+    val shownCount = if (paced) pacer.shownCount.coerceIn(0, text.length) else text.length
+    val animating = shownCount < text.length || active && !reduced && !pacer.isSettled
     val shownText = if (shownCount < text.length) text.substring(0, shownCount) else text
     val sanitized = remember(shownText, live || animating) {
         if (live || animating) MarkdownStreamSanitizer.sanitizeDocument(shownText) else shownText
