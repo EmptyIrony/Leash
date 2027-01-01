@@ -2,7 +2,7 @@
 //! the other gets the brief and the note in a new conversation. An agent that is not there, or whose conversation cannot go
 //! on, is not asked: the other gets what the record has.
 
-use super::state::{wait, TaskRec};
+use super::state::{wait, Follow, TaskRec};
 use super::tasks::{prompt_of, Say};
 use super::turns::reason_of;
 use super::{moving, words, Projects, St};
@@ -109,7 +109,15 @@ impl Projects {
         let mut req = obj! { "cwd" => m.cwd.as_str() };
         if let Some(ws) = &m.workspace { req.set("workspace", to_value(ws)); }
         let made = self.hub(&m.to.id).and_then(|h| h.new_session(Some(&self.client), req)).map(|r| r.get("sessionId").to_js_string());
-        let mut st = self.lock();
+        let (mut st, follow) = match &made {
+            Ok(sid) => self.start_following(&m.pid, &m.tid, &m.to, sid),
+            Err(_) => (self.lock(), Follow::default()),
+        };
+        if Self::handing(&mut st, &m).is_none() {
+            // stopped meanwhile: nobody goes on in the new one
+            if let Ok(sid) = &made { self.take_back(&m.to, sid, &follow); }
+            return;
+        }
         let Some(p) = st.project(&m.pid) else { return };
         let archived = p.archived();
         let Some(mut t) = p.task(&m.tid).cloned() else { return };
@@ -138,6 +146,7 @@ impl Projects {
         let machine = format!("{}\n{}\n\n{} had this task until now and hands it to you.{} Its handoff note follows.", intro, clip_str(&t.brief, MAX_TEXT), m.from.label, wants);
         let block = prompt_of(&key, ProjectNoteKind::Handoff, None, &machine, if note.is_empty() { &t.task.title } else { &note });
         self.adopt(&mut st, &m.to, &sid, &m.pid, Some(&m.tid));
+        self.started(&mut st, &m.pid, &m.tid, &m.to, &sid, follow);
         if let Some(p) = st.project_mut(&m.pid) { p.batch = true; p.touch(); }
         self.send_task(&mut st, &m.pid, &m.tid, m.to.clone(), &sid, &m.cwd, vec![block], false);
         self.changed(&mut st);

@@ -79,11 +79,12 @@ impl Projects {
             HubEvent::Agent(state) => self.on_agent(h, state),
             HubEvent::Forked { from, to, undo } => self.on_forked(h, from, to, *undo),
             HubEvent::Compacted { session_id } | HubEvent::Rewound { session_id } => self.on_context_cut(h, session_id),
+            HubEvent::Mode { session_id, by_user } => self.on_mode(h, session_id, *by_user),
             HubEvent::Created(_) => {}
         }
     }
 
-    fn whose(st: &St, h: &Hub, sid: &str) -> Option<(String, Option<String>)> { st.by_session.get(&key(&h.id, sid)).cloned() }
+    pub(super) fn whose(st: &St, h: &Hub, sid: &str) -> Option<(String, Option<String>)> { st.by_session.get(&key(&h.id, sid)).cloned() }
 
     /// The task whose present conversation this is.
     fn task_of(st: &St, h: &Hub, sid: &str) -> Option<(String, String)> {
@@ -338,7 +339,10 @@ impl Projects {
             }
             Some(tid) => {
                 let Some(t) = p.task_mut(tid).filter(|t| t.task.session_id.as_deref() == Some(from)) else { return };
+                // the new one is a copy of it, mode and all
+                let follow = t.follow.clone();
                 self.leave_conversation(t);
+                t.follow = follow;
                 t.task.session_id = Some(to.to_string());
                 t.since = now;
             }

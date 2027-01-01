@@ -9,6 +9,8 @@ use crate::platform;
 use crate::protocol::*;
 use std::process::Command;
 
+mod approve;
+
 // ------------------------------------------------------------------ on their own
 
 #[test]
@@ -991,7 +993,7 @@ fn stub_task(id: &str, agent: &str, cwd: &str) -> TaskRec {
             outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: 0, updated_at: 0,
         },
         entries: vec![], brief: String::new(), cwd: cwd.into(), briefed: true, since: 0, tree: None, paths: vec![], summed_up: false, marked: false,
-        live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
+        follow: Default::default(), follow_turn: Default::default(), live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
     }
 }
 
@@ -1001,7 +1003,7 @@ fn stub_project(id: &str, agent: &str, cwd: &str, tasks: Vec<TaskRec>) -> ProjRe
         coordinator: CoordRec {
             session_id: None, cwd: cwd.into(), since: 0, step: String::new(), context_used: None, context_size: None, earlier: vec![], error: None,
             goal: None, used: true,
-            prompt_notes: None, prompt_notes_revision: None, seen_notes_revision: None, context_gen: 0, inflight_notes: None,
+            prompt_notes: None, prompt_notes_revision: None, seen_notes_revision: None, approve_all: false, context_gen: 0, inflight_notes: None,
             starting: false, turn: 0, by_user: false, goal_sent: false, sending: vec![],
         },
         tasks, context: ProjectContextInfo { revision: 0, chars: 0, preview: String::new(), updated_at: None, by: None }, user_revision: 0,

@@ -10,6 +10,7 @@ use crate::protocol::*;
 use crate::rt;
 use crate::text::js_len;
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
 
 pub const MAX_ENTRIES: usize = 100;
 pub const MAX_SPANS: usize = 40;
@@ -32,6 +33,20 @@ pub struct Tree {
     pub base_head: String,
 }
 
+/// How a task's permission mode goes with its coordinator's approve-all (approve.rs).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Follow {
+    /// the user set its mode: the coordinator's leaves it alone
+    pub by_hand: bool,
+    /// the bridge put its conversation on approve-all and has not taken it off again
+    pub on: bool,
+    /// the mode it was in before
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+}
+impl Follow { fn is_plain(&self) -> bool { *self == Follow::default() } }
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRec {
@@ -51,6 +66,11 @@ pub struct TaskRec {
     pub summed_up: bool,
     /// the user or the coordinator put it where it is: the end of a turn under way does not move it
     pub marked: bool,
+    #[serde(default, skip_serializing_if = "Follow::is_plain")]
+    pub follow: Follow,
+    /// one change of its mode at a time
+    #[serde(skip)]
+    pub follow_turn: Arc<Mutex<()>>,
     #[serde(skip)]
     pub live: Option<Live>,
     /// (turn_start, turn_seq) of the last turn that ended
@@ -136,6 +156,10 @@ pub struct CoordRec {
     /// the latest revision of the notes known to be in this conversation's active context
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_notes_revision: Option<Count>,
+    /// the user has this conversation on approve-all, and so the project's tasks (approve.rs). Kept to tell after a restart
+    /// whether the agent brought it back that way; an agent that did not ends it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approve_all: bool,
     /// bumped on compaction or history cut so an in-flight prompt started earlier does not claim its notes survived
     #[serde(skip)]
     pub context_gen: u64,

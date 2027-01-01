@@ -109,6 +109,11 @@ pub struct Session {
     pub config_options: Value,
     pub modes: Value,
     pub chosen_mode: Option<String>,
+    /// The user set its mode or Turbo from an app, and whether that left it on approve-all, as it still is (approve.rs).
+    /// None: whatever it is in came from the agent or from us.
+    pub mode_by_user: Option<bool>,
+    /// It takes the place of a project's conversation after an undo and is being given that one's mode.
+    pub mode_settling: bool,
     pub title: Value,
     pub title_source: TitleSource,
     /// Last cleaned non-empty title observed from `session/list` (to tell a real post-info rename from a stale list title).
@@ -171,7 +176,7 @@ impl Session {
             archive: Vec::new(), archive_tools: HashMap::new(), archive_trimmed: false, tool_notes: Default::default(), project_notes: Default::default(),
             media: HashMap::new(), seq: 0,
             trimmed: false, loaded: false, loading: None, running: false, last_stop_reason: None, last_error: None, agent_gone: false, config_options: Value::Null,
-            modes: Value::Null, chosen_mode: None, title: Value::Null, title_source: TitleSource::None, last_list_title: None, updated_at: Value::Null, unlisted: None,
+            modes: Value::Null, chosen_mode: None, mode_by_user: None, mode_settling: false, title: Value::Null, title_source: TitleSource::None, last_list_title: None, updated_at: Value::Null, unlisted: None,
             synth_user_text: String::new(), auto_approve: false, allowed_tools: HashSet::new(), approved_once_calls: VecDeque::new(), logged_unrecognized_agy_auto: false, queue: Vec::new(), queue_rewound: false, steer_after_pending: false, hold_queue: false, accum_usage: None,
             accum_models: Vec::new(), last_usage_model: None, turn_usage_fallback: None, last_session_cost_usd: None, turn_cost_latest: None,
             context_used: None, cache_note: None, cache_message: None, cache: None, compaction: None,
