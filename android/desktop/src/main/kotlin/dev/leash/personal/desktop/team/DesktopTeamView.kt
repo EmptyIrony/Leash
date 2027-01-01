@@ -60,6 +60,7 @@ import dev.leash.personal.desktop.ui.DeskRadius
 import dev.leash.personal.desktop.ui.DeskTooltip
 import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.DesktopToolbarItems
+import dev.leash.personal.desktop.ui.FirstFit
 import dev.leash.personal.desktop.ui.deskHover
 import dev.leash.personal.desktop.ui.problemText
 import dev.leash.personal.ui.components.LocalErrorText
@@ -185,31 +186,38 @@ private fun BoardToolbar(shell: DesktopShell, board: TeamBoard, isSample: Boolea
     val standingWords = TeamStrings.standingInstructionsEllipsis
     val replayWords = TeamStrings.replaySample
     DesktopToolbarItems(title, subtitle) {
-        TeamTabsPicker(tabs, nav.teamTab.ordinal) { nav.teamTab = TeamTab.entries[it] }
-        Spacer(Modifier.width(8.dp))
         var menu by remember { mutableStateOf(false) }
         val onSchedules = nav.teamTab == TeamTab.Schedules
-        Box {
-            SplitButton(
-                text = if (onSchedules) newSchedule else newThread,
-                help = help,
-                onPrimary = { if (onSchedules) ui.scheduleEditor = TeamScheduleEditor.New(null) else ui.openNewThread(null) },
-                onMenu = { menu = true },
-            )
-            LeashMenu(menu, onDismiss = { menu = false }) {
-                LeashMenuItem(newThread, { menu = false; ui.openNewThread(null) }, icon = Icons.Outlined.AddComment)
-                LeashMenuItem(newSchedule, { menu = false; ui.scheduleEditor = TeamScheduleEditor.New(null) }, icon = Icons.Rounded.Schedule)
-                if (!isSample) {
-                    LeashMenuDivider()
-                    LeashMenuItem(autoWords, {}, enabled = false)
-                    LeashMenuItem(askWords, { menu = false; ui.act(shell, errorText) { setAutoLimit(0) } }, checkable = true, checked = board.autoLimit == 0)
-                    for ((n, words) in limitWords) {
-                        LeashMenuItem(words, { menu = false; ui.act(shell, errorText) { setAutoLimit(n) } }, checkable = true, checked = board.autoLimit == n)
+        // beside the window's buttons in a small window the "+" goes without its words, then the tabs move together
+        FirstFit(3) { variant, chosen ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TeamTabsPicker(tabs, nav.teamTab.ordinal, tight = variant == 2) { nav.teamTab = TeamTab.entries[it] }
+                Spacer(Modifier.width(12.dp))
+                Box {
+                    SplitButton(
+                        text = if (onSchedules) newSchedule else newThread,
+                        help = help,
+                        iconOnly = variant > 0,
+                        onPrimary = { if (onSchedules) ui.scheduleEditor = TeamScheduleEditor.New(null) else ui.openNewThread(null) },
+                        onMenu = { menu = true },
+                    )
+                    // the variants that are only measured open no menu
+                    LeashMenu(menu && chosen, onDismiss = { menu = false }) {
+                        LeashMenuItem(newThread, { menu = false; ui.openNewThread(null) }, icon = Icons.Outlined.AddComment)
+                        LeashMenuItem(newSchedule, { menu = false; ui.scheduleEditor = TeamScheduleEditor.New(null) }, icon = Icons.Rounded.Schedule)
+                        if (!isSample) {
+                            LeashMenuDivider()
+                            LeashMenuItem(autoWords, {}, enabled = false)
+                            LeashMenuItem(askWords, { menu = false; ui.act(shell, errorText) { setAutoLimit(0) } }, checkable = true, checked = board.autoLimit == 0)
+                            for ((n, words) in limitWords) {
+                                LeashMenuItem(words, { menu = false; ui.act(shell, errorText) { setAutoLimit(n) } }, checkable = true, checked = board.autoLimit == n)
+                            }
+                            LeashMenuItem(standingWords, { menu = false; ui.showStanding = true }, icon = LeashIcons.sliders)
+                        } else {
+                            LeashMenuDivider()
+                            LeashMenuItem(replayWords, { menu = false; shell.team.replaySample() }, icon = LeashIcons.refresh)
+                        }
                     }
-                    LeashMenuItem(standingWords, { menu = false; ui.showStanding = true }, icon = LeashIcons.sliders)
-                } else {
-                    LeashMenuDivider()
-                    LeashMenuItem(replayWords, { menu = false; shell.team.replaySample() }, icon = LeashIcons.refresh)
                 }
             }
         }
@@ -218,7 +226,7 @@ private fun BoardToolbar(shell: DesktopShell, board: TeamBoard, isSample: Boolea
 
 /** The Mac's segmented picker in the toolbar (at most 240 dp). */
 @Composable
-internal fun TeamTabsPicker(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun TeamTabsPicker(options: List<String>, selected: Int, tight: Boolean = false, onSelect: (Int) -> Unit) {
     val c = Leash.colors
     val track = ContinuousShape(7.dp)
     Row(Modifier.height(26.dp).background(c.segmentTrack, track).padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -229,7 +237,7 @@ internal fun TeamTabsPicker(options: List<String>, selected: Int, onSelect: (Int
                 Modifier.height(22.dp)
                     .pressable(scale = PressScale.Text) { if (!on) onSelect(i) }
                     .then(if (on) Modifier.background(c.segmentThumb, thumb).border(0.5.dp, c.hairline, thumb) else Modifier)
-                    .padding(horizontal = 14.dp),
+                    .padding(horizontal = if (tight) 7.dp else 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, style = DeskType.of(12f, if (on) FontWeight.SemiBold else FontWeight.Medium), color = if (on) c.textPrimary else c.textSecondary, maxLines = 1)
@@ -240,7 +248,7 @@ internal fun TeamTabsPicker(options: List<String>, selected: Int, onSelect: (Int
 
 /** A toolbar button with its primary action and a chevron that opens its menu (the Mac's Menu with primaryAction). */
 @Composable
-private fun SplitButton(text: String, help: String, onPrimary: () -> Unit, onMenu: () -> Unit) {
+private fun SplitButton(text: String, help: String, iconOnly: Boolean, onPrimary: () -> Unit, onMenu: () -> Unit) {
     val c = Leash.colors
     val shape = ContinuousShape(7.dp)
     DeskTooltip(help) {
@@ -250,8 +258,8 @@ private fun SplitButton(text: String, help: String, onPrimary: () -> Unit, onMen
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Add, null, Modifier.size(14.dp), tint = c.textSecondary)
-                Text(text, style = DeskType.of(12f, FontWeight.Medium), color = c.textPrimary, maxLines = 1)
+                Icon(Icons.Rounded.Add, if (iconOnly) text else null, Modifier.size(14.dp), tint = c.textSecondary)
+                if (!iconOnly) Text(text, style = DeskType.of(12f, FontWeight.Medium), color = c.textPrimary, maxLines = 1)
             }
             Box(Modifier.width(1.dp).height(14.dp).background(c.hairline))
             Box(

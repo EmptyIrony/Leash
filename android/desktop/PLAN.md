@@ -217,6 +217,15 @@ the markdown image loading; now 0).
   bar (the window runs the shortcuts itself, a "…" menu in the sidebar holds new / switcher / Settings / sample board / text
   size / Quit); the native caption tinted through DWM to the sidebar colour; Home's aura runs under the toolbar. Checked in
   a short real window (PrintWindow of its own pid): icon and frame as intended; the dark caption is unchecked.
+- **No title bar of its own (2027-01-01):** the content reaches the window's top edge and draws minimize / maximize / close in
+  its top row, as the Mac's unified toolbar. The window stays an ordinary decorated one: `app/NativeTitleBar` stands in front
+  of its window procedure (JNA) and answers WM_NCCALCSIZE (no caption) and WM_NCHITTEST (`app/TitleBarHit`, plain
+  functions), so dragging, snapping, snap layouts, shadow and animations are Windows'. Compose's child window is asked first and
+  answers HTTRANSPARENT there. A row that drags the window has `Modifier.titleBarArea()`; **whatever takes clicks in it needs
+  `Modifier.titleBarControl()`** (`ToolbarIconButton` and the toolbar's centre and actions have it), or a click drags instead.
+  While a menu is open the whole row is the content's, so a click closes it. Windows 11 only; on Windows 10, after any native
+  failure (also later on) or with the environment variable `LEASH_TITLE_BAR=native` the tinted native caption is there.
+  `--demo --dark` / `--demo --light` show either theme. `TitleBarLayoutTest` keeps every page clear of the buttons at 760 dp.
 - **Open questions for the owner:** whether Android should show the Mac's microphone-handshake states in the shared voice
   field (it passes none today); naming the input device through WASAPI (JNA) instead of Java Sound; `queued_file` stays in
   `:app` because it is read off the main thread.

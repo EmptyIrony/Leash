@@ -2,6 +2,9 @@
 <!-- The desktop app shell: menus, sidebar, quick switcher, toasts, ignition (ios LeashMac wording; Ctrl, not Cmd). -->
 <resources>
     <string name="shell_close">Close</string>
+    <string name="window_minimize">Minimize</string>
+    <string name="window_maximize">Maximize</string>
+    <string name="window_restore">Restore</string>
     <string name="embed_open">Open in Browser</string>
     <string name="embed_failed">This widget could not be opened</string>
     <string name="cmd_new_conversation">New Conversation</string>

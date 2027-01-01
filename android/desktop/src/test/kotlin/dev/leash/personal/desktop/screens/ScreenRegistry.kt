@@ -81,6 +81,8 @@ val screens: List<ScreenSpec> = listOf(
     // the narrowest window with the widest sidebar: the composer bar folds its chips, Split View's panes fold further
     ScreenSpec("chat-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; ChatScreens.open(it, "demo-refactor") }, content = { MinimumWindow(it) }),
     ScreenSpec("inspector-split-narrow", prepare = { it.sidebarWidth = DesktopShell.SIDEBAR_MAX; ChatScreens.split(it) }, content = { MinimumWindow(it) }),
+    // the window's own buttons at every scaling, at rest, under the pointer and held down
+    ScreenSpec("window-buttons", content = { WindowButtonStates() }),
     // the Settings window's content at its window size, one screen per tab
     ScreenSpec("settings", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.General) }),
     ScreenSpec("settings-agents", prepare = { UsageScreens.settings(it) }, content = { SettingsScreen(it, SettingsTab.Agents) }),

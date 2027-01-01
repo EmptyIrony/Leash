@@ -3,6 +3,7 @@ package dev.leash.personal.desktop
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +28,8 @@ import dev.leash.personal.desktop.app.AppIcon
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
+import dev.leash.personal.desktop.app.LocalTitleBar
+import dev.leash.personal.desktop.app.TitleBar
 import dev.leash.personal.desktop.app.WindowChrome
 import dev.leash.personal.desktop.app.runShortcut
 import dev.leash.personal.desktop.notify.bringToFront
@@ -47,12 +50,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 
-/** `--demo`: run on the scripted demo bridge (settings in memory, the real settings.json untouched). */
+/**
+ * `--demo`: run on the scripted demo bridge (settings in memory, the real settings.json untouched). With it, `--dark` or
+ * `--light` instead of the system's theme, to look at both without changing Windows' settings.
+ */
 @OptIn(FlowPreview::class)
 fun main(args: Array<String>) {
     // for scripts that start the app and must stop exactly this process
     System.err.println("Leash desktop pid=" + ProcessHandle.current().pid())
-    val app = DesktopApp(demo = "--demo" in args)
+    val demo = "--demo" in args
+    val forcedDark = if (!demo) null else if ("--dark" in args) true else if ("--light" in args) false else null
+    val app = DesktopApp(demo = demo)
     val shell = app.shell
     // Seed desktop presence before connecting so alertsHere knows this is a desktop from the first frame.
     val initialAway = DeskPresence.reasonAway()
@@ -164,11 +172,11 @@ fun main(args: Array<String>) {
             LaunchedEffect(windowState) {
                 snapshotFlow { windowState.position to windowState.size }.debounce(BOUNDS_SAVE_DELAY_MS).collect { saveBounds(app.prefs, windowState) }
             }
-            val dark = isSystemInDarkTheme()
+            val dark = forcedDark ?: isSystemInDarkTheme()
+            val titleBar = remember { TitleBar() }
             DesktopTheme(dark = dark) {
-                // the title bar in the sidebar's colour, so the frame and the sidebar read as one column
-                WindowChrome(window, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark)
-                DesktopRoot(shell)
+                WindowChrome(window, titleBar, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark)
+                CompositionLocalProvider(LocalTitleBar provides titleBar) { DesktopRoot(shell) }
             }
         }
         if (settingsOpen) {
@@ -183,10 +191,13 @@ fun main(args: Array<String>) {
                 LaunchedEffect(focused) { settingsFocused = focused }
                 // a window closed while it has the keyboard never says it lost it
                 DisposableEffect(Unit) { onDispose { settingsFocused = false } }
-                val dark = isSystemInDarkTheme()
+                val dark = forcedDark ?: isSystemInDarkTheme()
+                val titleBar = remember { TitleBar() }
                 DesktopTheme(dark = dark) {
-                    WindowChrome(window, Desk.colors.canvas, Leash.colors.textPrimary, dark)
-                    Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) }
+                    WindowChrome(window, titleBar, Desk.colors.canvas, Leash.colors.textPrimary, dark)
+                    CompositionLocalProvider(LocalTitleBar provides titleBar) {
+                        Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) }
+                    }
                 }
             }
         }

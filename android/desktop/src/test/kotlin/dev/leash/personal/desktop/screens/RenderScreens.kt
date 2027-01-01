@@ -1,6 +1,7 @@
 package dev.leash.personal.desktop.screens
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
@@ -12,6 +13,8 @@ import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
 import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.app.LocalTitleBar
+import dev.leash.personal.desktop.app.TitleBar
 import dev.leash.personal.desktop.desktopModel
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
@@ -92,9 +95,11 @@ private suspend fun demoShell(scope: CoroutineScope, spec: ScreenSpec): DesktopS
  */
 @OptIn(ExperimentalComposeUiApi::class)
 private fun renderPng(dark: Boolean, waitMs: Long, drag: Pair<Offset, Offset>?, content: @Composable () -> Unit): ByteArray = runBlocking(Dispatchers.Swing) {
+    val titleBar = TitleBar().apply { fused = true }
     val scene = ImageComposeScene(
         width = WIDTH, height = HEIGHT, density = Density(1f), coroutineContext = Dispatchers.Swing,
-        content = { DesktopTheme(dark) { content() } },
+        // as in the app's window: no native title bar, the window's buttons in the top row
+        content = { DesktopTheme(dark) { CompositionLocalProvider(LocalTitleBar provides titleBar) { content() } } },
     )
     try {
         var t = 0L
