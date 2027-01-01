@@ -13,12 +13,22 @@ const ask = (method, params) => { const id = pid++; return Object.assign(new Pro
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // MOCK_MODES: "1" (agy-like configOptions + modes, starting in "default"), "modes-only" (no mode configOption),
 // "no-auto" (no "auto" choice), or "plan" (starts in "plan"). In "auto" mode, plain edits run without asking.
+// "claude" and "codex": the modes those have; in Bypass permissions and Full access edits run without asking too.
+// MOCK_KEEP_MODE=1: a loaded conversation is in the mode it was left in. MOCK_REFUSE_MODE: an id it does not switch to.
+// MOCK_SLOW_MODE=1: it answers session/set_config_option a while after it has switched, and has said so.
+// "setmode:<id>" in a prompt: the agent goes to that mode by itself.
 const MOCK_MODES = process.env.MOCK_MODES || '';
 // MOCK_ORCHESTRATOR: "1" starts sessions on an agy-like Orchestrator model (with no thought_level option) and restores
 // thought_level once switched to a standalone model.
 const MOCK_ORCHESTRATOR = process.env.MOCK_ORCHESTRATOR === '1';
 const defaultModel = () => MOCK_ORCHESTRATOR ? 'gemini-pro-orchestrator-neon' : 'gemini-4-hydrogen';
+const OWN_MODES = {
+  claude: [{ id: 'default', name: 'Manual' }, { id: 'acceptEdits', name: 'Accept edits' }, { id: 'plan', name: 'Plan' }, { id: 'bypassPermissions', name: 'Bypass permissions' }],
+  codex: [{ id: 'read-only', name: 'Read-only' }, { id: 'workspace-write', name: 'Workspace access' }, { id: 'agent-full-access', name: 'Full access' }],
+};
+const RUNS_ALL = ['bypassPermissions', 'agent-full-access'];
 const modeChoices = () => {
+  if (OWN_MODES[MOCK_MODES]) return OWN_MODES[MOCK_MODES];
   const all = [
     { id: 'default', name: 'Default' },
     { id: 'accept-edits', name: 'Accept edits' },
@@ -27,7 +37,7 @@ const modeChoices = () => {
   ];
   return all;
 };
-const initialMode = () => MOCK_MODES === 'plan' ? 'plan' : 'default';
+const initialMode = () => MOCK_MODES === 'plan' ? 'plan' : MOCK_MODES === 'codex' ? 'workspace-write' : 'default';
 const modesObj = (mode = initialMode()) => MOCK_MODES ? { currentModeId: mode, availableModes: modeChoices() } : null;
 const configOptions = (model = defaultModel(), mode = initialMode()) => {
   const isOrch = String(model).toLowerCase().includes('orchestrator');
@@ -231,7 +241,7 @@ async function handle(m) {
       s.loads = (s.loads ?? 0) + 1;
       s.loadSystemPrompt = p.systemPrompt ?? null; s.loadMeta = p._meta ?? null;
       // like agy acp: reloading a closed session starts back in initialMode()
-      s.mode = initialMode();
+      if (process.env.MOCK_KEEP_MODE !== '1') s.mode = initialMode();
       await connectMcp(s, p.mcpServers);
       const hist = s.history.slice(); s.history = [];
       for (const u of hist) update(p.sessionId, u);
@@ -240,10 +250,12 @@ async function handle(m) {
     case 'session/set_config_option': {
       const s = sessions.get(p.sessionId);
       if (p.configId === 'mode') {
+        if (p.value === process.env.MOCK_REFUSE_MODE) return e(-32603, 'cannot switch to ' + p.value);
         if (s) s.mode = p.value;
         const opts = configOptions(s?.model, p.value);
         update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.value });
         update(p.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts });
+        if (process.env.MOCK_SLOW_MODE === '1') await sleep(300);
         return r({ configOptions: opts });
       }
       if (s && p.configId === 'model') s.model = p.value;
@@ -344,9 +356,15 @@ async function prompt(m, p, r) {
         if (told.includes('askform')) await ask('elicitation/create', { sessionId: sid, mode: 'form', message: 'Which one?', requestedSchema: { type: 'object', properties: {} } });
         if (told.includes('die')) process.exit(1);
       }
-      if (text.includes('edit')) {
+      const goes = text.match(/setmode:([\w-]+)/)?.[1];
+      if (goes) {
+        sObj.mode = goes;
+        update(sid, { sessionUpdate: 'current_mode_update', currentModeId: goes });
+      }
+      // not in an "ext:" prompt: there it is in the tool's arguments
+      if (text.includes('edit') && !text.startsWith('ext:')) {
         update(sid, { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit README.md', kind: 'edit', status: 'pending', locations: [{ path: '/tmp/proj/README.md' }], content: [{ type: 'diff', path: '/tmp/proj/README.md', oldText: 'a\nb\n', newText: 'a\nc\n' }] });
-        const autoOk = sessions.get(sid)?.mode === 'auto' && !text.includes('risky');
+        const autoOk = (sessions.get(sid)?.mode === 'auto' && !text.includes('risky')) || RUNS_ALL.includes(sessions.get(sid)?.mode);
         let ok = true;
         if (!autoOk) {
           const slot = activePrompt.get(sid);

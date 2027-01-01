@@ -279,6 +279,31 @@ export const scenarios = [
     ],
   },
   {
+    name: 'approve all in a project',
+    agents: ['alpha'],
+    steps: [
+      ['create', async c => {
+        const r = await c.call('projects/create', { name: 'Game', agent: 'alpha', cwd: c.home, goal: 'hello' });
+        c.vars.pid = r.result.project.id;
+        const b = await board(c, p => p.coordinator.sessionId && !p.coordinator.running && p.coordinator.step);
+        c.vars.sid = b.coordinator.sessionId;
+      }],
+      // Turbo at the coordinator answers what waits in its task, and every app hears of the task's own Turbo
+      ['on', async c => {
+        await prompt(c, 'ext: project spawn_task {"title":"Edit","prompt":"mock: edit"}');
+        const p = await board(c, p => p.tasks[0]?.wait?.reason === 'permission');
+        c.vars.task = p.tasks[0].sessionId;
+        await c.call('bridge/setAutoApprove', { sessionId: c.vars.sid, enabled: true });
+        await board(c, p => p.tasks[0].status === 'readyForReview');
+        await c.p.until(m => m.op === 'session_flags' && m.sessionId === c.vars.task && m.autoApprove);
+      }],
+      ['off', async c => {
+        await c.call('bridge/setAutoApprove', { sessionId: c.vars.sid, enabled: false });
+        await c.p.until(m => m.op === 'session_flags' && m.sessionId === c.vars.task && !m.autoApprove);
+      }],
+    ],
+  },
+  {
     name: 'extension',
     config: { extensions: { demo: { roles: { mock: 'reviewer' } }, broken: {} } },
     setup(home) {

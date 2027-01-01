@@ -1,7 +1,7 @@
 //! A task's life from the project's side: its conversation is made in the background and gets the brief, the user and the
 //! coordinator say things to it, stop it, or put it where they want it.
 
-use super::state::{wait, ProjRec, TaskRec, Tree};
+use super::state::{wait, Follow, ProjRec, TaskRec, Tree};
 use super::{moving, no_task, words, Notice, Projects, St};
 use crate::acp::{RpcError, RpcResult};
 use crate::handoff::words::{clip_str, MAX_TEXT};
@@ -49,7 +49,7 @@ impl Projects {
                 worktree, handoff: None, outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: now, updated_at: now,
             },
             entries: vec![], brief: n.brief.clone(), cwd: n.cwd, briefed: false, since: now, tree, paths: vec![], summed_up: false, marked: false,
-            live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
+            follow: Follow::default(), follow_turn: Default::default(), live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
         };
         t.entry(ProjectEntryKind::Brief, |e| { e.agent = Some(n.agent); e.text = Some(clip_str(&n.brief, MAX_TEXT)); });
         p.tasks.push(t);
@@ -76,7 +76,10 @@ impl Projects {
             let mut req = obj! { "cwd" => cwd.as_str() };
             if let Some(ws) = &workspace { req.set("workspace", to_value(ws)); }
             let made = me.hub(&agent).and_then(|h| h.new_session(Some(&me.client), req).map(|r| (h, r.get("sessionId").to_js_string())));
-            let mut st = me.lock();
+            let (mut st, follow) = match &made {
+                Ok((h, sid)) => me.start_following(&pid, &tid, h, sid),
+                Err(_) => (me.lock(), Follow::default()),
+            };
             let key = st.key.clone();
             let Some(p) = st.project_mut(&pid) else { return };
             let archived = p.archived();
@@ -104,6 +107,7 @@ impl Projects {
                 }
             }
             me.adopt(&mut st, &h, &sid, &pid, Some(&tid));
+            me.started(&mut st, &pid, &tid, &h, &sid, follow);
             if !blocks.is_empty() { me.send_task(&mut st, &pid, &tid, h, &sid, &cwd, blocks, first); }
             me.changed(&mut st);
         });
@@ -257,7 +261,10 @@ impl Projects {
 
     /// Its conversation becomes an earlier one.
     pub(super) fn leave_conversation(&self, t: &mut TaskRec) {
+        let by_hand = self.hand_holds(t);
+        let follow = std::mem::replace(&mut t.follow, Follow { by_hand, ..Default::default() });
         if let Some(sid) = t.task.session_id.take() {
+            if let Some(h) = self.hubs.get(&t.task.agent) { self.take_back(h, &sid, &follow); }
             t.task.earlier.push(ProjectPastSession { agent: t.task.agent.clone(), session_id: sid, since: t.since, until: rt::now_ms() });
         }
         t.live = None;
