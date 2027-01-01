@@ -21,7 +21,13 @@ $exe = Join-Path $app 'Leash.exe'
 $dir = Join-Path $env:LOCALAPPDATA 'LeashUpdate'
 $log = Join-Path $dir 'update.log'
 
-function Say([string]$text) { Add-Content -LiteralPath $log -Encoding UTF8 -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text) }
+function Say([string]$text) {
+    $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text
+    # someone may be reading the log right now: try again for about 2 s, then go on without the line, never stop the update for it
+    for ($i = 0; $i -lt 20; $i++) {
+        try { Add-Content -LiteralPath $log -Encoding UTF8 -Value $line; return } catch { Start-Sleep -Milliseconds 100 }
+    }
+}
 
 function Get-InstalledVersion {
     $cfg = Join-Path $app 'app\Leash.cfg'
@@ -90,7 +96,9 @@ if (-not $Run) {
 
     # only say yes once the task really runs
     for ($i = 0; $i -lt 40; $i++) {
-        if (Select-String -LiteralPath $log -SimpleMatch 'task started' -Quiet) {
+        # the task may be writing to the log right now: not yet
+        try { $started = Select-String -LiteralPath $log -SimpleMatch 'task started' -Quiet } catch { $started = $false }
+        if ($started) {
             if ($DryRun) { Write-Host "dry run started; see $log" } else { Write-Host "Leash closes in about $Delay seconds, updates to $new and starts again. Log: $log" }
             return
         }
