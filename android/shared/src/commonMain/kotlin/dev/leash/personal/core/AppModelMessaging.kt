@@ -244,6 +244,8 @@ internal fun AppModel.setConfigImpl(st: ChatStore, option: ConfigOption, value: 
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // not taken: the control goes back to what is set, unless something else was chosen or said since
+            if (st.configOptions.any { it.id == option.id && it.current == value }) st.setLocalConfigValue(option.id, option.current)
             st.composerError = e.toProblem()
         }
     }
@@ -253,7 +255,16 @@ internal fun AppModel.chooseImpl(mode: String, st: ChatStore) {
     val turbo = mode == "turbo" && s.hasTurbo(st.agent)
     if (turbo != st.autoApprove) {
         st.autoApprove = turbo
-        scope.launch { runCatching { link.call("bridge/setAutoApprove", AutoApproveParams(st.sessionId, turbo, st.agent).toProtocolJson()) } }
+        scope.launch {
+            try {
+                link.call("bridge/setAutoApprove", AutoApproveParams(st.sessionId, turbo, st.agent).toProtocolJson())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (st.autoApprove == turbo) st.autoApprove = !turbo
+                st.composerError = e.toProblem()
+            }
+        }
     }
     val target = if (turbo) "auto" else mode
     val opt = st.modeOption

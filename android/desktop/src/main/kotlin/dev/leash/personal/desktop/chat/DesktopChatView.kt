@@ -364,7 +364,8 @@ internal fun DesktopChatView(
     })
 
     val reduced = LocalReduceMotion.current
-    val linkMenu = remember(store) { DesktopLinkMenu({ store.sessionId }, { store.agent }) }
+    // it does not hold the store: a control that left the composer stays in Compose's layout tree with what was provided to it
+    val linkMenu = remember(sessionId) { DesktopLinkMenu({ sessionId }, { model.store(sessionId).agent }) }
     CompositionLocalProvider(
         LocalReturnFocus provides cs::requestFocus,
         LocalChatVersion provides version,
