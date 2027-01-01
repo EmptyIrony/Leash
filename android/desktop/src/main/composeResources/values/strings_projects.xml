@@ -143,7 +143,10 @@
         <item quantity="one">%1$d tool</item>
         <item quantity="other">%1$d tools</item>
     </plurals>
-    <string name="proj_tasks_count">%1$d tasks</string>
+    <plurals name="proj_tasks_count">
+        <item quantity="one">%1$d task</item>
+        <item quantity="other">%1$d tasks</item>
+    </plurals>
     <string name="proj_form_name">Name</string>
     <string name="proj_form_name_hint">e.g. Combat and balance</string>
     <string name="proj_form_color">Color</string>
