@@ -164,7 +164,7 @@ enum MacAttachmentMapper {
         return p
     }
 
-    private static func normalizeHost(_ host: String?) -> String? {
+    static func normalizeHost(_ host: String?) -> String? {
         guard var h = host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !h.isEmpty else { return nil }
         if h.hasSuffix(".local") { h = String(h.dropLast(6)) }
         return h.isEmpty ? nil : h

@@ -7,6 +7,7 @@ struct MacNewSessionWorkspacePicker: View {
     let peers: [WorkspacePeerSummary]
     let localPeerId: String
     let bridgeHostname: String?
+    let bridgeIsThisMac: Bool
     /// `nil` = Cloud (bridge host), non-nil = selected desktop peer id.
     @Binding var selectedPeerId: String?
     @Binding var selectedMcpIds: Set<String>
@@ -37,9 +38,9 @@ struct MacNewSessionWorkspacePicker: View {
                     }
                 }
                 locationPill(
-                    title: String(localized: "Cloud"),
+                    title: bridgeIsThisMac ? String(localized: "This Computer") : String(localized: "Cloud"),
                     subtitle: bridgeHostname ?? String(localized: "Bridge"),
-                    symbol: "cloud",
+                    symbol: bridgeIsThisMac ? "laptopcomputer" : "cloud",
                     selected: selectedPeerId == nil
                 ) {
                     selectedPeerId = nil
