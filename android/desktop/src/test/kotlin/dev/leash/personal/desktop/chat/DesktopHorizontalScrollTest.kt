@@ -33,6 +33,7 @@ import dev.leash.personal.ui.design.components.DiffLineModel
 import dev.leash.personal.ui.markdown.MarkdownView
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.yield
@@ -144,6 +145,9 @@ class DesktopHorizontalScrollTest {
             val col3AfterHLeft = start("回归验证、边界测试与注意事项完整说明").x
             assertTrue("horizontal wheel left must scroll back left ($col3AfterHRight -> $col3AfterHLeft)", col3AfterHLeft > col3AfterHRight + 40f)
             assertTrue("transcript stays pinned after horizontal wheel", pinned)
+
+            // Compose takes what the wheel does next for the sideways movement until that has ended, which it measures in real time.
+            delay(300)
 
             // Ordinary vertical wheel over the wide table still scrolls the conversation vertically and leaves table x alone.
             val col3BeforeVert = start("回归验证、边界测试与注意事项完整说明").x
