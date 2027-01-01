@@ -256,7 +256,8 @@ final class ChatStore {
         /// the newest turn's changes (by index in `out`), and whether a commit ran in or after that turn
         var latestChanges: Int?
         var committedSince = false
-        let open = Set(openSteps().map(\.id))
+        let openEntries = openSteps()
+        let open = Set(openEntries.map(\.id))
 
         func demoteAnswers() {
             guard !answers.isEmpty else { return }
@@ -273,7 +274,7 @@ final class ChatStore {
                 g.stats = stats ?? g.stats
                 g.answerFollows = !visibleAnswers.isEmpty
                 if g.live && !expandedGroups.contains(g.id) {
-                    out.append(contentsOf: liveTimeline(g))
+                    out.append(contentsOf: liveTimeline(g, open: open))
                 } else if g.live {
                     out.append(.activity(g))
                 } else {
@@ -336,7 +337,7 @@ final class ChatStore {
                 if lastIsUser || out.isEmpty || !answers.isEmpty { group = ActivityGroup(id: liveGroupID) }
             }
             group?.live = true
-            if answers.isEmpty { group?.carry(carriedStep, from: out) }
+            if answers.isEmpty { group?.carry(carriedStep(open: openEntries), from: out) }
         }
         flush()
         if let i = latestChanges, !committedSince, case .changes(var c) = out[i] { c.canCommit = true; out[i] = .changes(c) }
@@ -417,7 +418,7 @@ final class ChatStore {
     /// checklists in full with each run of tools/subagents between them folded to one expandable segment line.
     /// It stays unfolded across interim summaries while the turn is running, and folds back into the finished
     /// activity header once the turn ends.
-    private func liveTimeline(_ g: ActivityGroup) -> [DisplayItem] {
+    private func liveTimeline(_ g: ActivityGroup, open: Set<UUID>) -> [DisplayItem] {
         var items: [DisplayItem] = [.activity(g)]
         var run: [ChatEntry] = []
         var lastChecklistIndex: Int?
@@ -434,12 +435,16 @@ final class ChatStore {
                 default: return false
                 }
             }
-            let active = (last || busy) && !g.answerFollows
+            let openStep = run.last { open.contains($0.id) }
+            let active = ((last || busy) && !g.answerFollows) || openStep != nil
             // a run with nothing to list (only the steps tool) shows only while it is the current live one
             guard active || listed else { run = []; return }
             let seg = StepSegment(id: first.id.derived(2), steps: run)
-            let liveAction = ActivityGroup(id: seg.id, steps: run, planEntries: g.planEntries).liveAction
-            items.append(.segment(StepSegment(id: seg.id, steps: run, liveLine: active ? (busy || !listed ? liveAction : seg.summary) : nil)))
+            let liveLine: String? = if !active { nil }
+                else if let openStep { ActivityGroup(id: seg.id, steps: [openStep]).liveAction }
+                else if busy || !listed { ActivityGroup(id: seg.id, steps: run, planEntries: g.planEntries).liveAction }
+                else { seg.summary }
+            items.append(.segment(StepSegment(id: seg.id, steps: run, liveLine: liveLine)))
             visibleSinceLastChecklist = true
             run = []
         }
