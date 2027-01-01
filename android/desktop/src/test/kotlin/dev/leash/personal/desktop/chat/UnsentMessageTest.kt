@@ -24,11 +24,13 @@ import dev.leash.personal.core.Settings
 import dev.leash.personal.core.string
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.DesktopShell
+import dev.leash.personal.desktop.projects.ProjectFile
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.welcome_attach_files
 import dev.leash.personal.desktop.res.welcome_attach_help
 import dev.leash.personal.desktop.screens.ProjectScreens
 import dev.leash.personal.desktop.soak.SoakBridge
+import dev.leash.personal.desktop.team.teamUi
 import dev.leash.personal.desktop.welcome.WelcomeEnvironment
 import dev.leash.personal.ui.res.remove_photo
 import dev.leash.personal.ui.res.team_choose_files
@@ -586,6 +588,31 @@ class UnsentMessageTest {
         assertEquals("for the conversation", typed())
         go(null)
         assertEquals("for the home page", typed())
+    }
+
+    /** The panel moves the conversation to another place in the window, and the sheet lies over the thread. */
+    @Test
+    fun aFileThatIsLookedAtLeavesTheMessage() = inWindow {
+        open("soak-1")
+        type("for one")
+        dropped(text("b.txt"))
+        for (show in listOf({ shell.navigation.inspectFile("docs/plan.md") }, { shell.navigation.showInspector = false })) {
+            show()
+            frames(20)
+            assertEquals("for one", typed())
+            assertTrue(shows("b.txt"))
+        }
+        bridge.threads("one")
+        thread("one")
+        type("for the thread")
+        openDialog = { listOf(text("a.txt")) }
+        chooseThreadFiles()
+        for (file in listOf(ProjectFile("docs/plan.md", "claude", "soak-1"), null)) {
+            shell.teamUi.file = file
+            frames(20)
+            assertEquals("for the thread", typed())
+            assertTrue(shows("a.txt"))
+        }
     }
 
     @Test
