@@ -23,6 +23,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.core.AppState
@@ -110,8 +112,10 @@ internal fun RowScope.DesktopComposerBar(
 ) {
     val c = Leash.colors
     val text = cs.draft.text
-    // Send and the mic keep their size; the rest folds in a narrow pane rather than cut a word: first the quota and context
-    // gauges go (the Mac hides them in a pane under 520 pt), then the effort, the mode's name and the model's name
+    // Send and the mic keep their size; the rest folds step by step rather than cut a word: first context's number goes, then
+    // context itself, then quota folds to its ring alongside context's glyph (both numbers in their tooltips), then context
+    // goes and the effort, the mode's name and the model's name fold while quota's ring stays at the right end; a last
+    // variant drops the ring too so the mic and Send are never squeezed.
     FirstFit(BarFit.entries.size, Modifier.weight(1f).clipToBounds()) { variant, fill ->
         val fit = BarFit.entries[variant]
         Row(
@@ -136,12 +140,14 @@ internal fun RowScope.DesktopComposerBar(
             BarToggle(LeashIcons.command, slashOn, c.accent, stringResource(Res.string.chatd_slash_toggle), enabled) {
                 if (!slashOn) cs.setText("/" + text); cs.requestFocus()
             }
-            ModelEffortMenu(model, state, store, modelLabel = fit < BarFit.IconsOnly, effortLabel = fit < BarFit.NoEffort)
-            ModeMenu(model, state, store, label = fit < BarFit.NoModeLabel)
-            if (fit == BarFit.Full) {
+            ModelEffortMenu(model, state, store, modelLabel = fit.modelLabel, effortLabel = fit.effortLabel)
+            ModeMenu(model, state, store, label = fit.modeLabel)
+            val showQuota = fit.quota != GaugeFit.None && state.isConnected
+            val showContext = fit.context != GaugeFit.None && store.usage?.let { it.second > 0 } == true
+            if (showQuota || showContext) {
                 Spacer(if (fill) Modifier.weight(1f) else Modifier)
-                QuotaButton(state, store, onOpenQuota)
-                ContextIndicator(store)
+                if (showQuota) QuotaButton(state, store, showLabel = fit.quota == GaugeFit.Full, onOpenQuota = onOpenQuota)
+                if (showContext) ContextIndicator(store, showLabel = fit.context == GaugeFit.Full)
             }
         }
     }
@@ -200,10 +206,12 @@ private fun ModelEffortMenu(model: AppModel, state: AppState, store: ChatStore, 
     // without a model choice the effort is the control's only name, so it stays as long as a name does
     val shownEffort = effort?.takeIf { modelLabel && (effortLabel || m == null) }
     val folded = shownModel != modelName || shownEffort != effort
+    val fullLabel = listOfNotNull(modelName, effort).joinToString(" · ")
     Box {
-        FoldTooltip(if (folded) listOfNotNull(modelName, effort).joinToString(" · ") else null) {
+        FoldTooltip(if (folded) fullLabel else null) {
             Row(
-                Modifier.height(28.dp).deskHover(7.dp).pressable { open = true }.padding(horizontal = 8.dp),
+                Modifier.height(28.dp).deskHover(7.dp).pressable(onClickLabel = fullLabel) { open = true }
+                    .semantics { contentDescription = fullLabel }.padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 if (m != null) {
@@ -270,7 +278,8 @@ private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, label: 
             Row(
                 Modifier.height(28.dp).background(fill, shape)
                     .then(if (approveAll) Modifier.border(0.75.dp, c.turbo.copy(alpha = 0.35f), shape) else Modifier)
-                    .deskHover(7.dp).pressable { open = true }.padding(horizontal = 8.dp),
+                    .deskHover(7.dp).pressable(onClickLabel = name) { open = true }
+                    .semantics { contentDescription = name }.padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(modeIcon(current), null, Modifier.size(13.dp), tint = ink)
@@ -300,44 +309,70 @@ private fun ModeMenu(model: AppModel, state: AppState, store: ChatStore, label: 
 
 /** What is left of the pool the selected model draws from (its tightest window); opens Quota & Capacity. */
 @Composable
-private fun QuotaButton(state: AppState, store: ChatStore, onOpenQuota: () -> Unit) {
+private fun QuotaButton(state: AppState, store: ChatStore, showLabel: Boolean, onOpenQuota: () -> Unit) {
     if (!state.isConnected) return
     val c = Leash.colors
     val limit = state.quotas[store.agent]?.limiting(store.modelOption?.current.string, store.agent)
     val b = limit?.second
     val f = b?.fraction
     val tight = QuotaFormat.isTight(f)
-    val label = if (b != null && f != null) quotaChipLabel(b.window) + " " + QuotaFormat.percent(f) + "%" else stringResource(Res.string.chatd_quota)
-    DeskTooltip(limit?.first?.label ?: stringResource(Res.string.chatd_quota)) {
+    val words = if (b != null && f != null) quotaChipLabel(b.window) + " " + QuotaFormat.percent(f) + "%" else null
+    val label = words ?: stringResource(Res.string.chatd_quota)
+    val pool = limit?.first?.label?.takeIf { it.isNotBlank() }
+    val tip = when {
+        !showLabel && words != null -> listOfNotNull(pool, words).joinToString(" · ")
+        else -> pool ?: words ?: stringResource(Res.string.chatd_quota)
+    }
+    DeskTooltip(tip) {
         Row(
-            Modifier.height(28.dp).deskHover(7.dp).pressable(onClick = onOpenQuota).padding(horizontal = 7.dp),
+            Modifier.height(28.dp).deskHover(7.dp).pressable(onClickLabel = tip, onClick = onOpenQuota)
+                .semantics { contentDescription = tip }.padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             RingGauge(f?.toFloat(), size = 12.dp, stroke = 1.8.dp, tint = quotaRingTint(f))
-            Text(label, style = DeskType.stats, color = if (tight) quotaTint(f) else c.textSecondary, maxLines = 1)
+            if (showLabel) Text(label, style = DeskType.stats, color = if (tight) quotaTint(f) else c.textSecondary, maxLines = 1)
         }
     }
 }
 
 /** Context-window use, with its own glyph so it isn't taken for quota; the numbers in the tooltip. */
 @Composable
-private fun ContextIndicator(store: ChatStore) {
+private fun ContextIndicator(store: ChatStore, showLabel: Boolean) {
     val (used, size) = store.usage?.takeIf { it.second > 0 } ?: return
     val c = Leash.colors
     val f = used.toDouble() / size
-    DeskTooltip(stringResource(Res.string.chatd_context, compactNumber(used), compactNumber(size))) {
+    val tip = stringResource(Res.string.chatd_context, compactNumber(used), compactNumber(size))
+    DeskTooltip(tip) {
         Row(
-            Modifier.height(28.dp).padding(horizontal = 6.dp),
+            Modifier.height(28.dp).semantics { contentDescription = tip }.padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(LeashIcons.context, null, Modifier.size(12.dp), tint = if (f > 0.8) c.attention else c.textSecondary)
-            Text("" + Math.round(f * 100) + "%", style = DeskType.stats, color = if (f > 0.8) c.attention else c.textSecondary)
+            if (showLabel) Text("" + Math.round(f * 100) + "%", style = DeskType.stats, color = if (f > 0.8) c.attention else c.textSecondary, maxLines = 1)
         }
     }
 }
 
+private enum class GaugeFit { Full, Icon, None }
+
 /** How much of the bar a pane has room for, widest first. */
-private enum class BarFit { Full, NoGauges, NoEffort, NoModeLabel, IconsOnly }
+private enum class BarFit(
+    val modelLabel: Boolean,
+    val effortLabel: Boolean,
+    val modeLabel: Boolean,
+    val quota: GaugeFit,
+    val context: GaugeFit,
+) {
+    Full(true, true, true, GaugeFit.Full, GaugeFit.Full),
+    CompactContext(true, true, true, GaugeFit.Full, GaugeFit.Icon),
+    QuotaOnly(true, true, true, GaugeFit.Full, GaugeFit.None),
+    CompactGauges(true, true, true, GaugeFit.Icon, GaugeFit.Icon),
+    QuotaRing(true, true, true, GaugeFit.Icon, GaugeFit.None),
+    NoEffort(true, false, true, GaugeFit.Icon, GaugeFit.None),
+    NoModeLabel(true, false, false, GaugeFit.Icon, GaugeFit.None),
+    IconsOnly(false, false, false, GaugeFit.Icon, GaugeFit.None),
+    Bare(false, false, false, GaugeFit.None, GaugeFit.None),
+}
 
 /** A chip whose name a narrow pane hid says it on hover. */
 @Composable
