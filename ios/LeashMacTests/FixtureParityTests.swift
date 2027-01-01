@@ -118,7 +118,7 @@ final class FixtureParityTests: XCTestCase {
 
     // MARK: - Projection (keep in step with android FixtureParityTest.kt)
 
-    private func project(_ item: DisplayItem) -> JSON {
+    func project(_ item: DisplayItem) -> JSON {
         switch item {
         case .user(let m):
             return obj([

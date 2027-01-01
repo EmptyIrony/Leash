@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 mod host;
 mod listener;
+pub(crate) mod patience;
 pub mod relay;
 mod sidecar;
 mod project;
@@ -69,6 +70,11 @@ pub struct PermissionAsk {
     pub tool_key: String,
     /// ACP `toolCall` metadata: title, kind, status, rawInput (already redacted and bounded by the caller).
     pub tool_call: Value,
+    /// The call, for a tool that may ask in a mode that would let it run unseen (workspace/risk/mod.rs). Only
+    /// Antigravity's Auto looks for its risk.
+    pub call: Option<crate::workspace::risk::Call>,
+    /// A tool that only reads: without a risk that counts, no mode asks about it or refuses it.
+    pub reads: bool,
     pub cancel: Cancel,
 }
 

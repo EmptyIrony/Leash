@@ -18,6 +18,8 @@ enum MacProjectThreadStory {
         let e2: ProjectTask
         let doneTasks: [ProjectTask]
         var baseTasks: [ProjectTask] { [e2, e1] + doneTasks }
+        /// The tester's own preferences, for `cleanup`.
+        let theirs: (placement: MacProjectPanePlacement, paneWidth: CGFloat?)
         private let seqBox = SeqBox()
 
         final class SeqBox { var seq = 100 }
@@ -76,8 +78,8 @@ enum MacProjectThreadStory {
         func cleanup() {
             model.connection = .idle
             ProjectsModel.shared.forcesSample = false
-            MacProjectPanePrefs.shared.placement = .auto
-            MacProjectPanePrefs.shared.paneWidth = nil
+            MacProjectPanePrefs.shared.placement = theirs.placement
+            MacProjectPanePrefs.shared.paneWidth = theirs.paneWidth
         }
     }
 
@@ -97,6 +99,7 @@ enum MacProjectThreadStory {
         let model = AppModel.shared
         model.connection = .connected
         ProjectsModel.shared.forcesSample = false
+        let theirs = (MacProjectPanePrefs.shared.placement, MacProjectPanePrefs.shared.paneWidth)
         MacProjectPanePrefs.shared.placement = portrait ? .top : .trailing
         MacProjectPanePrefs.shared.paneWidth = portrait ? nil : 360
 
@@ -160,7 +163,7 @@ enum MacProjectThreadStory {
         nav.windowSize = portrait ? CGSize(width: 840, height: 1360) : CGSize(width: 1340, height: 960)
         let state = MacProjectsState(isMain: true)
         state.show("proj-leash")
-        return Env(model: model, nav: nav, state: state, coordStore: store, nowMs: nowMs, e1: e1, e2: e2, doneTasks: doneTasks)
+        return Env(model: model, nav: nav, state: state, coordStore: store, nowMs: nowMs, e1: e1, e2: e2, doneTasks: doneTasks, theirs: theirs)
     }
 
     static func mount(env: Env, size: CGSize, dark: Bool) -> (NSWindow, NSHostingView<AnyView>) {

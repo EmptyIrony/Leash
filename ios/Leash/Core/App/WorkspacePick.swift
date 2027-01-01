@@ -59,6 +59,30 @@ extension AppModel {
         return projectsBoard?.projects.first { $0.coordinator.sessionId == sessionId }?.workspace
     }
 
+    /// A conversation's folder as the screens show it: `~` stands for the home folder of the computer it is on.
+    func folderShown(_ session: SessionSummary) -> String { folderShown(session.cwd, agent: session.agent, workspace: session.workspace) }
+
+    /// The same for an open conversation; nil while its folder is not known.
+    func folderShown(_ store: ChatStore) -> String? {
+        let workspace = workspace(of: store.sessionId)
+        return (workspace?.root ?? store.cwd).map { folderShown($0, agent: store.agent, workspace: workspace) }
+    }
+
+    func folderShown(_ folder: String, agent: String, workspace: SessionWorkspaceRef?) -> String {
+        guard let workspace else { return shortPath(folder, agent: agent) }
+        // a computer that is not connected does not say where its home is, but the usual places tell
+        return shortLocalPath(folder, home: workspacePeer(workspace.peerId)?.home ?? WorkspacePath.usualHome(of: folder))
+    }
+
+    func folderTitle(_ s: SessionSummary) -> (title: String, isGeneral: Bool) { folderTitle(s.cwd, agent: s.agent, onDesktop: s.isLocalWorkspace) }
+
+    /// Section title for a working folder; the agent's home directory is "General". `onDesktop`: the folder is on another
+    /// computer than the agent, whose home says nothing there.
+    func folderTitle(_ folder: String, agent: String, onDesktop: Bool) -> (title: String, isGeneral: Bool) {
+        let isGeneral = folder.isEmpty || (!onDesktop && folder == home(for: agent))
+        return (isGeneral ? String(localized: "General") : WorkspacePath.name(folder), isGeneral)
+    }
+
     /// The conversation to read `path` through: `sessionId` when the file lies in its desktop folder, so that the bridge
     /// asks that desktop. Nil reads on the bridge's computer, where agents keep files of their own (a widget's page, say).
     func fileSession(for path: String, in sessionId: String?) -> String? {

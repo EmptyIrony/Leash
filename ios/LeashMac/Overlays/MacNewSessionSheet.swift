@@ -25,6 +25,7 @@ struct MacNewSessionSheet: View {
     @State private var creating: String?
     @State private var error: String?
     @State private var browsing = false
+    @State private var broadAsk: MacBroadFolderAsk?
     @State private var fieldHovered = false
     @FocusState private var focus: Field?
 
@@ -124,6 +125,7 @@ struct MacNewSessionSheet: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.bgBase)
         .background { agentShortcuts }
+        .asksForBroadFolder($broadAsk)
         .animation(Motion.quick, value: agent)
         .animation(Motion.quick, value: selectedPeerId)
         .animation(Motion.layout, value: pick.isOffline)
@@ -395,7 +397,7 @@ struct MacNewSessionSheet: View {
     /// The active host's most recent folder. Without one, the agent's home on the bridge's computer and nothing on a
     /// desktop: which folder agents get there is the user's choice.
     private func resetFolder() {
-        if let first = recent.first {
+        if let first = isLocalPeerThisMac ? localController.proposal(recent) : recent.first {
             choose(first)
         } else if activePeer != nil {
             selectedFolder = nil
@@ -429,11 +431,18 @@ struct MacNewSessionSheet: View {
 
     /// Starts in the given folder (a double-clicked row) or the resolved one. Return can reach here twice (the field's
     /// submit and the default button), so it checks `creating` before anything else.
-    private func start(_ folder: String? = nil) {
+    private func start(_ folder: String? = nil, agreed: Bool = false) {
         guard creating == nil, ready, !pick.isOffline else { return }
         if let folder { choose(folder) }
         let cwd = folder ?? resolvedPath
         guard !cwd.isEmpty else { return }
+        if isLocalPeerThisMac {
+            guard agreed || !localController.needsConsent(cwd) else {
+                broadAsk = MacBroadFolderAsk(folder: cwd) { start(cwd, agreed: true) }
+                return
+            }
+            localController.rememberPicked(cwd, agreed: agreed)
+        }
         let a = agent
         let wsRef: SessionWorkspaceRef? = activePeer.map { peer in
             SessionWorkspaceRef(

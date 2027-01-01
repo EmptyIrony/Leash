@@ -54,6 +54,7 @@ extension AppModel {
             Task { await refreshQuota() }
             for s in stores.values where s.attached || s.pendingAttach { Task { await attach(s) } }
             attachForOutbox()
+            trimTranscripts()
         case "agent":
             guard let a = decodeOrReport(m, as: AgentPush.self, what: "agent push")?.agent else { return }
             if let i = agents.firstIndex(where: { $0.id == a.id }) { agents[i] = AgentInfo(a) } else { agents.append(AgentInfo(a)) }
@@ -74,7 +75,8 @@ extension AppModel {
             guard let store = stores[sid] else { return }
             if store.epoch != nil, push.epoch != store.epoch {
                 flushBufferedChunks(for: sid)
-                Task { await attach(store) }   // agent restarted; resync
+                // agent restarted; resync. One that was left meanwhile does so when it is opened.
+                if store.attached || store.attaching || isOnScreen(sid) { Task { await attach(store) } }
                 return
             }
             let seq = push.seq
@@ -100,6 +102,7 @@ extension AppModel {
             pending.removeValue(forKey: push.key)
             notifier.remove(request: push.key)
             refreshPendingCounts()
+            trimTranscripts()
         case "turn":
             guard let turn = decodeOrReport(m, as: TurnPush.self, what: "turn push") else { return }
             let sid = turn.sessionId
@@ -142,6 +145,7 @@ extension AppModel {
                 if row != sessions[i] { withAnimation(Motion.layout) { sessions[i] = row } }
             }
             if wasBusy && !isBusy && chatInView && isOnScreen(sid) { markSeen(sid) }
+            if !isBusy { trimTranscripts() }
         case "session_info":
             guard let push = decodeOrReport(m, as: SessionInfoPush.self, what: "session_info push") else { return }
             let sid = push.sessionId
@@ -181,7 +185,10 @@ extension AppModel {
         case "shell":
             guard let push = decodeOrReport(m, as: ShellPush.self, what: "shell push") else { return }
             stores[push.sessionId]?.shellRunning = push.running
-            if !push.running { turnEnded(push.sessionId, stopReason: nil, kind: .shell) }
+            if !push.running {
+                turnEnded(push.sessionId, stopReason: nil, kind: .shell)
+                trimTranscripts()
+            }
         case "session_flags":
             guard let push = decodeOrReport(m, as: SessionFlagsPush.self, what: "session_flags push") else { return }
             if let s = stores[push.sessionId] { s.autoApprove = push.autoApprove }
@@ -226,7 +233,9 @@ extension AppModel {
             guard let sid = decodeOrReport(m, as: SessionRewoundPush.self, what: "session_rewound push")?.sessionId,
                   let store = stores[sid] else { return }
             flushBufferedChunks(for: sid)
-            Task { await attach(store) }
+            // every device hears of it; here it only matters to a conversation that is open. Another one has the epoch from
+            // before, so the bridge sends it whole when it is opened.
+            if store.attached || store.attaching || isOnScreen(sid) { Task { await attach(store) } }
         case "session_created":
             if decodeOrReport(m, as: SessionCreatedPush.self, what: "session_created push") != nil { Task { await refreshSessions() } }
         case "workspaces":

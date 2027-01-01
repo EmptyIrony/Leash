@@ -43,7 +43,7 @@ extension AppModel {
             .decoded(as: ForkResult.self, what: "bridge/fork result")
         let next = store(for: r.sessionId)
         next.agent = s.agent
-        next.cwd = r.cwd
+        next.cwd = workspace(of: s.sessionId)?.root ?? r.cwd
         next.title = s.title
         Task { await refreshSessions() }
         return r.sessionId

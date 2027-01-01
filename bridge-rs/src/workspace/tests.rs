@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 use tungstenite::protocol::{Role, WebSocket, WebSocketConfig};
 use tungstenite::Message;
 
+mod agy;
+
 struct TempDir { path: PathBuf }
 
 impl TempDir {

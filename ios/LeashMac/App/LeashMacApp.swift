@@ -5,6 +5,9 @@ import SwiftUI
 /// Leash for Mac: native macOS command center for AI coding agents.
 @main
 struct LeashMacApp: App {
+    /// First of all: what follows reads and writes preferences.
+    private let ownData: Void = MacDebugData.startUp()
+    private let migrated: Void = MacContainerMigration.runAtLaunch()
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
     @State private var model = AppModel.shared
     @State private var navigation = MacNavigation()
@@ -183,6 +186,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         trackDockBadge()
         trackOpenRequests()
         MacLinkMenu.install()
+        MacMigrationAlert.showIfNeeded()
         // "in front" needs an open window: hear about it coming and going (after the change has happened)
         for name in [NSWindow.didBecomeMainNotification, NSWindow.willCloseNotification,
                      NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification] {
@@ -194,6 +198,11 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) { AppModel.shared.refreshActivity() }
     func applicationDidResignActive(_ notification: Notification) { AppModel.shared.refreshActivity() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        guard MacFeatures.hostsLocalWorkspace, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        MacLocalWorkspaceController.shared.quit()
+    }
 
     /// Leash watches agents and posts notifications, like Mail or Messages: closing the window leaves it running.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

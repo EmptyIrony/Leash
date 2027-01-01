@@ -6,6 +6,7 @@
 //! - log.rs: recording updates, trimming, bridge/media
 //! - subagents.rs: child sessions, and the ones made up from agy's invoke_subagent
 //! - inbound.rs: what the agent sends (notifications, permission and MCP requests)
+//! - working.rs: keeps the agent waiting for an MCP call that takes long
 //! - locks.rs: "open elsewhere" locks and idle closing
 //! - sessions.rs: session/new, load, list and attach
 //! - turns.rs: prompts, steering, the queue
@@ -31,6 +32,7 @@ mod turns;
 mod extras;
 mod undo;
 pub mod update;
+mod working;
 mod calls;
 pub mod toolnotes;
 pub mod projectnotes;
@@ -97,6 +99,20 @@ pub trait ExtensionsApi: Send + Sync {
     fn drop_ids(&self, ids: &Value);
     fn retire(&self, hub_id: &str, session_id: &str, keep: &Value);
     fn serves(&self, hub_id: &str, session_id: &str, name: &str) -> bool;
+    /// All active MCP server wire names registered for `name` in `(hub_id, session_id)`, newest first.
+    /// During a reload (between `declarations` and `retire`), both the new and old entries may briefly coexist.
+    fn wire_names(&self, hub_id: &str, session_id: &str, name: &str) -> Vec<String> {
+        self.serves(hub_id, session_id, name).then(|| vec![name.to_string()]).unwrap_or_default()
+    }
+    /// The newest MCP server name registered on the wire for `name` in `(hub_id, session_id)`, when served.
+    /// For Antigravity stdio relays this carries a per-session suffix so concurrent sessions never collide.
+    fn wire_name(&self, hub_id: &str, session_id: &str, name: &str) -> Option<String> {
+        self.wire_names(hub_id, session_id, name).into_iter().next()
+    }
+    /// Whether `wire_name` is an active MCP server name this bridge registered for `name` in `(hub_id, session_id)`.
+    fn serves_wire(&self, hub_id: &str, session_id: &str, name: &str, wire_name: &str) -> bool {
+        self.wire_names(hub_id, session_id, name).iter().any(|w| w == wire_name)
+    }
     fn names(&self, hub_id: &str, session_id: &str) -> Vec<String>;
     fn binding(&self, _hub_id: &str, _session_id: &str, _name: &str) -> Option<Value> { None }
     fn owns(&self, server_id: &str) -> bool;
@@ -374,9 +390,12 @@ impl Core {
 
     pub fn phone_use(st: &State) -> bool { st.agent_info.at(&["agentCapabilities", "mcpCapabilities", "acp"]).truthy() }
     pub fn protocol_steers(st: &State) -> bool { st.agent_info.at(&["_meta", "steering", "supported"]).truthy() && !st.steering_broken }
-    pub fn prompt_steers(&self, st: &State) -> bool {
-        (self.prompt_via.as_deref() == Some("antigravity") || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()) && !st.steering_broken
+    /// Whether this hub runs Antigravity (`agy acp`), known from its config (`prompt_via`) or its ACP capabilities.
+    pub fn is_agy(&self, st: &State) -> bool {
+        self.prompt_via.as_deref() == Some("antigravity")
+            || st.agent_info.at(&["agentCapabilities", "_meta", "antigravity"]).truthy()
     }
+    pub fn prompt_steers(&self, st: &State) -> bool { self.is_agy(st) && !st.steering_broken }
     pub fn steers(&self, st: &State) -> bool { Self::protocol_steers(st) || self.prompt_steers(st) }
     pub fn caps(st: &State) -> &Value { st.agent_info.get("agentCapabilities") }
     /// The agent takes ACP session/fork (agy 1.5.23+), so /btw can ask a throwaway fork over ACP.
@@ -527,6 +546,7 @@ impl Hub {
                     stopping: false, steering_broken: false, native_subagents: false, stderr_tail: VecDeque::new(), sessions: OMap::default(),
                     pending: OMap::default(), next_key: 1, sent, known_cwds: OMap::default(), known_titles: OMap::default(), listed_at: OMap::default(), children: OMap::default(),
                     synth_tool_children: OMap::default(), synth_manage_tools: HashMap::new(), subagent_poll_inflight: false, mcp_calls: HashMap::new(),
+                    agy_calls: Default::default(),
                     locks_cache: None, locks_inflight: None, lock_own_writes: false, locked_notified: OMap::default(), outbox: Vec::new(),
                     btw_forks: HashMap::new(), hidden_sessions, interrupted_on_restart,
                     orchestrator: o.orchestrator, project_key: String::new(), project_sessions: HashMap::new(), last_standalone_model: None, checkpoints, agent_update: None, bytes_per_token,

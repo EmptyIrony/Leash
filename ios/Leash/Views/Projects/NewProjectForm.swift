@@ -23,6 +23,9 @@ struct NewProjectForm: View {
     @State private var notes = ""
     @State private var notesOpen = false
     @State private var browsing = false
+    #if os(macOS)
+    @State private var broadAsk: MacBroadFolderAsk?
+    #endif
     @FocusState private var nameFocused: Bool
     @AppStorage("lastNewAgent") private var lastAgent = "agy"
 
@@ -51,9 +54,12 @@ struct NewProjectForm: View {
     private func ready(_ id: String) -> Bool { projects.isSample ? !id.isEmpty : projects.app.isReady(id) }
 
     var body: some View {
-        NewProjectSheet(title: "New Project", confirm: "Create", ready: canCreate, busy: busy, cancel: cancel, action: create) {
+        NewProjectSheet(title: "New Project", confirm: "Create", ready: canCreate, busy: busy, cancel: cancel, action: { create() }) {
             form
         }
+        #if os(macOS)
+        .asksForBroadFolder($broadAsk)
+        #endif
         .onAppear(perform: prepare)
         .task { @MainActor in nameFocused = true }
         .onChange(of: agent) { _, _ in if activePeer == nil { folder = nil } }   // another agent may be on another computer
@@ -264,7 +270,12 @@ struct NewProjectForm: View {
         selectedMcpIds = Set(peer.mcpServers.filter { $0.error == nil }.map(\.id))
         selectedSkillNames = Set(peer.skills.map(\.name))
         if localFolder.trimmed.isEmpty {
-            localFolder = projects.app.recentLocalFolders(peerId: peer.peerId).first ?? peer.roots.first ?? ""
+            let known = projects.app.recentLocalFolders(peerId: peer.peerId) + peer.roots
+            #if os(macOS)
+            localFolder = (isThisMac(peer) ? MacLocalWorkspaceController.shared.proposal(known) : known.first) ?? ""
+            #else
+            localFolder = known.first ?? ""
+            #endif
         }
     }
 
@@ -304,8 +315,19 @@ struct NewProjectForm: View {
         #endif
     }
 
-    private func create() {
+    /// `agreed`: to agents in the home folder or on a whole volume of this Mac.
+    private func create(agreed: Bool = false) {
         guard canCreate, !busy else { return }
+        #if os(macOS)
+        if let peer = activePeer, isThisMac(peer) {
+            let (local, root) = (MacLocalWorkspaceController.shared, localFolder.trimmed)
+            guard agreed || !local.needsConsent(root) else {
+                broadAsk = MacBroadFolderAsk(folder: root) { create(agreed: true) }
+                return
+            }
+            local.rememberPicked(root, agreed: agreed)
+        }
+        #endif
         let ws: SessionWorkspaceRef? = activePeer.map { peer in
             SessionWorkspaceRef(
                 peerId: peer.peerId,

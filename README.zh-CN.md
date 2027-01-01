@@ -155,7 +155,7 @@ leash-bridge bark off                          # 关闭推送
 
 ### Mac（`ios/`，scheme `LeashMac`）
 
-* 同一个工程：选择 `LeashMac` scheme，在 My Mac 上运行（macOS 26）。与 iPhone App 共用源码（`ios/Leash`），Mac 专属代码在 `ios/LeashMac`。
+* 同一个工程：选择 `LeashMac` scheme，在 My Mac 上运行（macOS 26）。与 iPhone App 共用源码（`ios/Leash`），Mac 专属代码在 `ios/LeashMac`。从 Xcode 直接运行的是 Debug 构建，使用独立的设置（Bundle ID 为 `$(LEASH_BUNDLE_ID).debug`）；日常安装使用请用 Release 构建。
 * **工作区与快捷键**：左侧按项目目录合并的紧凑侧边栏（带 Agent 筛选），右侧是聊天，并内置 **Team** 看板 / Orbit 工作区与 **定时任务**（无 Agent 时可开启 **Sample Team Board** 试用）。`⌘N` 新建对话、`⇧⌘N` 新建线程、`⌥⌘N` 新建定时任务、`⇧⌘0` Team、`⇧⌘9` 定时任务、`⌘=` / `⌘-` / `⌘0` 缩放文字、`⌘,` 设置（粘贴 `leash-bridge pair` 输出的 `leash://` 链接配对，或直接打开该链接）。
 * **桌面对话流与输入框**：基于 AppKit（`NSTableView` + TextKit）的对话视图，单条回答的文本块可跨段连续选区复制，鼠标在可横向滚动的表格或代码块上纵向滚轮仍滚动对话，右键回复里的文件链接可在 Finder 中显示。统一输入框支持直接粘贴图片或 Finder 文件（`Return` 发送，`Shift-Return` 或 `Option-Return` 换行）。Agent 提问停靠为底部精简条并展开扁平答题面板，同时提供多 Agent 对齐一览额度表（Quota）、新版新建对话与带面包屑筛选的文件夹浏览器。
 * **后台驻留与单端提醒**：关闭窗口后 Leash 继续运行，发本地通知（含审批允许 / 拒绝，以及 Team 交接与停止提醒）并在有待处理请求时显示 Dock 角标。Mac 处于解锁亮屏状态时由 Mac 接管提醒，同时抑制 iPhone 与 Bark 重复推送（在屏幕上已看完的回合切走后不再补推）；Mac 锁屏或休眠后自动把提醒交还手机。

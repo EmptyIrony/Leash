@@ -6,7 +6,7 @@ use super::util::{clean_title, normalize_update};
 use super::{Hub, HubEvent, Locked};
 use crate::acp::{RpcError, RpcResult};
 use crate::client::ClientRef;
-use crate::ext::PermissionDecision;
+use crate::ext::{PermissionAsk, PermissionDecision};
 use crate::json::Value;
 use crate::protocol::{self, RequestMethod, RequestSubagent, ResolveReason, ResolvedPush, SessionInfoPush};
 use crate::rt::{self, Cancel};
@@ -20,6 +20,14 @@ fn allow_option(params: &Value) -> Option<Value> {
     let opts = params.get("options").items();
     opts.iter().find(|o| o.get("kind").as_str() == Some("allow_once"))
         .or_else(|| opts.iter().find(|o| o.get("kind").to_js_string().starts_with("allow")))
+        .map(|o| o.get("optionId").clone())
+}
+
+/// Strictly `allow_once` (never falls back to `allow_always`): used when answering Antigravity's `call_mcp_tool`
+/// so we never hand Antigravity a permanent grant across MCP servers.
+fn allow_once_option(params: &Value) -> Option<Value> {
+    params.get("options").items().iter()
+        .find(|o| o.get("kind").as_str() == Some("allow_once"))
         .map(|o| o.get("optionId").clone())
 }
 
@@ -62,6 +70,9 @@ fn session_mode(s: &Session) -> Option<String> {
     from_opt.or(from_modes).map(String::from).or_else(|| s.chosen_mode.clone())
 }
 
+/// Antigravity's Auto. Codex has a mode of that name too: whose it is, the caller knows.
+fn in_auto(s: &Session) -> bool { session_mode(s).is_some_and(|m| normalized_mode(&m) == "auto") }
+
 fn permission_options() -> Value {
     arr![
         obj! { "optionId" => "allow_once", "name" => "Allow once", "kind" => "allow_once" },
@@ -82,6 +93,25 @@ fn selected_option_kind(pending_params: &Value, result: &Value) -> Option<String
         .find(|o| o.get("optionId").as_str() == Some(opt_id))
         .and_then(|o| o.get("kind").as_str());
     Some(matched.unwrap_or(opt_id).to_string())
+}
+
+/// Whether an agy permission request's `_meta.antigravity.autoReview` shows no real review judgement:
+/// absent/null, or `{ decision: "escalated", trigger: { type: "default_fallback" } }`.
+/// Any other trigger type (e.g. `force_ask_hook`, `secure_mode`, `cross_project_isolation`) or decision
+/// is a real escalation from agy's reviewer and must still be shown to the user.
+fn agy_unjudged_auto_review(params: &Value) -> bool {
+    let ar = params.at(&["_meta", "antigravity", "autoReview"]);
+    if ar.is_null() { return true; }
+    ar.get("decision").as_str() == Some("escalated")
+        && ar.at(&["trigger", "type"]).as_str() == Some("default_fallback")
+}
+
+/// What a harness `session/request_permission` targets when it names a tool of a bridge-served extension.
+enum BridgeTool {
+    /// A mutating tool of `leash_workspace` (`workspace == true`) or `local_mcp` (`workspace == false`).
+    Gated { tool_key: String, kind: &'static str, workspace: bool },
+    /// A read-only or background-control tool of `leash_workspace` (`needs_no_approval`).
+    WorkspaceNoApproval,
 }
 
 impl Hub {
@@ -119,7 +149,9 @@ impl Hub {
         }
         self.session_mut(&mut st, &sid, None);
         let raw = params.get("update");
-        let u = self.ordinary_card(&sid, normalize_update(if raw.is_null() { &Value::Null } else { raw }));
+        let resolved = self.resolve_agy_call(&mut st, &sid, &sid, raw);
+        let src = resolved.as_ref().map_or(raw, |r| &r.call);
+        let u = self.ordinary_card(&sid, normalize_update(if src.is_null() { &Value::Null } else { src }));
         let mut u = if u.is_null() { Value::object() } else { u };
         let synth_u = if u.get("rawOutput").is_null() && !raw.get("rawOutput").is_null() && super::util::is_tool(&u) {
             let mut c = u.clone();
@@ -275,6 +307,7 @@ impl Hub {
                 }
             }
             let mut sid = sid.unwrap();
+            let asked_in = sid.clone();
             // a subagent's request names its child session: file it under the root, which shows and cancels it
             let subagent = match st.children.get(&sid) {
                 Some(c) => {
@@ -284,38 +317,122 @@ impl Hub {
                 }
                 None => None,
             };
-            if method == "session/request_permission" && subagent.is_none() && self.own_tool(&sid, params.get("toolCall")) {
+            let mut params = params;
+            let is_agy = self.is_agy(&st);
+            let resolved_agy = if method == "session/request_permission" && is_agy {
+                self.resolve_agy_call(&mut st, &asked_in, &sid, params.get("toolCall"))
+            } else {
+                None
+            };
+            let tc_ref = resolved_agy.as_ref().map_or_else(|| params.get("toolCall"), |r| &r.call);
+            if method == "session/request_permission" && subagent.is_none() && self.own_tool(is_agy, &sid, tc_ref) {
                 if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
             }
-            // Mutating tools of bridge-served `workspace` and `local_mcp` servers (R1, PR6 R2):
-            // - plan / dontAsk: refuse immediately (beats Turbo and allow_always).
-            // - Ask mode (default, or execute in acceptEdits): answer the harness without a card and let the bridge's
-            //   own gate ask with the real arguments (re-checking mode when the MCP call arrives).
-            // - Allow mode (auto, edit in acceptEdits, bypassPermissions): where the gate allows by mode, show the
-            //   harness's own card when it asks (e.g. Claude Auto classifier escalation), unless already allow_always.
-            let gated = if method == "session/request_permission" { self.bridge_gated_tool(&sid, params.get("toolCall")) } else { None };
+            // Tools of bridge-served `leash_workspace` and `local_mcp` servers (R1, PR6 R2):
+            // - Antigravity: `workspace/agycall.rs` is the sole recognizer + `toolCallId` tracker, matching ONLY the
+            //   session's exact active wire name(s) from `ExtensionHost` (`serves_wire`, no prefix matching). Only
+            //   `allow_once` is used so Antigravity never stores a permanent `call_mcp_tool` grant.
+            //   - Real agy reviewer escalations (`!agy_unjudged_auto_review`) keep agy's card (rewritten with the real
+            //     command/diff). Approving that card once lets the matching bridge risk gate pass without a second card.
+            //   - Read-only / background-control tools: allow without a card outside Deny modes (plan / dontAsk);
+            //     in Auto mode, the bridge's own risk gate still asks for credentials (`Read` / `Grep` of `.env`, `.ssh`, ...).
+            //   - Mutating tools:
+            //     - plan / dontAsk: refuse immediately (beats Turbo and allow_always).
+            //     - Ask mode (default, or execute in acceptEdits): answer without a card and let the bridge's own gate ask.
+            //     - Allow mode (auto, edit in acceptEdits, bypassPermissions): for agy `leash_workspace`, answer allow_once
+            //       only when unjudged (`default_fallback` or absent) so the bridge's risk gate decides on arrival in Auto.
+            // - Non-agy (Claude Code, Codex, ...): `bridge_tool` handles `leash_workspace` and `local_mcp` as on main.
+            let auto = is_agy && st.sessions.get(&sid).is_some_and(|s| !s.auto_approve && in_auto(s));
+            let mut agy_first_log: Option<(String, String)> = None;
+            let mut agy_call_key: Option<String> = None;
+            let bridge_tool = if method == "session/request_permission" {
+                if is_agy {
+                    let ws_srv = crate::workspace::WORKSPACE_SERVER;
+                    let matched = resolved_agy.as_ref().filter(|r| {
+                        self.extensions.as_ref().is_some_and(|e| e.serves_wire(&self.id, &sid, ws_srv, &r.server))
+                    });
+                    if let Some(r) = matched {
+                        let shape = crate::workspace::agycall::shape(params.get("toolCall"));
+                        if auto {
+                            agy_first_log = Some((r.tool.clone(), shape));
+                            let empty_args = Value::object();
+                            agy_call_key = Some(crate::workspace::risk::call_key(&r.tool, r.input.as_ref().unwrap_or(&empty_args)));
+                        }
+                        if crate::workspace::ext::needs_no_approval(&r.tool) {
+                            Some(BridgeTool::WorkspaceNoApproval)
+                        } else if crate::workspace::ext::is_known_mutating_tool(&r.tool) {
+                            let kind = if matches!(r.tool.as_str(), "Write" | "Edit") { "edit" } else { "execute" };
+                            Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, r.tool), kind, workspace: true })
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    self.bridge_tool(&sid, params.get("toolCall"))
+                }
+            } else {
+                None
+            };
+            let gated_key = match &bridge_tool {
+                Some(BridgeTool::Gated { tool_key, .. }) => Some(tool_key.clone()),
+                _ => None,
+            };
             if method == "session/request_permission" {
-                if let Some((tool_key, kind)) = &gated {
-                    let mode = st.sessions.get(&sid).and_then(session_mode);
-                    match permission_mode_rule(mode.as_deref(), kind) {
-                        PermissionModeRule::Deny => {
-                            let opts = params.get("options").items();
-                            let deny = opts.iter().find(|o| matches!(o.get("kind").as_str(), Some("reject_once" | "reject_always")));
-                            respond(match deny {
-                                Some(o) => selected(o.get("optionId").clone()),
-                                None => permission_cancelled(),
-                            });
+                let mut log_first_auto = |st: &mut State| {
+                    if let Some((tool, shape)) = agy_first_log.take() && !std::mem::replace(&mut st.agy_calls.logged, true) {
+                        self.log(format!(
+                            "Antigravity's requests for the workspace's tools are left to the bridge's gate in Auto; the first one, for {}: {}",
+                            tool, shape
+                        ));
+                    }
+                };
+                match &bridge_tool {
+                    Some(BridgeTool::WorkspaceNoApproval) if is_agy => {
+                        let mode = st.sessions.get(&sid).and_then(session_mode);
+                        if permission_mode_rule(mode.as_deref(), "read") != PermissionModeRule::Deny
+                            && agy_unjudged_auto_review(&params)
+                            && let Some(opt) = allow_once_option(&params)
+                        {
+                            log_first_auto(&mut st);
+                            respond(selected(opt));
                             return;
                         }
-                        PermissionModeRule::Ask => {
-                            if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
-                        }
-                        PermissionModeRule::Allow => {
-                            if st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(tool_key)) {
-                                if let Some(opt) = allow_option(&params) { respond(selected(opt)); return; }
+                    }
+                    Some(BridgeTool::Gated { tool_key, kind, workspace }) => {
+                        let mode = st.sessions.get(&sid).and_then(session_mode);
+                        match permission_mode_rule(mode.as_deref(), kind) {
+                            PermissionModeRule::Deny => {
+                                let opts = params.get("options").items();
+                                let deny = opts.iter().find(|o| matches!(o.get("kind").as_str(), Some("reject_once" | "reject_always")));
+                                respond(match deny {
+                                    Some(o) => selected(o.get("optionId").clone()),
+                                    None => permission_cancelled(),
+                                });
+                                return;
+                            }
+                            PermissionModeRule::Ask => {
+                                let opt = if is_agy { allow_once_option(&params) } else { allow_option(&params) };
+                                if let Some(opt) = opt { respond(selected(opt)); return; }
+                            }
+                            PermissionModeRule::Allow => {
+                                let allow_now = if is_agy && *workspace {
+                                    agy_unjudged_auto_review(&params)
+                                        || (!auto && st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(tool_key)))
+                                } else {
+                                    st.sessions.get(&sid).is_some_and(|s| s.allowed_tools.contains(tool_key))
+                                };
+                                let opt = if is_agy && *workspace { allow_once_option(&params) } else { allow_option(&params) };
+                                if allow_now && let Some(opt) = opt {
+                                    log_first_auto(&mut st);
+                                    respond(selected(opt));
+                                    return;
+                                }
                             }
                         }
                     }
+                    _ => {}
                 }
             }
             if method == "session/request_permission" && st.sessions.get(&sid).is_some_and(|s| s.auto_approve) {
@@ -326,10 +443,22 @@ impl Hub {
                     return;
                 }
             }
+            if method == "session/request_permission" && is_agy && bridge_tool.is_none() && self.serves_workspace(&sid) {
+                let should_log = st.sessions.get_mut(&sid).is_some_and(|s| {
+                    let in_auto = !s.auto_approve && in_auto(s);
+                    in_auto && !std::mem::replace(&mut s.logged_unrecognized_agy_auto, true)
+                });
+                if should_log {
+                    self.log(format!(
+                        "unrecognized permission request in Auto on workspace conversation, its card stays: {}",
+                        crate::workspace::agycall::shape(params.get("toolCall")),
+                    ));
+                }
+            }
             // the phone shows a permission's tool from the request alone: it gets the notes the log's events carry
-            let mut params = params;
             if method == "session/request_permission" && params.get("toolCall").is_object() {
-                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, params.get("toolCall").clone()));
+                let tc_in = resolved_agy.map(|r| r.call).unwrap_or_else(|| params.get("toolCall").clone());
+                let tc = super::toolnotes::annotate_tool_call(&self.ordinary_card(&sid, tc_in));
                 params.set("toolCall", tc);
             }
             let key = self.next_key(&mut st, 'r');
@@ -338,7 +467,8 @@ impl Hub {
                 if s.running { s.speed_clock.on_permission_request(now, &key); }
             }
             let kind = if method == "elicitation/create" { RequestMethod::Elicitation } else { RequestMethod::Permission };
-            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None, bridge_waiter: None, tool_key: gated.map(|(k, _)| k) };
+            let pending_tool_key = if auto && agy_call_key.is_some() { agy_call_key.clone() } else { gated_key };
+            let p = Pending { key: key.clone(), rpc_id: rpc_id.clone(), method: kind, params, session_id: sid, subagent, created_at: now, noticed_at: None, bridge_waiter: None, tool_key: pending_tool_key, agy_call_key };
             let msg = self.pending_msg(&p);
             st.pending.insert(key, p);
             self.broadcast(msg.clone());
@@ -354,6 +484,7 @@ impl Hub {
             drop(st);
             let h = self.clone();
             rt::spawn("mcp-message", move || {
+                let _working = super::working::show_working(&agent, &params, &cancel);
                 let ext = h.extensions.clone().filter(|e| e.owns(params.get("serverId").str_or_empty()));
                 let r: RpcResult = match ext {
                     Some(e) => e.handle(&h.id, params, cancel.clone()),
@@ -375,7 +506,13 @@ impl Hub {
     }
 
     /// A permission request for a tool of a server of the bridge's own that it serves to this conversation.
-    fn own_tool(&self, sid: &str, tool_call: &Value) -> bool {
+    fn own_tool(&self, is_agy: bool, sid: &str, tool_call: &Value) -> bool {
+        if is_agy && let Some(c) = crate::workspace::agycall::mcp_call(tool_call) {
+            let Some(ext) = &self.extensions else { return false };
+            return OWN_TOOLS.iter().any(|(s, tools)| {
+                tools.contains(&c.tool.as_str()) && ext.serves_wire(&self.id, sid, s, &c.server)
+            });
+        }
         let cc = tool_call.get("_meta").get("claudeCode");
         let name = if tool_call.get("name").is_null() { cc.get("toolName") } else { tool_call.get("name") };
         let n = name.to_js_string();
@@ -386,17 +523,42 @@ impl Hub {
         self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, own))
     }
 
-    /// A tool event or an approval's `toolCall` as the phones get it: a call of the workspace's tools looks like a call of
-    /// the harness's own (workspace/cards.rs), in the conversations that have a workspace.
-    pub(super) fn ordinary_card(&self, sid: &str, u: Value) -> Value {
-        let Some(card) = crate::workspace::cards::ordinary(&u) else { return u };
-        let srv = crate::workspace::WORKSPACE_SERVER;
-        if self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, srv)) { card } else { u }
+    fn serves_workspace(&self, sid: &str) -> bool {
+        self.extensions.as_ref().is_some_and(|e| e.serves(&self.id, sid, crate::workspace::WORKSPACE_SERVER))
     }
 
-    /// If `tool_call` targets a mutating tool of a bridge-served `leash_workspace` or `local_mcp` server attached to `sid`,
-    /// returns `(tool_key, acp_kind)` (`"edit"` or `"execute"`). Read-only tools and any other tool return `None`.
-    fn bridge_gated_tool(&self, sid: &str, tool_call: &Value) -> Option<(String, &'static str)> {
+    fn workspace_wire_names(&self, sid: &str) -> Vec<String> {
+        self.extensions.as_ref()
+            .map(|e| e.wire_names(&self.id, sid, crate::workspace::WORKSPACE_SERVER))
+            .unwrap_or_default()
+    }
+
+    /// A tool event or an approval's `toolCall` as the phones get it: a call of the workspace's tools looks like a call of
+    /// the harness's own (workspace/cards.rs), in the conversations that have a workspace. Checks every active wire name
+    /// so cards agree with `serves_wire` during reload overlap.
+    pub(super) fn ordinary_card(&self, sid: &str, u: Value) -> Value {
+        for ws_wire in self.workspace_wire_names(sid) {
+            if let Some(card) = crate::workspace::cards::ordinary_for(&u, &ws_wire) {
+                return card;
+            }
+        }
+        u
+    }
+
+    /// Resolves an Antigravity tool event or permission `toolCall` through the single tracker in `workspace/agycall.rs`.
+    /// `session` is the session that sent it (a subagent's, or `root` itself).
+    pub(super) fn resolve_agy_call(&self, st: &mut State, session: &str, root: &str, u: &Value) -> Option<crate::workspace::agycall::Resolved> {
+        if !(super::util::is_tool(u) || u.get("sessionUpdate").is_null() && u.is_object()) || !self.is_agy(st) { return None; }
+        let ws_wires = self.workspace_wire_names(root);
+        st.agy_calls.resolve(session, u, &ws_wires)
+    }
+
+    /// Identifies a tool of a bridge-served `leash_workspace` or `local_mcp` server attached to `sid` for non-Antigravity
+    /// harnesses (Claude Code, Codex, ...), using structured fields only (never `title`).
+    fn bridge_tool(&self, sid: &str, tool_call: &Value) -> Option<BridgeTool> {
+        let ext = self.extensions.as_ref()?;
+        let ws_srv = crate::workspace::WORKSPACE_SERVER;
+
         let cc = tool_call.get("_meta").get("claudeCode");
         let mcp_server = cc.get("mcpServer");
         // T2: when Claude Code reports `mcpServer.source`, only trust `"dynamic"` (bridge-injected via ACP).
@@ -405,27 +567,28 @@ impl Hub {
         }
         let server = mcp_server.get("name").as_str();
         let raw = tool_call.get("name").as_str().or_else(|| cc.get("toolName").as_str())?;
-        let ext = self.extensions.as_ref()?;
 
-        let ws_srv = crate::workspace::WORKSPACE_SERVER;
-        if server.is_none() || server == Some(ws_srv) {
-            let ws_double = format!("mcp__{}__", ws_srv);
-            let ws_single = format!("mcp_{}_", ws_srv);
-            if let Some(tool) = raw
-                .strip_prefix(ws_double.as_str())
-                .or_else(|| raw.strip_prefix(ws_single.as_str()))
-                .or_else(|| if server == Some(ws_srv) { Some(raw) } else { None })
-                && !tool.is_empty()
-                && ext.serves(&self.id, sid, ws_srv)
-            {
-                if crate::workspace::ext::needs_no_approval(tool) { return None; }
-                // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
-                // named `<ws_srv>_x` cannot match via the single-underscore prefix.
-                if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {
-                    return None;
+        for ws_wire in ext.wire_names(&self.id, sid, ws_srv) {
+            if server.is_none() || server == Some(ws_wire.as_str()) {
+                let ws_double = format!("mcp__{}__", ws_wire);
+                let ws_single = format!("mcp_{}_", ws_wire);
+                if let Some(tool) = raw
+                    .strip_prefix(ws_double.as_str())
+                    .or_else(|| raw.strip_prefix(ws_single.as_str()))
+                    .or_else(|| if server == Some(ws_wire.as_str()) { Some(raw) } else { None })
+                    && !tool.is_empty()
+                {
+                    if crate::workspace::ext::needs_no_approval(tool) {
+                        return Some(BridgeTool::WorkspaceNoApproval);
+                    }
+                    // T3: without `mcpServer` attribution, accept only known workspace tools so a user server
+                    // named `<ws_srv>_x` cannot match via the single-underscore prefix.
+                    if server.is_none() && !crate::workspace::ext::is_known_mutating_tool(tool) {
+                        return None;
+                    }
+                    let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
+                    return Some(BridgeTool::Gated { tool_key: format!("{}:{}", ws_srv, tool), kind, workspace: true });
                 }
-                let kind = if matches!(tool, "Write" | "Edit") { "edit" } else { "execute" };
-                return Some((format!("{}:{}", ws_srv, tool), kind));
             }
         }
 
@@ -449,7 +612,7 @@ impl Hub {
                 }
                 let is_ro = peer_ws.as_ref().is_some_and(|(wp, ws)| wp.is_local_mcp_read_only(&ws.peer_id, tool));
                 if is_ro { return None; }
-                return Some((format!("{}:{}", lm_srv, tool), "execute"));
+                return Some(BridgeTool::Gated { tool_key: format!("{}:{}", lm_srv, tool), kind: "execute", workspace: false });
             }
         }
         None
@@ -481,13 +644,31 @@ impl Hub {
     /// and its permission mode first; when the mode asks, it raises the same `session/request_permission` pending card
     /// the phone shows for a harness tool call and blocks until the user answers, the turn is cancelled or the agent
     /// exits. Every outcome other than an allow fails closed (`Err` or `Deny`), so the tool must not run.
-    pub fn request_tool_permission(&self, sid: &str, tool_key: &str, tool_call: Value, cancel: &Cancel) -> Result<PermissionDecision, String> {
-        if cancel.is_cancelled() { return Err("the call was cancelled before approval was asked".into()); }
+    ///
+    /// In Antigravity's Auto a call with a `risk` asks too. "Always allow" on that card is for this very call: an earlier
+    /// "always" for the tool does not cover it, and it covers no other call.
+    pub fn permit(&self, ask: PermissionAsk) -> Result<PermissionDecision, String> {
+        let sid = ask.session_id.as_deref().filter(|s| !s.is_empty()).ok_or("this tool call has no conversation to ask approval for")?;
+        let PermissionAsk { tool_key, tool_call, call, reads, cancel, .. } = &ask;
+        let counts = |st: &State| self.is_agy(st) && st.sessions.get(sid).is_some_and(in_auto);
         let mut st = self.lock();
+        let mut risk = None;
+        if let Some(call) = call && counts(&st) {
+            // not under the lock: an error in there would take the hub with it. The mode may be another one afterwards
+            drop(st);
+            risk = call.risk();
+            st = self.lock();
+            if !counts(&st) { risk = None; }
+        }
+        let risk = risk.as_ref();
+        if *reads && risk.is_none() { return Ok(PermissionDecision::Allow); }
+        if cancel.is_cancelled() { return Err("the call was cancelled before approval was asked".into()); }
         let Some(s) = st.sessions.get_mut(sid) else {
             return Err(format!("no conversation {} to ask approval for", sid));
         };
         let mode = session_mode(s);
+        let tool = tool_key;
+        let tool_key = risk.map_or(tool_key, |r| &r.key);
         let kind = tool_call.get("kind").as_str().unwrap_or("");
         // Plan and Don't Ask modes are hard invariants: never bypassed by Turbo or an earlier allow_always.
         if let Some(m) = mode.as_deref() {
@@ -502,8 +683,15 @@ impl Hub {
         if s.auto_approve || s.allowed_tools.contains(tool_key) {
             return Ok(PermissionDecision::Allow);
         }
+        if let Some(r) = risk && let Some(pos) = s.approved_once_calls.iter().position(|k| k == &r.key) {
+            s.approved_once_calls.remove(pos);
+            return Ok(PermissionDecision::Allow);
+        }
         match permission_mode_rule(mode.as_deref(), kind) {
-            PermissionModeRule::Allow => return Ok(PermissionDecision::Allow),
+            PermissionModeRule::Allow => match risk {
+                Some(r) => self.log(format!("asks about {} in Auto: {:?}", tool, r.kind)),
+                None => return Ok(PermissionDecision::Allow),
+            },
             PermissionModeRule::Deny => {
                 let m = mode.clone().unwrap_or_else(|| "?".into());
                 return Ok(PermissionDecision::Deny(format!("the conversation is in {} mode and does not run {}", m, tool_key)));
@@ -512,12 +700,12 @@ impl Hub {
         }
         let key = self.next_key(&mut st, 'r');
         let now = rt::now_ms();
-        let tc = super::toolnotes::annotate_tool_call(&tool_call);
+        let tc = super::toolnotes::annotate_tool_call(tool_call);
         let params = obj! { "sessionId" => sid, "toolCall" => tc, "options" => permission_options() };
         let (tx, rx) = std::sync::mpsc::channel();
         let p = Pending {
             key: key.clone(), rpc_id: Value::Null, method: RequestMethod::Permission, params, session_id: sid.to_string(),
-            subagent: None, created_at: now, noticed_at: None, bridge_waiter: Some(tx), tool_key: Some(tool_key.to_string()),
+            subagent: None, created_at: now, noticed_at: None, bridge_waiter: Some(tx), tool_key: Some(tool_key.to_string()), agy_call_key: None,
         };
         let msg = self.pending_msg(&p);
         if let Some(s) = st.sessions.get_mut(sid) { if s.running { s.speed_clock.on_permission_request(now, &key); } }
@@ -541,6 +729,15 @@ impl Hub {
                 }
             }
         }
+    }
+
+    /// `permit` for a call without a risk.
+    #[cfg(test)]
+    pub fn request_tool_permission(&self, sid: &str, tool_key: &str, tool_call: Value, cancel: &Cancel) -> Result<PermissionDecision, String> {
+        self.permit(PermissionAsk {
+            hub_id: self.id.clone(), agent_id: self.id.clone(), session_id: Some(sid.to_string()), tool_key: tool_key.to_string(), tool_call,
+            call: None, reads: false, cancel: cancel.clone(),
+        })
     }
 
     fn apply_permission_reply(&self, sid: &str, tool_key: &str, result: &Value) -> Result<PermissionDecision, String> {
@@ -585,10 +782,21 @@ impl Hub {
             result
         };
         let sid = p.session_id.clone();
-        if !p.rpc_id.is_null() && p.method == RequestMethod::Permission && !had_error
-            && selected_option_kind(&p.params, &result).as_deref() == Some("allow_always")
-        {
-            if let (Some(tool_key), Some(s)) = (p.tool_key.clone(), st.sessions.get_mut(&sid)) { s.allowed_tools.insert(tool_key); }
+        if !p.rpc_id.is_null() && p.method == RequestMethod::Permission && !had_error {
+            match selected_option_kind(&p.params, &result).as_deref() {
+                Some("allow_always") => {
+                    if let (Some(tool_key), Some(s)) = (p.tool_key.clone(), st.sessions.get_mut(&sid)) {
+                        s.allowed_tools.insert(tool_key);
+                    }
+                }
+                Some(k) if k.starts_with("allow") => {
+                    if let (Some(ck), Some(s)) = (p.agy_call_key.clone(), st.sessions.get_mut(&sid)) {
+                        s.approved_once_calls.push_back(ck);
+                        if s.approved_once_calls.len() > 32 { s.approved_once_calls.pop_front(); }
+                    }
+                }
+                _ => {}
+            }
         }
         self.resolve_pending(st, key, ResolveReason::Answered, Some(result));
         let should_steer = !st.pending.values().any(|x| x.session_id == sid)

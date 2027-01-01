@@ -18,7 +18,7 @@ extension MacSidebarView {
                     let title = s.folderName.isEmpty ? ws.root : s.folderName
                     return .init(id: "peer:\(ws.peerId):\(cleanRoot)", title: title)
                 }
-                let name = model.folderTitle(s.cwd, agent: s.agent)
+                let name = model.folderTitle(s)
                 // one "General": every agent's home directory
                 if name.isGeneral { return .init(id: "leash.general", title: name.title, isGeneral: true) }
                 let path = model.shortPath(s.cwd, agent: s.agent)
@@ -180,7 +180,7 @@ extension MacSidebarView {
         return MacConversationRow(
             session: s,
             level: listed ? 0 : 1,
-            folder: listed ? model.folderTitle(s.cwd, agent: s.agent).title : nil,
+            folder: listed ? model.folderTitle(s).title : nil,
             draft: model.drafts[s.id]?.isEmpty == false,
             unread: unread,
             selected: panes.isSelected(s.id),

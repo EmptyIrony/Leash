@@ -418,14 +418,12 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
             Err(_) => log("remote workspace approval gate: the hub registry lock is poisoned"),
         }
         host.set_permission(Arc::new(move |ask: crate::ext::PermissionAsk| -> Result<crate::ext::PermissionDecision, String> {
-            let sid = ask.session_id.as_deref().filter(|s| !s.is_empty())
-                .ok_or_else(|| "this tool call has no conversation to ask approval for".to_string())?;
             let hub = {
                 let m = registry.lock().map_err(|_| "the bridge's hub registry is unavailable".to_string())?;
                 m.get(&ask.hub_id).and_then(|w| w.upgrade())
                     .ok_or_else(|| format!("no running hub \"{}\" to ask approval for", ask.hub_id))?
             };
-            hub.request_tool_permission(sid, &ask.tool_key, ask.tool_call, &ask.cancel)
+            hub.permit(ask)
         }));
     }
 

@@ -71,7 +71,7 @@ extension ChatView {
                     }
                 }
                     .font(.headline).fontWidth(.expanded)
-                if let cwd = store.cwd { Text(verbatim: model.shortPath(cwd, agent: store.agent)).font(Theme.mono).foregroundStyle(Theme.textTertiary) }
+                if let folder = model.folderShown(store) { Text(verbatim: folder).font(Theme.mono).foregroundStyle(Theme.textTertiary) }
             }
             .frame(maxWidth: .infinity).padding(.top, 80)
             #endif

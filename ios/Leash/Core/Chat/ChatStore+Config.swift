@@ -38,4 +38,24 @@ extension ChatStore {
         MacModelCatalog.shared.learn(from: self)
         #endif
     }
+
+    /// Parses ACP `prompt_suggestions_update`'s `suggestions` array (also returned by `bridge/attach`).
+    func setPromptSuggestions(_ j: JSON?) {
+        guard let j, !j.isNull else { promptSuggestions = []; return }
+        guard let arr = j.array else { return }
+        var seen = Set<String>()
+        promptSuggestions = arr.compactMap { item in
+            guard let blocks = item["prompt"]?.array else { return nil }
+            let parts: [String] = blocks.compactMap { b in
+                switch b["type"]?.string {
+                case "text": return b["text"]?.string
+                case "resource_link": return b["name"]?.string ?? b["uri"]?.string
+                default: return nil
+                }
+            }
+            let text = parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, seen.insert(text).inserted else { return nil }
+            return text
+        }
+    }
 }

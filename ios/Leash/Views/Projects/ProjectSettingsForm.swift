@@ -10,6 +10,9 @@ struct ProjectSettingsForm: View {
     @State private var folder: String
     @State private var wakes: Bool
     @State private var browsing = false
+    #if os(macOS)
+    @State private var broadAsk: MacBroadFolderAsk?
+    #endif
 
     private var projects: ProjectsModel { .shared }
     private var card: String { project.id + ".settings" }
@@ -36,9 +39,12 @@ struct ProjectSettingsForm: View {
 
     var body: some View {
         NewProjectSheet(title: "Project Settings", confirm: "Save", width: 480, height: 440, ready: changed && !name.trimmed.isEmpty && !projects.isStale,
-                        busy: projects.busy.contains(card), cancel: done, action: save) {
+                        busy: projects.busy.contains(card), cancel: done, action: { save() }) {
             form
         }
+        #if os(macOS)
+        .asksForBroadFolder($broadAsk)
+        #endif
         .onDisappear { projects.cardErrors[card] = nil }
     }
 
@@ -89,7 +95,18 @@ struct ProjectSettingsForm: View {
     }
 
     /// Only what was changed is sent, so a change from another device meanwhile stays.
-    private func save() {
+    /// `agreed`: to agents in the home folder or on a whole volume of this Mac.
+    private func save(agreed: Bool = false) {
+        #if os(macOS)
+        let local = MacLocalWorkspaceController.shared
+        if folder != project.cwd, !folder.trimmed.isEmpty, project.workspace?.peerId == local.config.peerId {
+            guard agreed || !local.needsConsent(folder) else {
+                broadAsk = MacBroadFolderAsk(folder: folder.trimmed) { save(agreed: true) }
+                return
+            }
+            local.rememberPicked(folder, agreed: agreed)
+        }
+        #endif
         Task {
             await projects.perform(card) {
                 try await projects.update(project.id, name: name.trimmed == project.name ? nil : name, tint: tint == project.tint ? nil : tint,

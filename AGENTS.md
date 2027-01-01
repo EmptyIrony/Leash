@@ -5,6 +5,7 @@
 - **Apple (`ios/Leash`, `ios/LeashMac`, `ios/SharedDesign`)**:
   - Passing `node tools/lint-apple.mjs` is mandatory for any change under `ios/`. Follow its diagnostics until it exits `0`.
   - Run `./tools/run-apple-tests.sh --mac-only` (if present locally) or `xcodebuild test -project ios/Leash.xcodeproj -scheme LeashMac -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`, and verify the `Leash` iOS build compiles cleanly.
+  - A Mac Debug build, which the tests run in, has the bundle ID `$(LEASH_BUNDLE_ID).debug` and with it its own preferences, files and Keychain items, never the installed app's; it refuses to start with another ID (`MacDebugData.swift`), and every test run empties its preferences.
 - **Rust bridge (`bridge-rs/`)**:
   - Run `cargo test` in `bridge-rs/` (and `node scenarios/run.mjs` for protocol/hub changes).
 - **Android, Windows & Kotlin Multiplatform (`android/shared`, `android/sharedUi`, `android/app`, `android/desktop`)**:

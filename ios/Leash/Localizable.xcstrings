@@ -17957,6 +17957,24 @@
     },
     "%lld tools": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tool"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tools"
+                }
+              }
+            }
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -18547,7 +18565,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ 尚未允许 Agent 使用这个目录。请先在那台电脑上用它新建一次对话或项目，或在“设置 › 本机 › 允许访问的目录”中添加。"
+            "value": "%@ 尚未允许 Agent 使用这个文件夹。请先在那台电脑上用它新建一次对话或项目，或在“设置 › 本机 › 允许访问的文件夹”中添加。"
           }
         }
       }
@@ -19005,7 +19023,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加目录…"
+            "value": "添加文件夹…"
           }
         }
       }
@@ -19015,7 +19033,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加 MCP 服务器"
+            "value": "添加 MCP server"
           }
         }
       }
@@ -19025,7 +19043,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加服务器…"
+            "value": "添加 MCP server…"
           }
         }
       }
@@ -19035,7 +19053,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加技能目录"
+            "value": "添加 Skills 文件夹"
           }
         }
       }
@@ -19045,7 +19063,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许目录"
+            "value": "允许此文件夹"
           }
         }
       }
@@ -19055,7 +19073,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许访问的目录"
+            "value": "允许访问的文件夹"
           }
         }
       }
@@ -19070,22 +19088,212 @@
         }
       }
     },
-    "Any folder you pick when starting a conversation is allowed.": {
+    "Agents on your bridge can then run shell commands on this Mac with your user's rights, work in the folders you allow, and use the MCP servers and Skills below. The folder list does not confine Bash: a command can reach everything you can.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "留空时允许访问新建对话中选择的任意本机目录。"
+            "value": "打开后，Bridge 上的 Agent 可以用你的用户权限在这台 Mac 上执行 shell 命令，在你允许的文件夹里工作，并使用下面的 MCP server 和 Skills。文件夹列表限制不了 Bash：你能访问的，命令都能访问。"
           }
         }
       }
     },
-    "Arguments (space-separated)": {
+    "The file tools work in the folders you started a conversation or project in on this Mac. Add folders to allow only those.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "参数（空格分隔）"
+            "value": "文件工具可以访问你在这台 Mac 上新建对话或项目时选过的文件夹。在这里添加后，就只允许访问列表里的文件夹。"
+          }
+        }
+      }
+    },
+    "The file tools work only in these folders and what is inside them.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件工具只能访问这些文件夹及其中的内容。"
+          }
+        }
+      }
+    },
+    "These settings could not be read and start afresh. The old file is %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些设置无法读取，已重新开始。原文件保存在 %@。"
+          }
+        }
+      }
+    },
+    "Arguments (one per line)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参数（每行一个）"
+          }
+        }
+      }
+    },
+    "Your data from the earlier version is not here yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧版本的数据还没有迁移过来"
+          }
+        }
+      }
+    },
+    "Later": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后"
+          }
+        }
+      }
+    },
+    "Don’t Ask Again": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不再询问"
+          }
+        }
+      }
+    },
+    "Another copy of Leash is open. Quit it, then try again: your bridge, settings, drafts and unsent messages come along.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一个拴绳还开着。请先退出它再重试，Bridge、设置、草稿和未发送的消息都会迁移过来。"
+          }
+        }
+      }
+    },
+    "Leash could not read your bridge, settings, drafts and unsent messages. They are not lost. Try again, and allow access if macOS asks.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取旧版本的 Bridge、设置、草稿和未发送的消息，但它们没有丢失。请重试，如果 macOS 询问，请允许访问。"
+          }
+        }
+      }
+    },
+    "Missing: %@. The earlier version’s data is still in place.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺少：%@。旧版本的数据仍在原处。"
+          }
+        }
+      }
+    },
+    "settings and drafts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置和草稿"
+          }
+        }
+      }
+    },
+    "unsent messages": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发送的消息"
+          }
+        }
+      }
+    },
+    "the built-in Tailscale login": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内置 Tailscale 的登录状态"
+          }
+        }
+      }
+    },
+    "the voice model": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音模型"
+          }
+        }
+      }
+    },
+    "the local workspace settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本机工作区设置"
+          }
+        }
+      }
+    },
+    "window positions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口位置"
+          }
+        }
+      }
+    },
+    "These settings could not be read. Changes are not saved until this file is repaired or removed: %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些设置无法读取。修复或删除这个文件之前，改动不会保存：%@"
+          }
+        }
+      }
+    },
+    "Allow agents to use all of this folder?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许 Agent 使用整个文件夹？"
+          }
+        }
+      }
+    },
+    "Allow and Continue": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许并继续"
+          }
+        }
+      }
+    },
+    "%@ is your home folder or a whole drive. Agents will be able to read everything in it without asking, including saved keys and passwords. It’s safer to choose just the project’s folder.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是你的主目录或整个磁盘。允许后，Agent 无需询问就能读取其中的所有内容，包括保存在里面的密钥和密码。只选择项目所在的文件夹会更安全。"
           }
         }
       }
@@ -19100,12 +19308,12 @@
         }
       }
     },
-    "Cloud projects on your bridge stay completely untouched. Choose between this computer and the bridge when starting a new conversation.": {
+    "Projects on the bridge are not affected. Choose the computer when you start a conversation.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "云端（Bridge）上的原有项目完全不受影响。新建对话时可自由切换本机项目或云端项目。"
+            "value": "Bridge 上的项目不受影响。新建对话时可以选择在哪台电脑上工作。"
           }
         }
       }
@@ -19145,7 +19353,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "编辑 MCP 服务器"
+            "value": "编辑 MCP server"
           }
         }
       }
@@ -19165,7 +19373,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已启用的本机技能会在本机工作区会话中建立索引，触发时通过 ReadSkill 按需读取。"
+            "value": "已启用的 Skills 会在本机工作区会话中建立索引，触发时通过 ReadSkill 按需读取。"
           }
         }
       }
@@ -19186,16 +19394,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "环境变量（每行 KEY=VALUE）"
-          }
-        }
-      }
-    },
-    "Expose local project folders, MCP servers, and Skills to agents running on your bridge over the existing connection.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通过现有连接将本机项目目录、本地 MCP 服务器与 Skills 暴露给运行在 Bridge 上的 Agent。"
           }
         }
       }
@@ -19225,17 +19423,35 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "可从 Claude Code 一键导入，或手动添加 stdio / HTTP MCP 供云端 Agent 调用。"
+            "value": "可从 Claude Code 导入，或手动添加 stdio / HTTP MCP server，供 Bridge 上的 Agent 使用。"
           }
         }
       }
     },
     "Imported %lld MCP server(s)": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld MCP server"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Imported %lld MCP servers"
+                }
+              }
+            }
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已导入 %lld 个 MCP 服务器"
+            "value": "已导入 %lld 个 MCP server"
           }
         }
       }
@@ -19255,7 +19471,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "本机 MCP 服务器"
+            "value": "本机 MCP server"
           }
         }
       }
@@ -19305,7 +19521,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在已配置的目录中未找到 SKILL.md 文件。"
+            "value": "在已配置的文件夹中未找到 SKILL.md 文件。"
           }
         }
       }
@@ -19315,7 +19531,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未配置本机 MCP 服务器"
+            "value": "尚未配置本机 MCP server"
           }
         }
       }
@@ -19325,7 +19541,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 ~/.claude.json 中未发现新的 MCP 服务器"
+            "value": "在 ~/.claude.json 中未发现新的 MCP server"
           }
         }
       }
@@ -19350,16 +19566,6 @@
         }
       }
     },
-    "Restricts local workspace sessions to folders inside this list.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅允许本机工作区会话访问以下目录中的项目。"
-          }
-        }
-      }
-    },
     "Shell": {
       "localizations": {
         "zh-Hans": {
@@ -19370,12 +19576,12 @@
         }
       }
     },
-    "Skill Directories": {
+    "Skills Folders": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "技能扫描目录"
+            "value": "Skills 文件夹"
           }
         }
       }
@@ -19415,7 +19621,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在上方输入路径，或选择 %@ 上的本机目录。"
+            "value": "在上方输入路径，或选择 %@ 上的文件夹。"
           }
         }
       }
@@ -19435,7 +19641,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将本机 stdio 或 Streamable HTTP MCP 服务暴露给 Bridge 上的 Agent"
+            "value": "将本机 stdio 或 Streamable HTTP MCP server 开放给 Bridge 上的 Agent"
           }
         }
       }

@@ -15,9 +15,9 @@ enum MacLocalSkillScanner {
         }
     }
 
-    static func scan(skillPaths: [String], projectRoot: String? = nil) -> [DiscoveredSkill] {
+    static func scan(skillPaths: [String], projectRoot: String? = nil, home: MacLocalHome) -> [DiscoveredSkill] {
         var roots: [(path: String, source: String)] = skillPaths.map { raw in
-            let expanded = MacLocalWorkspaceConfig.expandTilde(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+            let expanded = home.expandTilde(raw.trimmingCharacters(in: .whitespacesAndNewlines))
             return (expanded, sourceTag(for: raw))
         }
         if let pr = projectRoot, !pr.isEmpty {
@@ -27,13 +27,19 @@ enum MacLocalSkillScanner {
         var byName: [String: DiscoveredSkill] = [:]
         let fm = FileManager.default
         for (dirPath, source) in roots where !dirPath.isEmpty {
+            // a repository's links may not lead out of it
+            func mayRead(_ path: String) -> Bool {
+                guard source == "project", let projectRoot else { return true }
+                return MacPathWalk.canonical(path, near: [projectRoot]).map { MacPath.isInside($0, projectRoot) } ?? false
+            }
+            guard mayRead(dirPath) else { continue }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: dirPath, isDirectory: &isDir), isDir.boolValue else { continue }
             guard let children = try? fm.contentsOfDirectory(atPath: dirPath) else { continue }
             for child in children.sorted() where !child.hasPrefix(".") {
                 let skillDir = (dirPath as NSString).appendingPathComponent(child)
                 let skillFile = (skillDir as NSString).appendingPathComponent("SKILL.md")
-                guard fm.fileExists(atPath: skillFile),
+                guard mayRead(skillFile), fm.fileExists(atPath: skillFile),
                       let text = try? String(contentsOfFile: skillFile, encoding: .utf8)
                 else { continue }
                 let (name, desc) = parseSkillFrontmatter(text: text, fallbackName: child)
@@ -53,23 +59,21 @@ enum MacLocalSkillScanner {
         relativeFile: String?,
         skillPaths: [String],
         disabledSkills: Set<String>,
-        projectRoot: String?
+        projectRoot: String?,
+        home: MacLocalHome
     ) throws -> String {
         guard !disabledSkills.contains(name) else {
-            throw NSError(domain: "LeashSkill", code: 1, userInfo: [NSLocalizedDescriptionKey: "Skill '\(name)' is disabled"])
+            throw MacWorkspaceError("Skill '\(name)' is disabled")
         }
-        let all = scan(skillPaths: skillPaths, projectRoot: projectRoot)
+        let all = scan(skillPaths: skillPaths, projectRoot: projectRoot, home: home)
         guard let skill = all.first(where: { $0.name == name }) else {
-            throw NSError(domain: "LeashSkill", code: 2, userInfo: [NSLocalizedDescriptionKey: "Skill '\(name)' was not found"])
+            throw MacWorkspaceError("Skill '\(name)' was not found")
         }
         let targetRel = (relativeFile?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "SKILL.md"
-        let baseURL = URL(fileURLWithPath: skill.directory).resolvingSymlinksInPath()
-        let targetURL = baseURL.appendingPathComponent(targetRel).standardizedFileURL.resolvingSymlinksInPath()
-        let basePrefix = baseURL.path.hasSuffix("/") ? baseURL.path : baseURL.path + "/"
-        guard targetURL.path == baseURL.path || targetURL.path.hasPrefix(basePrefix) else {
-            throw NSError(domain: "LeashSkill", code: 3, userInfo: [NSLocalizedDescriptionKey: "Path escapes skill directory"])
-        }
-        let data = try Data(contentsOf: targetURL)
+        guard let base = MacPath.canonical(skill.directory) else { throw MacWorkspaceError("Skill '\(name)' was not found") }
+        let target = try MacWorkspaceFolder(root: base).resolve(targetRel)
+        guard MacWorkspaceFolder.info(target)?.kind == .file else { throw MacWorkspaceError("Skill '\(name)' has no file \(targetRel)") }
+        let data = try Data(contentsOf: URL(fileURLWithPath: target))
         if data.count > 512 * 1024 {
             return String(decoding: data.prefix(512 * 1024), as: UTF8.self) + "\n… [truncated]"
         }

@@ -263,13 +263,7 @@ enum MacWorkspaceMapper {
         case unmountedInCC(macDisplay: String)
     }
 
-    /// Real macOS user home directory (outside sandbox container).
-    static let macHome: String = {
-        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
-            return String(cString: dir)
-        }
-        return NSHomeDirectory()
-    }()
+    static let macHome = NSHomeDirectory()
 
     /// True if `agent` runs in a container with `/config` home (Claude Code).
     static func isContainerizedCC(_ agentId: String, in model: AppModel) -> Bool {
@@ -374,7 +368,7 @@ enum MacWorkspaceMapper {
     static func unifiedRecentWorkspaces(in model: AppModel) -> [CanonicalWorkspace] {
         var seen = Set<String>()
         var out: [CanonicalWorkspace] = []
-        for s in model.sessions where !s.cwd.isEmpty && !s.isTaskWorktree {
+        for s in model.sessions where !s.cwd.isEmpty && !s.isTaskWorktree && !s.isLocalWorkspace {
             let ws = canonicalize(s.cwd, agent: s.agent, model: model)
             if seen.insert(ws.canonicalPath).inserted {
                 out.append(ws)

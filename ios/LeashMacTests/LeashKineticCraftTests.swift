@@ -6,13 +6,10 @@ import XCTest
 
 @MainActor
 final class LeashKineticCraftTests: XCTestCase {
-    override func tearDown() {
-        UserDefaults.standard.removeObject(forKey: MacIgnitionOverlay.enabledDefaultsKey)
-        super.tearDown()
-    }
-
     func testIgnitionDefaultsToEnabled() {
-        UserDefaults.standard.removeObject(forKey: MacIgnitionOverlay.enabledDefaultsKey)
+        let key = MacIgnitionOverlay.enabledDefaultsKey, theirs = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(theirs, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
         XCTAssertTrue(MacIgnitionOverlay.isEnabled)
     }
 

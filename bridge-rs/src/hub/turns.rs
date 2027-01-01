@@ -459,7 +459,9 @@ impl Hub {
         s.end_pending = end_pending;
         s.steer_after_pending = false;
         s.hold_queue = false;
+        s.approved_once_calls.clear();
         if !end_pending { let v = s.view(); st.outbox.push(HubEvent::TurnEnd(v)); }
+        st.agy_calls.forget(sid);
         if flush {
             let items = self.take_queue(&mut st, sid);
             drop(st);

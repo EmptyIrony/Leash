@@ -21,6 +21,7 @@ struct IOSParallelRaceSheet: View {
     @State private var nextRank = 1
     @State private var launchTask: Task<Void, Never>?
     @State private var adoptedSessionId: String?
+    @State private var transcriptHold = TranscriptHold()
     @State private var showCloseConfirm = false
     @FocusState private var promptFocused: Bool
 
@@ -303,6 +304,7 @@ struct IOSParallelRaceSheet: View {
                 if let idx = lanes.firstIndex(where: { $0.id == agentId }) {
                     lanes[idx].sessionId = sid; lanes[idx].status = .running; lanes[idx].startedAt = Date()
                 }
+                model.hold(transcriptHold, transcriptHold.sessionIds.union([sid]))
                 model.send(store, text: promptText, images: [])
             } catch {
                 guard !Task.isCancelled else { return }
@@ -340,6 +342,7 @@ struct IOSParallelRaceSheet: View {
     private func cleanupNonAdoptedLanes() {
         launchTask?.cancel()
         launchTask = nil
+        model.release(transcriptHold)
         for lane in lanes {
             guard let sid = lane.sessionId, sid != adoptedSessionId, let store = model.existingStore(sid) else { continue }
             model.detach(store)

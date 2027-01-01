@@ -31,7 +31,7 @@ const COMMAND_TAIL_BYTES: u64 = 8_000;
 const MAX_WAIT_MS: u64 = 600_000;
 
 /// What Antigravity writes into the arguments of any tool, for its own cards.
-const AGY_NOTES: [&str; 3] = ["toolSummary", "toolAction", "waitForPreviousTools"];
+pub(super) const AGY_NOTES: [&str; 3] = ["toolSummary", "toolAction", "waitForPreviousTools"];
 
 /// A checked call: what the computer gets, and what only the wording of the answer needs.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +53,21 @@ pub fn kind_of(tool: &str) -> Option<WorkspaceToolKind> {
         "KillShell" => WorkspaceToolKind::StopCommand,
         _ => return None,
     })
+}
+
+/// Shortens a call to what is left of the time its agent waits: a command is stopped then, a wait for one ends. Returns the
+/// arguments to match, for the CLI, which reads them itself.
+pub fn within(call: &mut ToolCall, args: &Value, left_ms: u64) -> Value {
+    let mut args = args.clone();
+    if let Some(b) = call.payload.bash.as_mut().filter(|b| !b.background && b.timeout_ms > left_ms) {
+        b.timeout_ms = left_ms;
+        args.set("timeout", left_ms);
+    }
+    if let Some(c) = call.payload.command.as_mut().filter(|c| c.wait_ms > left_ms) {
+        c.wait_ms = left_ms;
+        args.set("wait", left_ms);
+    }
+    args
 }
 
 fn empty(tool: WorkspaceToolKind) -> WorkspaceToolPayload {
@@ -345,6 +360,19 @@ mod tests {
         let c = parse("KillShell", &obj! { "bash_id" => "ab12" }).unwrap().payload;
         assert_eq!((c.tool, c.command.unwrap().id), (WorkspaceToolKind::StopCommand, "ab12".to_string()));
         assert!(parse("KillShell", &Value::object()).unwrap_err().contains("shell_id"));
+    }
+
+    #[test]
+    fn a_call_is_shortened_to_what_its_agent_waits() {
+        let short = |tool: &str, args: Value| { let mut c = parse(tool, &args).unwrap(); let a = within(&mut c, &args, 30_000); (c.payload, a) };
+        let (p, a) = short("Bash", obj! { "command" => "npm test" });
+        assert_eq!((p.bash.unwrap().timeout_ms, a.get("timeout").as_u64()), (30_000, Some(30_000)), "its default is longer too");
+        let (p, a) = short("Bash", obj! { "command" => "ls", "timeout" => 5_000 });
+        assert_eq!((p.bash.unwrap().timeout_ms, a.get("timeout").as_u64()), (5_000, Some(5_000)));
+        let (p, a) = short("Bash", obj! { "command" => "npm start", "run_in_background" => true });
+        assert_eq!((p.bash.unwrap().timeout_ms, a.has("timeout")), (BACKGROUND_TIMEOUT_MS, false), "nobody waits for that one");
+        let (p, a) = short("BashOutput", obj! { "bash_id" => "ab12", "wait" => 600_000 });
+        assert_eq!((p.command.unwrap().wait_ms, a.get("wait").as_u64()), (30_000, Some(30_000)));
     }
 
     #[test]

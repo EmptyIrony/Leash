@@ -721,6 +721,8 @@ impl Extension for LocalMcpExtension {
                 session_id: cx.session_id.map(String::from),
                 tool_key: format!("{}:{}", LOCAL_MCP_SERVER, tool),
                 tool_call: tc,
+                call: None,
+                reads: false,
                 cancel: cancel.clone(),
             };
             match permission(ask) {
@@ -897,6 +899,48 @@ mod tests {
     }
 
     #[test]
+    fn nothing_runs_for_a_call_that_was_given_up_before_the_user_allowed_it() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok("{}"));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        let binding = obj! { "mode" => "peer", "agent" => "claude", "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+        for args in [obj! { "command" => "npm test" }, obj! { "command" => "npm start", "run_in_background" => true }] {
+            let cancel = Cancel::new();
+            let c2 = cancel.clone();
+            let cx = CallCtx {
+                hub_id: "claude", agent_id: "claude", session_id: Some("s-1"), cwd: "/stub", binding: &binding,
+                // the agent gives up while the user's answer is on its way
+                permission: Some(Arc::new(move |_| { c2.cancel(); Ok(PermissionDecision::Allow) })),
+            };
+            let e = ext.call("Bash", &args, &cx, &cancel).unwrap_err();
+            assert!(e.contains("was not run"), "{}", e);
+        }
+        crate::rt::sleep_ms(50);
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+    }
+
+    #[test]
+    fn an_agent_that_cannot_be_kept_waiting_gets_its_answer_before_it_gives_up() {
+        let peers = WorkspacePeers::new(None);
+        let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"C:\\o\\ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));
+        peers.announce(&app, announce_frame("win-1", "PC", true));
+        let ext = WorkspaceExtension::with_peers(None, None, peers.clone());
+        for (agent, most) in [("agy", 160_000), ("codex", 280_000), ("claude", 600_000)] {
+            seen.lock().unwrap().clear();
+            let binding = obj! { "mode" => "peer", "agent" => agent, "peerId" => "win-1", "root" => "D:\\Projects\\Leash" };
+            let cx = CallCtx { hub_id: agent, agent_id: agent, session_id: Some("s-1"), cwd: "/stub", binding: &binding, permission: None };
+            let r = ext.call("BashOutput", &obj! { "bash_id" => "ab12", "wait" => 600_000 }, &cx, &Cancel::new()).unwrap();
+            assert_ne!(r.get("isError").as_bool(), Some(true), "still running is no failure: {}", r.to_json());
+            let waited = json::parse(seen.lock().unwrap()[0].get("payload").str_or_empty()).unwrap().at(&["command", "waitMs"]).as_u64().unwrap();
+            assert!(waited <= most && waited + 5_000 > most, "{}: {}", agent, waited);
+            let tools = ext.tools(&binding).unwrap();
+            let wait = tools.iter().find(|t| t.get("name").as_str() == Some("BashOutput")).unwrap().at(&["inputSchema", "properties", "wait", "description"]).to_js_string();
+            assert!(wait.contains(&format!("at most {}", most)), "{}: {}", agent, wait);
+        }
+    }
+
+    #[test]
     fn a_background_command_ends_when_nobody_goes_on_with_its_conversation() {
         let peers = WorkspacePeers::new(None);
         let (app, seen) = answering_app(&peers, Ok(r#"{"id":"ab12","outputFile":"/o/ab12.txt","running":true,"timedOut":false,"stopped":false,"runMs":10,"lines":0,"tail":"","leftOut":0}"#));
@@ -999,6 +1043,46 @@ mod tests {
         peers.announce(&c, WorkspaceAnnounceFrame { abilities: Some(vec![WorkspaceAbility::Tools]), ..announce_frame("win-1", "PC", true) });
         assert!(open(None, None, false).contains("an update may help"));
         assert_eq!(asked(), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_shell_is_known_again_after_a_restart_while_the_cache_is_alive() {
+        let context = r#"{"root":"D:\\App","system":"Windows 11 10.0","shell":"posix","shellProgram":"bash.exe","files":[],"omitted":[]}"#;
+        let dir = std::env::temp_dir().join(format!("leash-kept-{}", crate::crypto::random_hex(6)));
+        let binding = obj! { "mode" => "peer", "agent" => "agy", "peerId" => "win-1", "root" => "D:\\App" };
+        let bridge = || {
+            let peers = WorkspacePeers::new(None);
+            let (app, seen) = answering_app(&peers, Ok(context));
+            peers.announce(&app, announce_frame("win-1", "PC", true));
+            (WorkspaceExtension::with_peers(None, None, peers).keeping_texts_in(dir.clone()), seen)
+        };
+        let open = |ext: &WorkspaceExtension, session_id: Option<&str>, forked_from: Option<&str>| {
+            ext.instructions_for(&binding, &InstructionsCtx { hub_id: "agy", session_id, forked_from, cached: true }).unwrap().unwrap()
+        };
+        // PowerShell and cmd cannot read this one
+        let risk = |ext: &WorkspaceExtension| {
+            let asked = Arc::new(Mutex::new(None));
+            let a = asked.clone();
+            let cx = CallCtx {
+                hub_id: "agy", agent_id: "agy", session_id: Some("s-1"), cwd: "/stub", binding: &binding,
+                permission: Some(Arc::new(move |ask| { *a.lock().unwrap() = ask.call; Ok(PermissionDecision::Deny("no".into())) })),
+            };
+            let _ = ext.call("Bash", &obj! { "command" => "python3 - <<'E'\nprint(1)\nE" }, &cx, &Cancel::new());
+            let call = asked.lock().unwrap().take().expect("it came to the gate");
+            call.risk().map(|r| r.kind)
+        };
+        let (first, _) = bridge();
+        assert_eq!(risk(&first), Some(crate::workspace::risk::RiskKind::Unclear), "no shell is known yet");
+        let text = open(&first, None, None);
+        first.bound(&binding, "agy", "s-1", Some(&text));
+        assert_eq!(risk(&first), None);
+
+        for (session, fork) in [(Some("s-1"), None), (None, Some("s-1"))] {
+            let (again, seen) = bridge();
+            assert_eq!((open(&again, session, fork), seen.lock().unwrap().len()), (text.clone(), 0), "the kept text, unread");
+            assert_eq!(risk(&again), None);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

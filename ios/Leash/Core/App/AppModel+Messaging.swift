@@ -350,14 +350,8 @@ extension AppModel {
 
     func home(for agent: String) -> String? { self.agent(agent)?.home ?? bridgeHome }
 
-    func shortPath(_ p: String, agent: String = "agy") -> String {
-        if let h = home(for: agent), p.hasPrefix(h) { return "~" + p.dropFirst(h.count) }
-        return p
-    }
+    /// For a folder on the bridge's computer. A conversation's own folder can be on another one: see `folderShown`.
+    func shortPath(_ p: String, agent: String = "agy") -> String { WorkspacePath.withTilde(p, home: home(for: agent)) }
 
-    func shortLocalPath(_ p: String, home: String?) -> String {
-        guard let h = home, !h.isEmpty else { return p }
-        if p.hasPrefix(h) { return "~" + p.dropFirst(h.count) }
-        return p
-    }
+    func shortLocalPath(_ p: String, home: String?) -> String { WorkspacePath.withTilde(p, home: home) }
 }

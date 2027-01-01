@@ -12,6 +12,8 @@ extension ChatStore {
         promptSuggestions = []
         for e in events { apply(e["update"] ?? .null, seq: e["seq"]?.int) }
         for (id, at) in began { toolIndex[id]?.startedAt = at }
+        transcriptDropped = false
+        restoreSubagentTimes()
         adoptedEcho = nil; echoImagesToSkip = 0
         cachedDisplayItems = nil
         structureVersion += 1
@@ -23,7 +25,7 @@ extension ChatStore {
 
     /// `live`: just arrived over the socket (not a reattach catch-up), so a new user message animates in.
     func ingest(seq: Int, update: JSON, live: Bool = false) {
-        guard seq > lastSeq else { return }
+        guard !transcriptDropped, seq > lastSeq else { return }
         lastSeq = seq
         let prevThought = live ? trailingThought : nil
         let prevLen = prevThought?.text.utf8.count ?? 0
@@ -39,6 +41,7 @@ extension ChatStore {
 
     /// Apply a coalesced burst of streaming text updates in a single pass.
     func ingestBatch(_ batch: [(seq: Int, update: JSON)], live: Bool) {
+        guard !transcriptDropped else { return }
         var changedStructure = false
         let beforeCount = entries.count
         let batchPrevThought = live ? trailingThought : nil
@@ -445,7 +448,7 @@ extension ChatStore {
         entries.append(.tool(t))
     }
 
-    private func resetTurnPlans() {
+    func resetTurnPlans() {
         planItem = nil
         markdownPlanItem = nil
         turnPlanItems = []
