@@ -195,4 +195,241 @@ final class WorkspacePickTests: XCTestCase {
         XCTAssertEqual(WorkspacePath.name(#"/Users/me/a\b"#), #"a\b"#)
         XCTAssertEqual(WorkspacePath.name("/"), "/")
     }
+
+    // MARK: - Mac same-computer bridge location decision
+
+    private func macPeer(_ id: String = "mac-local", online: Bool = true) -> WorkspacePeerSummary {
+        WorkspacePeerSummary(peerId: id, name: "Jerry Mac", platform: .macos, home: "/Users/me", roots: ["/Users/me/work"], mcpServers: [], skills: [], online: online)
+    }
+
+    private func hostCtx(
+        agentId: String = "agy",
+        agentHome: String? = "/Users/me",
+        bridgePlatform: String? = "darwin",
+        bridgeHostname: String? = "dev-mac.local",
+        localHostname: String? = "dev-mac"
+    ) -> MacAttachmentMapper.HostContext {
+        MacAttachmentMapper.HostContext(
+            macHome: "/Users/me",
+            localHostname: localHostname,
+            bridgeHome: "/Users/me",
+            bridgeHostname: bridgeHostname,
+            bridgePlatform: bridgePlatform,
+            agentId: agentId,
+            agentHome: agentHome,
+            ccMounts: MacAttachmentMapper.HostContext.defaultCCMounts
+        )
+    }
+
+    func testSameMacNativeAgentHidesLocalPeerAndFallsBackRememberedSelection() {
+        let local = macPeer()
+        for agentId in ["agy", "codex"] {
+            let loc = WorkspacePick.macLocation(
+                selectedPeerId: local.peerId,
+                peers: [local],
+                lastPeer: local,
+                localPeerId: local.peerId,
+                hostContext: hostCtx(agentId: agentId, bridgePlatform: " Darwin ", bridgeHostname: "DEV-MAC.LOCAL", localHostname: "dev-mac")
+            )
+            XCTAssertTrue(loc.bridgeIsThisMac)
+            XCTAssertFalse(loc.showsPicker)
+            XCTAssertTrue(loc.choices.isEmpty)
+            XCTAssertNil(loc.effectivePeerId)
+            XCTAssertNil(loc.activePeer)
+            XCTAssertFalse(loc.pick.isOffline)
+            XCTAssertTrue(loc.usesNativeFolderPicker(localPeerId: local.peerId))
+        }
+
+        // Even if this Mac's peer went offline while remembered, native agents fall back to nil without an offline warning.
+        let offlineLocal = WorkspacePick.macLocation(
+            selectedPeerId: local.peerId,
+            peers: [],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "agy")
+        )
+        XCTAssertTrue(offlineLocal.bridgeIsThisMac)
+        XCTAssertNil(offlineLocal.effectivePeerId)
+        XCTAssertFalse(offlineLocal.pick.isOffline)
+        XCTAssertFalse(offlineLocal.showsPicker)
+    }
+
+    func testSameMacNativeAgentWithOtherPeersKeepsRowWithoutLocalPeer() {
+        let local = macPeer()
+        let win = peer("win-pc")
+
+        // Remembered local peer falls back to nil (bridge = This Computer), while Windows PC stays offered.
+        let fallback = WorkspacePick.macLocation(
+            selectedPeerId: local.peerId,
+            peers: [local, win],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "agy")
+        )
+        XCTAssertTrue(fallback.bridgeIsThisMac)
+        XCTAssertTrue(fallback.showsPicker)
+        XCTAssertEqual(fallback.choices.map(\.peerId), ["win-pc"])
+        XCTAssertNil(fallback.effectivePeerId)
+        XCTAssertNil(fallback.activePeer)
+        XCTAssertTrue(fallback.usesNativeFolderPicker(localPeerId: local.peerId))
+
+        // Selecting the other computer stays selected and does not use this Mac's native folder picker.
+        let chosenWin = WorkspacePick.macLocation(
+            selectedPeerId: win.peerId,
+            peers: [local, win],
+            lastPeer: win,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "codex")
+        )
+        XCTAssertTrue(chosenWin.bridgeIsThisMac)
+        XCTAssertEqual(chosenWin.choices.map(\.peerId), ["win-pc"])
+        XCTAssertEqual(chosenWin.effectivePeerId, "win-pc")
+        XCTAssertEqual(chosenWin.activePeer?.peerId, "win-pc")
+        XCTAssertFalse(chosenWin.usesNativeFolderPicker(localPeerId: local.peerId))
+
+        // Selected other computer going offline remains visible as offline, still omitting this Mac's own peer.
+        let offlineWin = WorkspacePick.macLocation(
+            selectedPeerId: win.peerId,
+            peers: [local],
+            lastPeer: win,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "agy")
+        )
+        XCTAssertTrue(offlineWin.bridgeIsThisMac)
+        XCTAssertTrue(offlineWin.pick.isOffline)
+        XCTAssertEqual(offlineWin.choices.map(\.peerId), ["win-pc"])
+    }
+
+    func testContainerizedClaudeKeepsFullChoiceOnSameMac() {
+        let local = macPeer()
+        let win = peer("win-pc")
+        let ccCases: [(String, String?)] = [
+            ("claude", "/config"),
+            ("claude", "/config/work"),
+            ("claude", nil),
+        ]
+        for (agentId, home) in ccCases {
+            let loc = WorkspacePick.macLocation(
+                selectedPeerId: local.peerId,
+                peers: [local, win],
+                lastPeer: local,
+                localPeerId: local.peerId,
+                hostContext: hostCtx(agentId: agentId, agentHome: home)
+            )
+            XCTAssertFalse(loc.bridgeIsThisMac)
+            XCTAssertTrue(loc.showsPicker)
+            XCTAssertEqual(loc.choices.map(\.peerId), [local.peerId, "win-pc"])
+            XCTAssertEqual(loc.effectivePeerId, local.peerId)
+            XCTAssertEqual(loc.activePeer?.peerId, local.peerId)
+            XCTAssertTrue(loc.usesNativeFolderPicker(localPeerId: local.peerId))
+
+            // Cloud selection for containerized Claude browses the container, not macOS's native panel.
+            let cloud = WorkspacePick.macLocation(
+                selectedPeerId: nil,
+                peers: [local],
+                lastPeer: nil,
+                localPeerId: local.peerId,
+                hostContext: hostCtx(agentId: agentId, agentHome: home)
+            )
+            XCTAssertFalse(cloud.bridgeIsThisMac)
+            XCTAssertFalse(cloud.usesNativeFolderPicker(localPeerId: local.peerId))
+        }
+
+        // Native (non-containerized) Claude on macOS is treated like any other native agent.
+        let nativeClaude = WorkspacePick.macLocation(
+            selectedPeerId: local.peerId,
+            peers: [local],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "claude", agentHome: "/Users/me")
+        )
+        XCTAssertTrue(nativeClaude.bridgeIsThisMac)
+        XCTAssertNil(nativeClaude.effectivePeerId)
+        XCTAssertFalse(nativeClaude.showsPicker)
+    }
+
+    func testOtherHostOtherPlatformAndUnknownHostKeepFullChoice() {
+        let local = macPeer()
+        let cases: [(String?, String?, String?)] = [
+            ("darwin", "other-mac.local", "dev-mac"),   // other Mac
+            ("linux", "dev-mac", "dev-mac"),            // other platform
+            ("windows", "dev-mac", "dev-mac"),          // other platform
+            (nil, "dev-mac", "dev-mac"),                // unknown platform
+            ("", "dev-mac", "dev-mac"),                 // empty platform
+            ("darwin", nil, "dev-mac"),                 // unknown bridge host
+            ("darwin", ".local", "dev-mac"),            // empty after .local normalization
+            ("darwin", "dev-mac", nil),                 // unknown local host
+            (nil, nil, nil),                            // nothing known
+        ]
+        for (platform, bridgeHost, localHost) in cases {
+            let ctx = hostCtx(agentId: "agy", bridgePlatform: platform, bridgeHostname: bridgeHost, localHostname: localHost)
+            let loc = WorkspacePick.macLocation(
+                selectedPeerId: local.peerId,
+                peers: [local],
+                lastPeer: local,
+                localPeerId: local.peerId,
+                hostContext: ctx
+            )
+            XCTAssertFalse(loc.bridgeIsThisMac, "Expected false for (\(String(describing: platform)), \(String(describing: bridgeHost)), \(String(describing: localHost)))")
+            XCTAssertTrue(loc.showsPicker)
+            XCTAssertEqual(loc.choices.map(\.peerId), [local.peerId])
+            XCTAssertEqual(loc.effectivePeerId, local.peerId)
+        }
+        // MacAttachmentMapper.isLocalBridge keeps its permissive unknown-is-local behavior unchanged.
+        XCTAssertTrue(MacAttachmentMapper.isLocalBridge(hostCtx(bridgePlatform: nil, bridgeHostname: nil, localHostname: nil)))
+    }
+
+    func testSwitchingAgentsPreservesRememberedLocalPeerWithoutStaleChoice() {
+        let local = macPeer()
+        let rememberedPeerId: String? = local.peerId
+
+        // 1. Start on containerized Claude: local peer is active.
+        let onClaude1 = WorkspacePick.macLocation(
+            selectedPeerId: rememberedPeerId,
+            peers: [local],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "claude", agentHome: "/config")
+        )
+        XCTAssertEqual(onClaude1.effectivePeerId, local.peerId)
+        XCTAssertEqual(onClaude1.choices.map(\.peerId), [local.peerId])
+
+        // 2. Switch to agy: local peer is hidden and effective selection drops to nil immediately.
+        let onAgy = WorkspacePick.macLocation(
+            selectedPeerId: rememberedPeerId,
+            peers: [local],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "agy", agentHome: "/Users/me")
+        )
+        XCTAssertTrue(onAgy.bridgeIsThisMac)
+        XCTAssertNil(onAgy.effectivePeerId)
+        XCTAssertNil(onAgy.activePeer)
+        XCTAssertFalse(onAgy.showsPicker)
+
+        // 3. Switch back to containerized Claude: remembered local peer is still intact.
+        let onClaude2 = WorkspacePick.macLocation(
+            selectedPeerId: rememberedPeerId,
+            peers: [local],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "claude", agentHome: "/config")
+        )
+        XCTAssertFalse(onClaude2.bridgeIsThisMac)
+        XCTAssertEqual(onClaude2.effectivePeerId, local.peerId)
+        XCTAssertEqual(onClaude2.activePeer?.peerId, local.peerId)
+
+        // 4. Switch to Codex: again falls back to nil with no stale local peer.
+        let onCodex = WorkspacePick.macLocation(
+            selectedPeerId: rememberedPeerId,
+            peers: [local],
+            lastPeer: local,
+            localPeerId: local.peerId,
+            hostContext: hostCtx(agentId: "codex", agentHome: "/Users/me")
+        )
+        XCTAssertTrue(onCodex.bridgeIsThisMac)
+        XCTAssertNil(onCodex.effectivePeerId)
+        XCTAssertNil(onCodex.activePeer)
+        XCTAssertFalse(onCodex.showsPicker)
+    }
 }

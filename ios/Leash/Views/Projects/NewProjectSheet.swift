@@ -136,11 +136,14 @@ struct NewProjectFolderRow: View {
     let fallback: LocalizedStringKey
     @Binding var browsing: Bool
     var clear: (() -> Void)? = nil
+    var onPick: (() -> Void)? = nil
 
     var body: some View {
         LabeledContent("Folder") {
             HStack(spacing: 8) {
-                Button { browsing = true } label: {
+                Button {
+                    if let onPick { onPick() } else { browsing = true }
+                } label: {
                     HStack(spacing: 5) {
                         Group {
                             if let folder { Text(verbatim: AppModel.shared.shortPath(folder, agent: agent)) } else { Text(fallback) }
@@ -153,7 +156,7 @@ struct NewProjectFolderRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!AppModel.shared.isReady(agent))
+                .disabled(onPick == nil && !AppModel.shared.isReady(agent))
                 if folder != nil, let clear {
                     Button(action: clear) {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textTertiary).padding(12).contentShape(Rectangle())
