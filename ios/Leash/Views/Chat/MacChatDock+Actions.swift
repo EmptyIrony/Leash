@@ -179,10 +179,9 @@ extension MacChatDock {
 
     func sendDraft(steer: Bool) {
         let text = composer.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        model.send(store, text: text, images: composer.images, files: composer.files, steer: steer)
+        model.send(store, text: text, images: store.unsent.images, files: store.unsent.files, steer: steer)
         composer.draft = ""
-        composer.images = []
-        composer.files = []
+        store.unsent.clear()
     }
 
     func takePasted(_ p: PastedAttachment) {
@@ -190,25 +189,25 @@ extension MacChatDock {
         case .files(let urls):
             addFiles(PendingFile.load(.success(urls), agent: store.agent, model: model))
         case .image(let data):
-            if imageInput, let jpeg = ImageTools.jpeg(data) { composer.images.append(jpeg) }
-            else if let png = ImageTools.png(data) { composer.files.append(PendingFile(name: "pasted-image.png", data: png)) }
+            if imageInput, let jpeg = ImageTools.jpeg(data) { store.unsent.images.append(jpeg) }
+            else if let png = ImageTools.png(data) { store.unsent.files.append(PendingFile(name: "pasted-image.png", data: png)) }
         }
     }
 
     func loadPicked(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        pickerItems = []   // the next pick starts empty: one made while these load does not bring them again
         Task {
             for item in items {
                 if let data = try? await item.loadTransferable(type: Data.self), let jpeg = ImageTools.jpeg(data) {
-                    composer.images.append(jpeg)
+                    store.unsent.images.append(jpeg)
                 }
             }
-            pickerItems = []
         }
     }
 
     func addFiles(_ r: PendingFile.LoadResult) {
-        composer.files += r.files
+        store.unsent.files += r.files
         if let msg = r.errorMessage { store.composerError = msg; Haptics.error() }
     }
 

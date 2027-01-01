@@ -79,15 +79,15 @@ extension IOSChatDock {
     }
 
     func sendDraft(steer: Bool) {
-        model.send(store, text: composer.draft.trimmingCharacters(in: .whitespacesAndNewlines), images: composer.images.map(\.data),
-                   files: composer.files, steer: steer)
+        model.send(store, text: composer.draft.trimmingCharacters(in: .whitespacesAndNewlines), images: store.unsent.images.map(\.data),
+                   files: store.unsent.files, steer: steer)
         composer.draft = ""
-        composer.images = []
-        composer.files = []
+        store.unsent.clear()
     }
 
     func loadPicked(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
+        pickerItems = []   // the next pick starts empty: one made while these load does not bring them again
         Task {
             var decoded: [IOSDraftImage] = []
             for item in items {
@@ -97,15 +97,14 @@ extension IOSChatDock {
                 }
             }
             if !decoded.isEmpty {
-                withAnimation(Motion.quick) { composer.images.append(contentsOf: decoded) }
+                withAnimation(Motion.quick) { store.unsent.images.append(contentsOf: decoded) }
             }
-            pickerItems = []
         }
     }
 
     func addFiles(_ r: PendingFile.LoadResult) {
         if !r.files.isEmpty {
-            withAnimation(Motion.quick) { composer.files += r.files }
+            withAnimation(Motion.quick) { store.unsent.files += r.files }
         }
         if let msg = r.errorMessage { store.composerError = msg; Haptics.error() }
     }

@@ -65,6 +65,8 @@ final class ChatStore {
         removedQueued = nil
         removedPrompt = nil
     }
+    /// Attached to the message being written here.
+    let unsent = UnsentAttachments()
     /// /btw questions asked on this phone, oldest first; kept until closed (not synced to other devices).
     var sideQuestions: [SideQuestion] = []
     func resolveSideQuestion(_ id: UUID, answer: String?, error: String?) {

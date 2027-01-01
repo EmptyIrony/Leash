@@ -22,10 +22,10 @@ extension IOSChatDock {
             if isShell { shellStatus.transition(Motion.reveal) }
             if isBtw { btwStatus.transition(Motion.reveal) }
             if let c = pickedCommand { commandStatus(c).transition(Motion.reveal) }
-            if (!composer.images.isEmpty || !composer.files.isEmpty) && !isShell && !isBtw {
+            if !store.unsent.isEmpty && !isShell && !isBtw {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(composer.images) { item in
+                        ForEach(store.unsent.images) { item in
                             if let ui = item.thumbnail {
                                 Image(uiImage: ui).resizable().scaledToFill().frame(width: 56, height: 56)
                                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
@@ -33,7 +33,7 @@ extension IOSChatDock {
                                         Button {
                                             Haptics.impact(.light, intensity: 0.6)
                                             withAnimation(Motion.quick) {
-                                                composer.images.removeAll { $0.id == item.id }
+                                                store.unsent.images.removeAll { $0.id == item.id }
                                             }
                                         } label: {
                                             Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
@@ -44,11 +44,11 @@ extension IOSChatDock {
                                     .transition(Motion.pop)
                             }
                         }
-                        ForEach(composer.files) { f in
+                        ForEach(store.unsent.files) { f in
                             ComposerFileChip(file: f, uploading: false) {
                                 Haptics.impact(.light, intensity: 0.6)
                                 withAnimation(Motion.quick) {
-                                    composer.files.removeAll { $0.id == f.id }
+                                    store.unsent.files.removeAll { $0.id == f.id }
                                 }
                                 store.composerError = nil
                             }
