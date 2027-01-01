@@ -304,38 +304,71 @@ class DesktopComposerBarTest {
 
     @Test
     fun barFoldsStepByStepAtKeyWidths() = withBarScene(sampleState(), sampleStore()) { measureAt ->
-        val widths = listOf(760, 520, 475, 420, 360, 300)
-        val byWidth = linkedMapOf<Int, BarSnapshot>()
-        for (w in widths) {
+        val wide = measureAt(760)
+        assertNoOverlapOrClipping(wide)
+        assertEquals("Full", classify(wide))
+
+        // Derive each step's width from the measured Full layout so the test holds across fonts and font scales.
+        val modeCtrl = wide.control { it == "自动" }!!.second
+        val quotaCtrl = wide.control { it.startsWith("Claude") }!!.second
+        val ctxCtrl = wide.control { it.startsWith("上下文") }!!.second
+        val quotaTextW = wide.texts.first { it.first == "5h 80%" }.second.width
+        val ctxTextW = wide.texts.first { it.first == "46%" }.second.width
+        val effortTextW = wide.texts.first { it.first == "高" }.second.width
+        val dotTextW = wide.texts.first { it.first == "·" }.second.width
+        val modeTextW = wide.texts.first { it.first == "自动" }.second.width
+        val modelTextW = wide.texts.first { it.first == "Default" }.second.width
+
+        // Full's spare room is the Spacer between ModeMenu and QuotaButton (minus the two 2 dp row gaps beside it).
+        val fullMin = 760f - (quotaCtrl.left - modeCtrl.right - 4f).coerceAtLeast(0f)
+        val compactCtxMin = fullMin - (ctxTextW + 4f)
+        val quotaOnlyMin = fullMin - (ctxCtrl.width + 2f)
+        val compactGaugesMin = compactCtxMin - (quotaTextW + 5f)
+        val quotaRingMin = quotaOnlyMin - (quotaTextW + 5f)
+        val noEffortMin = quotaRingMin - (effortTextW + dotTextW + 10f)
+        val noModeLabelMin = noEffortMin - (modeTextW + 5f)
+        val iconsOnlyMin = noModeLabelMin - (modelTextW + 5f)
+
+        val wFull = kotlin.math.ceil(fullMin).toInt() + 18
+        val wQuotaOnly = ((quotaOnlyMin + compactCtxMin) / 2f).toInt()
+        val wQuotaRing = ((quotaRingMin + minOf(compactGaugesMin, quotaOnlyMin)) / 2f).toInt()
+        val wNoModeLabel = ((noModeLabelMin + noEffortMin) / 2f).toInt()
+        val wBare = minOf(300, kotlin.math.floor(iconsOnlyMin).toInt() - 10)
+        assertTrue(
+            "key widths must decrease monotonically: 760 > $wFull > $wQuotaOnly > $wQuotaRing > $wNoModeLabel > $wBare",
+            760 > wFull && wFull > wQuotaOnly && wQuotaOnly > wQuotaRing && wQuotaRing > wNoModeLabel && wNoModeLabel > wBare,
+        )
+
+        val byWidth = linkedMapOf(760 to wide)
+        for (w in listOf(wFull, wQuotaOnly, wQuotaRing, wNoModeLabel, wBare)) {
             val snap = measureAt(w)
             byWidth[w] = snap
             assertNoOverlapOrClipping(snap)
         }
 
-        // 760 & 520 dp: Full (quota text + context text)
-        assertEquals("Full", classify(byWidth.getValue(760)))
-        assertEquals("Full", classify(byWidth.getValue(520)))
+        // Wide & just above Full's minimum: Full (quota text + context text)
+        assertEquals("Full", classify(byWidth.getValue(wFull)))
 
-        // 475 dp: quota text is visible (fails on old code, which dropped both gauges at once)
-        val at475 = byWidth.getValue(475)
-        assertTrue("expected quota text '5h 80%' at 475 dp, got ${at475.texts.map { it.first }}", at475.hasText("5h 80%"))
-        assertEquals("QuotaOnly", classify(at475))
+        // Between QuotaOnly and CompactContext: quota text is visible (fails on old code, which dropped both gauges at once)
+        val atQuotaOnly = byWidth.getValue(wQuotaOnly)
+        assertTrue("expected quota text '5h 80%' at $wQuotaOnly dp, got ${atQuotaOnly.texts.map { it.first }}", atQuotaOnly.hasText("5h 80%"))
+        assertEquals("QuotaOnly", classify(atQuotaOnly))
 
-        // 420 dp: quota ring kept with full model/effort/mode, tooltip names window and percentage
-        val at420 = byWidth.getValue(420)
-        assertEquals("QuotaRing", classify(at420))
-        val quota420 = at420.control { it.startsWith("Claude") }!!
-        assertTrue("ring-only quota tooltip must name window and %: ${quota420.first}", "5h" in quota420.first && "80%" in quota420.first)
+        // Between QuotaRing and CompactGauges: quota ring kept with full model/effort/mode, tooltip names window and percentage
+        val atQuotaRing = byWidth.getValue(wQuotaRing)
+        assertEquals("QuotaRing", classify(atQuotaRing))
+        val quotaRing = atQuotaRing.control { it.startsWith("Claude") }!!
+        assertTrue("ring-only quota tooltip must name window and %: ${quotaRing.first}", "5h" in quotaRing.first && "80%" in quotaRing.first)
 
-        // 360 dp: effort & mode name folded, quota ring still at right end with window + % tooltip
-        val at360 = byWidth.getValue(360)
-        assertEquals("NoModeLabel", classify(at360))
-        val quota360 = at360.control { it.startsWith("Claude") }!!
-        assertTrue("ring-only quota tooltip must name window and %: ${quota360.first}", "5h" in quota360.first && "80%" in quota360.first)
+        // Between NoModeLabel and NoEffort: effort & mode name folded, quota ring still at right end with window + % tooltip
+        val atNoModeLabel = byWidth.getValue(wNoModeLabel)
+        assertEquals("NoModeLabel", classify(atNoModeLabel))
+        val quotaNoMode = atNoModeLabel.control { it.startsWith("Claude") }!!
+        assertTrue("ring-only quota tooltip must name window and %: ${quotaNoMode.first}", "5h" in quotaNoMode.first && "80%" in quotaNoMode.first)
 
-        // 300 dp: Bare (icons only, no gauges, mic and Send unsqueezed)
-        val at300 = byWidth.getValue(300)
-        assertEquals("Bare", classify(at300))
+        // Below IconsOnly: Bare (icons only, no gauges, mic and Send unsqueezed)
+        val atBare = byWidth.getValue(wBare)
+        assertEquals("Bare", classify(atBare))
     }
 
     @Test
