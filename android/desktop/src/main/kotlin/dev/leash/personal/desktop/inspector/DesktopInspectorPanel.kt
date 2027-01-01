@@ -22,7 +22,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +41,7 @@ import dev.leash.personal.desktop.app.InspectorPlacement
 import dev.leash.personal.desktop.app.InspectorTab
 import dev.leash.personal.desktop.app.InspectorTarget
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.desktop.chat.rememberFileOpener
 import dev.leash.personal.desktop.chat.secondaryClick
 import dev.leash.personal.desktop.res.chatd_commit_message
 import dev.leash.personal.desktop.res.insp_back_to_list
@@ -66,9 +70,12 @@ import dev.leash.personal.desktop.ui.DeskType
 import dev.leash.personal.desktop.ui.sheetRaised
 import dev.leash.personal.desktop.ui.ToolbarIconButton
 import dev.leash.personal.ui.chat.ChangesList
+import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.chat.PlanCard
 import dev.leash.personal.ui.chat.SubagentsTray
 import dev.leash.personal.ui.components.LocalChatVersion
+import dev.leash.personal.ui.components.LocalTranscript
+import dev.leash.personal.ui.components.Transcript
 import dev.leash.personal.ui.design.components.ButtonSize
 import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.EmptyState
@@ -102,7 +109,11 @@ fun DesktopInspectorPanel(sessionId: String, modifier: Modifier = Modifier) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Desk.colors.hairline))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (nav.inspectorTab) {
-                InspectorTab.Changes -> InspectorChanges(sessionId)
+                InspectorTab.Changes -> {
+                    // the changes of Split View's second conversation are shown, and committed, in that one
+                    val from = (nav.inspectorTarget as? InspectorTarget.Changes)?.sessionId ?: sessionId
+                    key(from) { InspectorChanges(from, primary = from == sessionId) }
+                }
                 InspectorTab.Files -> InspectorFiles(sessionId)
                 InspectorTab.Split -> InspectorSplit(sessionId)
             }
@@ -153,9 +164,12 @@ private fun DockButton() {
 
 // MARK: changes
 
-/** This turn at a glance (ios MacInspectorChangesTab): the numbers, the changed files with Commit and the diff, the plan, the running subagents. */
+/**
+ * This turn at a glance (ios MacInspectorChangesTab): the numbers, the changed files with Commit and the diff, the plan, the
+ * running subagents. All of it is [sessionId]'s, the selected conversation or ([primary] false) the second in Split View.
+ */
 @Composable
-private fun InspectorChanges(sessionId: String) {
+private fun InspectorChanges(sessionId: String, primary: Boolean) {
     val shell = LocalDesktopShell.current
     val model = shell.model
     val nav = shell.navigation
@@ -163,7 +177,15 @@ private fun InspectorChanges(sessionId: String) {
     val state by model.state.collectAsState()
     val version by store.version.collectAsState()
     val c = Leash.colors
-    val items = remember(version, state.sessions) { store.displayItems() }
+    // the Changes tab took the place of the second conversation's pane, which kept it attached
+    if (!primary) {
+        LaunchedEffect(store) { if (!store.attached) model.attach(store) }
+        DisposableEffect(store) {
+            model.watch(store)
+            onDispose { model.unwatch(store) }
+        }
+    }
+    val items = remember(store, version, state.sessions) { store.displayItems() }
     val target = (nav.inspectorTarget as? InspectorTarget.Changes)?.changes
     val latest = target ?: items.lastOrNull { it is DisplayItem.Changes }?.let { (it as DisplayItem.Changes).changes }
     val plan = items.lastOrNull { it is DisplayItem.PlanDoc }?.let { (it as DisplayItem.PlanDoc).plan }
@@ -172,7 +194,11 @@ private fun InspectorChanges(sessionId: String) {
     val cwd = store.cwd
     val pending = state.pendingFor(sessionId)
     val commitEnabled = state.isReady(store.agent) && store.attached && !store.running && pending.isEmpty()
-    CompositionLocalProvider(LocalChatVersion provides version) {
+    CompositionLocalProvider(
+        LocalChatVersion provides version,
+        LocalTranscript provides Transcript(store.agent, sessionId),
+        LocalOpenFile provides rememberFileOpener(sessionId, primary),
+    ) {
         if (latest == null && plan == null && subagents.isEmpty() && stats == null) {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 EmptyState(LeashIcons.diff, stringResource(Res.string.insp_no_changes), Modifier.padding(24.dp), message = stringResource(Res.string.insp_no_changes_desc))

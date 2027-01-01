@@ -1,8 +1,13 @@
 package dev.leash.personal.desktop.app
 
+import dev.leash.personal.core.ActivityGroup
 import dev.leash.personal.core.AppState
+import dev.leash.personal.core.ChatEntry
 import dev.leash.personal.core.PendingRequest
+import dev.leash.personal.core.platform.randomUuid
 import dev.leash.personal.core.SessionSummary
+import dev.leash.personal.core.ToolItem
+import dev.leash.personal.core.TurnChanges
 import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.protocol.ProjectContextInfo
 import dev.leash.personal.core.protocol.ProjectCoordinator
@@ -26,6 +31,7 @@ import dev.leash.personal.ui.list.SidebarSections
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -174,6 +180,60 @@ class DesktopNavigationTest {
         nav.browseFiles()
         nav.clearInspectorTarget()
         assertEquals(InspectorTab.Files, nav.inspectorTab)
+    }
+
+    private val changes = TurnChanges.from(ActivityGroup(randomUuid(), mutableListOf(ChatEntry.Tool(ToolItem("t").apply { kind = "edit"; status = "completed"; editedPath = "/a.kt" }))))!!
+
+    @Test fun whatIsShownOfTheSecondConversationGoesWithIt() {
+        fun inspected(vararg targets: InspectorTarget, leave: () -> Unit) {
+            for (t in targets) {
+                nav.panelShown("a")
+                nav.openSplitView("b")
+                nav.sessionsChanged(setOf("a", "b", "c"))
+                when (t) {
+                    is InspectorTarget.File -> nav.inspectFile(t.path, t.sessionId)
+                    is InspectorTarget.Changes -> nav.inspectChanges(t.changes, t.sessionId)
+                }
+                assertEquals(t, nav.inspectorTarget)
+                leave()
+                assertEquals(if (t.sessionId == null) t else null, nav.inspectorTarget)
+            }
+        }
+        val all = arrayOf(InspectorTarget.File("/a.kt", "b"), InspectorTarget.Changes(changes, "b"), InspectorTarget.File("/a.kt"), InspectorTarget.Changes(changes))
+        inspected(*all) { nav.showInspector = false }
+        inspected(*all) { nav.splitSessionId = "c" }
+        inspected(*all) { nav.sessionsChanged(setOf("a", "c")) }
+        // another one goes, or the list is not there for a moment
+        nav.inspectChanges(changes, "b")
+        nav.sessionsChanged(setOf("a", "b", "c"))
+        nav.sessionsChanged(emptySet())
+        nav.sessionsChanged(setOf("a", "b"))
+        nav.inspectorTab = InspectorTab.Split
+        assertEquals(InspectorTarget.Changes(changes, "b"), nav.inspectorTarget)
+    }
+
+    @Test fun theSplitTabKeepsTheConversationWhoseChangesAreShown() {
+        nav.panelShown("a")
+        nav.openSplitView()   // the app picked one
+        nav.inspectChanges(changes, "b")
+        assertEquals("b", nav.splitSessionId)
+    }
+
+    @Test fun whatIsShownStaysInThePanelItWasOpenedIn() {
+        nav.panelShown("a")
+        nav.inspectChanges(changes)
+        nav.panelLeft("a")
+        nav.panelShown("a")
+        assertNotNull(nav.inspectorTarget)
+        nav.panelLeft("a")
+        nav.panelShown("b")
+        assertNull(nav.inspectorTarget)
+        // a project's page has no panel
+        nav.panelLeft("b")
+        nav.inspectChanges(changes, "coordinator")
+        assertNull(nav.splitSessionId)
+        nav.panelShown("b")
+        assertNull(nav.inspectorTarget)
     }
 
     @Test fun anOpenRequestClosesTheOverlays() {

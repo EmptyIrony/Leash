@@ -174,7 +174,10 @@ fun DesktopRoot(shell: DesktopShell) {
             if (state.ignitionEnabled) showIgnition = true
         }
     }
-    LaunchedEffect(state.sessions) { shell.unsent.sessionsChanged() }
+    LaunchedEffect(state.sessions) {
+        shell.unsent.sessionsChanged()
+        nav.sessionsChanged(state.sessions.mapTo(HashSet()) { it.id })
+    }
     LaunchedEffect(state.teamBoard) { shell.unsent.teamBoardChanged() }
     LaunchedEffect(state.projectsBoard) { state.projectsBoard?.let(shell::forgetLostAttachments) }
     LaunchedEffect(nav.ignitionReplayTick) { if (nav.ignitionReplayTick > 0) showIgnition = true }
