@@ -146,6 +146,7 @@ fun DesktopTeamView() {
         )
         TeamApprovalFolderDialog(shell, board, ui.approvalFolder, errorText, onDismiss = { ui.approvalFolder = null })
         TeamProblemDialog(ui.problem, onDismiss = { ui.problem = null })
+        TeamFileSheet(ui, threadId)
     }
 }
 

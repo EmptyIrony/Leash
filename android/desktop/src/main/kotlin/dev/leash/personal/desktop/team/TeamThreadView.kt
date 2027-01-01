@@ -466,7 +466,9 @@ private fun Timeline(shell: DesktopShell, t: TeamThread, b: TeamBoard, onWatch: 
             items(rows, key = { it.key }) { row ->
                 Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 24.dp)) {
                     when (row) {
-                        is TeamTimelineRow.Entry -> SelectableRow(selection, row.key) { TeamTimelineEntry(row.entry, b) }
+                        is TeamTimelineRow.Entry -> TeamFileLinks(shell.teamUi, t, t.filesOf(row.entry)) {
+                            SelectableRow(selection, row.key) { TeamTimelineEntry(row.entry, b) }
+                        }
                         is TeamTimelineRow.Writing -> TeamWritingRow(row.from, b) {
                             shell.scope.launch { runCatching { team.cancelHandOver(t.id) } }
                         }
@@ -512,7 +514,9 @@ private fun Dock(shell: DesktopShell, t: TeamThread, b: TeamBoard, ui: TeamDeskU
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (t.approval != null) {
-                TeamApprovalCard(t, b, shell.team, onRequestRemoteFolder = { ui.approvalFolder = it }, docked = true)
+                TeamFileLinks(ui, t, t.approval?.from) {
+                    TeamApprovalCard(t, b, shell.team, onRequestRemoteFolder = { ui.approvalFolder = it }, docked = true)
+                }
             }
             for (p in prompts) {
                 TeamPromptCard(p, b, shell.team, onOpen = {}, docked = true)
