@@ -27,6 +27,7 @@ import dev.leash.personal.desktop.app.AppIcon
 import dev.leash.personal.desktop.app.DesktopPrefs
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
+import dev.leash.personal.desktop.app.RestWhileMinimized
 import dev.leash.personal.desktop.app.WindowChrome
 import dev.leash.personal.desktop.app.runShortcut
 import dev.leash.personal.desktop.notify.bringToFront
@@ -168,6 +169,7 @@ fun main(args: Array<String>) {
             DesktopTheme(dark = dark) {
                 // the title bar in the sidebar's colour, so the frame and the sidebar read as one column
                 WindowChrome(window, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark)
+                RestWhileMinimized(window)
                 DesktopRoot(shell)
             }
         }
@@ -186,6 +188,7 @@ fun main(args: Array<String>) {
                 val dark = isSystemInDarkTheme()
                 DesktopTheme(dark = dark) {
                     WindowChrome(window, Desk.colors.canvas, Leash.colors.textPrimary, dark)
+                    RestWhileMinimized(window)
                     Box(Modifier.size(SettingsWindowSize)) { DesktopSettingsRoot(shell) }
                 }
             }
