@@ -263,8 +263,9 @@ impl WorkspaceExtension {
     fn approve(&self, tool: &str, args: &Value, cx: &CallCtx, cancel: &Cancel) -> Result<(), String> {
         let reads = needs_no_approval(tool);
         let shell = super::lock(&self.shells).get(cx.binding.get("peerId").str_or_empty()).copied();
-        let risk = risk::of(tool, args, &risk::shells(shell, cx.binding.get("root").str_or_empty()));
-        if reads && risk.is_none() { return Ok(()); }
+        let call = risk::Call::new(tool, args, shell, cx.binding.get("root").str_or_empty());
+        // only the path is looked at: a command is no reading tool
+        if reads && call.risk().is_none() { return Ok(()); }
         if tool == "Bash" {
             if let Some(cmd) = args.get("command").as_str() && cmd.chars().count() > MAX_BASH_APPROVAL_CHARS {
                 return Err(format!(
@@ -283,7 +284,7 @@ impl WorkspaceExtension {
             session_id: cx.session_id.map(String::from),
             tool_key: format!("{}:{}", WORKSPACE_SERVER, tool),
             tool_call: self.permission_tool_call(tool, args),
-            risk,
+            call: Some(call),
             reads,
             cancel: cancel.clone(),
         };

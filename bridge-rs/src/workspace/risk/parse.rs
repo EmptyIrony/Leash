@@ -29,6 +29,10 @@ pub(super) struct Word {
 impl Word {
     pub fn unknown() -> Word { Word { dynamic: true, glob: true, ..Word::default() } }
     pub fn plain(t: &str) -> Word { Word { text: t.to_string(), ..Word::default() } }
+    /// A part of this word, with what is known about the whole.
+    pub fn part(&self, t: &str) -> Word {
+        Word { text: t.to_string(), dynamic: self.dynamic, glob: self.glob, quoted: self.quoted, opens: self.opens, block: self.block }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -5,6 +5,7 @@ use crate::client::{Client, ClientRef};
 use crate::ext::{CallCtx, Extension, PermissionAsk, PermissionDecision};
 use crate::hub::{Hub, HubOptions, Locks};
 use crate::json::Map;
+use crate::workspace::risk::Call;
 
 struct Bench { dir: TempDir, _server: WorkspaceServer, hub: Hub, host: Arc<ExtensionHost>, sid: String, got: Arc<Mutex<Vec<Value>>>, client: ClientRef, logs: Arc<Mutex<Vec<String>>> }
 
@@ -181,15 +182,22 @@ fn the_other_modes_stay_as_they_are() {
     b.quiet("Bash", risky());
     b.done();
 
+    // one that is too much to look through is a question here, and nothing at all to the others
+    let endless = || obj! { "command" => format!("{}true", "nohup ".repeat(10_000)) };
+    let b = agy("agy-lazy");
+    assert_eq!(b.call("Bash", endless(), "reject_once").1.len(), 1);
+    b.done();
+
     // the same requests from an agent that is not Antigravity
     let b = bench("agy-lazy", None);
     b.mode("auto");
     assert_eq!(b.call("Write", write("a.txt"), "allow").1.len(), 1);
     let ask = PermissionAsk {
         hub_id: "agy".into(), agent_id: "agy".into(), session_id: Some(b.sid.clone()), tool_key: "leash_workspace:Bash".into(), tool_call: obj! { "kind" => "execute" },
-        risk: Some(crate::workspace::risk::Risk { kind: crate::workspace::risk::RiskKind::Git, key: "k".into() }), reads: false, cancel: Cancel::new(),
+        call: Some(Call::new("Bash", &risky(), None, "/stub")), reads: false, cancel: Cancel::new(),
     };
     assert_eq!(b.hub.permit(ask.clone()), Ok(PermissionDecision::Allow), "their Auto has a review of its own");
+    assert_eq!(b.hub.permit(PermissionAsk { call: Some(Call::new("Bash", &endless(), None, "/stub")), ..ask.clone() }), Ok(PermissionDecision::Allow));
     b.mode("plan");
     assert_eq!(b.hub.permit(PermissionAsk { reads: true, ..ask }), Ok(PermissionDecision::Allow), "reading was never refused");
     b.done();
@@ -274,13 +282,13 @@ fn real_agy_escalation_keeps_agys_card_and_never_raises_a_second_card() {
     assert_eq!(cards.len(), before + 1);
     assert_eq!(tool_call(&cards[before]).get("title").as_str(), Some(cmd));
     b.reply(&cards[before], "allow");
-    let risk = crate::workspace::risk::of("Bash", &obj! { "command" => cmd }, &[crate::protocol::WorkspaceShellKind::Posix]);
-    assert!(risk.is_some());
+    let call = Call::new("Bash", &obj! { "command" => cmd }, None, "/stub");
+    assert!(call.risk().is_some());
     let ask = PermissionAsk {
         hub_id: "agy".into(), agent_id: "agy".into(), session_id: Some(b.sid.clone()),
         tool_key: "leash_workspace:Bash".into(),
         tool_call: obj! { "name" => "Bash", "kind" => "execute", "title" => format!("Run {}", cmd), "rawInput" => obj! { "command" => cmd } },
-        risk: risk.clone(), reads: false, cancel: Cancel::new(),
+        call: Some(call), reads: false, cancel: Cancel::new(),
     };
     assert_eq!(b.hub.permit(ask.clone()), Ok(PermissionDecision::Allow), "must not raise a second card");
     assert_eq!(b.ops("request").len(), before + 1);
@@ -307,7 +315,7 @@ fn real_agy_escalation_keeps_agys_card_and_never_raises_a_second_card() {
         hub_id: "agy".into(), agent_id: "agy".into(), session_id: Some(b.sid.clone()),
         tool_key: "leash_workspace:Bash".into(),
         tool_call: obj! { "name" => "Bash", "kind" => "execute", "title" => format!("Run {}", other_cmd), "rawInput" => obj! { "command" => other_cmd } },
-        risk: crate::workspace::risk::of("Bash", &obj! { "command" => other_cmd }, &[crate::protocol::WorkspaceShellKind::Posix]),
+        call: Some(Call::new("Bash", &obj! { "command" => other_cmd }, None, "/stub")),
         reads: false, cancel: Cancel::new(),
     };
     let h2 = b.hub.clone();

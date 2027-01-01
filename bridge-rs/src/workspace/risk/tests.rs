@@ -211,3 +211,12 @@ fn ordinary_developer_commands_do_not_false_alarm() {
     // PowerShell -Headers remains gated as Credentials by design.
     asks(Shell::PowerShell, Credentials, &[r#"Invoke-RestMethod https://example.com -Headers @{ Accept = 'application/json' }"#]);
 }
+
+#[test]
+fn a_command_of_any_length_gets_a_quick_answer() {
+    let t = std::time::Instant::now();
+    for c in [format!("{}ls", "nohup ".repeat(10_000)), format!("{}git status", "timeout -k ".repeat(22)), format!("{}ls", "find . -exec ".repeat(4_000))] { assert!(bash(&c, Shell::Posix).is_some(), "{}", &c[..40]); }
+    bash(&"return ".repeat(9_000), Shell::PowerShell);
+    bash(&format!("if x {}", "y ".repeat(30_000)), Shell::Cmd);
+    assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+}

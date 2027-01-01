@@ -16,6 +16,10 @@ use crate::json::Value;
 use crate::protocol::WorkspaceShellKind as Shell;
 use parse::{is_power_keyword, parse, Simple, Word, MAX_DEPTH};
 
+/// Characters one command may cost to look through, those that are read several times counted each time. Far above what a
+/// command needs; what is above it asks, so that no command can keep the bridge busy.
+const MOST_WORK: usize = 1 << 19;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RiskKind {
     /// Pushes, throws work away, or rewrites history.
@@ -48,8 +52,24 @@ pub struct Risk {
     pub key: String,
 }
 
+/// A call as the gate gets it. Looking for its risk is left to the gate, which does it only where a risk counts: a command
+/// that gives trouble here can then not touch other agents and modes.
+#[derive(Clone, Debug)]
+pub struct Call {
+    tool: String,
+    args: Value,
+    shells: Vec<Shell>,
+}
+
+impl Call {
+    pub(crate) fn new(tool: &str, args: &Value, shell: Option<Shell>, root: &str) -> Call {
+        Call { tool: tool.to_string(), args: args.clone(), shells: shells(shell, root) }
+    }
+    pub(crate) fn risk(&self) -> Option<Risk> { of(&self.tool, &self.args, &self.shells) }
+}
+
 /// The shells a command may be meant for: the one the computer named, else what its folder leaves open.
-pub(crate) fn shells(known: Option<Shell>, root: &str) -> Vec<Shell> {
+fn shells(known: Option<Shell>, root: &str) -> Vec<Shell> {
     match known {
         Some(s) => vec![s],
         None if root.starts_with('/') => vec![Shell::Posix],
@@ -70,7 +90,7 @@ pub(crate) fn of(tool: &str, args: &Value, shells: &[Shell]) -> Option<Risk> {
     let kind = match tool {
         "Bash" => {
             let c = text("command");
-            if shells.is_empty() { Some(Unclear) } else { shells.iter().find_map(|s| Look::default().check(c, *s)) }
+            if shells.is_empty() { Some(Unclear) } else { shells.iter().find_map(|s| Look { left: MOST_WORK, ..Look::default() }.all(c, *s)) }
         }
         "Write" | "Edit" => changed(text("file_path")),
         "Read" => secret(text("file_path")).then_some(Credentials),
@@ -243,11 +263,24 @@ struct Look {
     venv: bool,
     /// Names of files it downloads.
     fetched: Vec<String>,
+    /// Commands written inside others, and programs that run others.
     depth: usize,
+    calls: usize,
+    /// What is left of `MOST_WORK`.
+    left: usize,
 }
 
 impl Look {
+    fn all(&mut self, text: &str, shell: Shell) -> Option<RiskKind> { self.check(text, shell).or(when(self.left == 0, Unclear)) }
+
+    /// False, and nothing left, when it would be too much.
+    fn can_afford(&mut self, n: usize) -> bool {
+        self.left = self.left.saturating_sub(n);
+        self.left > 0
+    }
+
     fn check(&mut self, text: &str, shell: Shell) -> Option<RiskKind> {
+        if !self.can_afford(text.len()) { return Some(Unclear); }
         let Ok(all) = parse(text, shell, self.depth) else { return Some(Unclear) };
         if shell == Shell::PowerShell {
             let t = text.to_lowercase();
@@ -277,7 +310,7 @@ impl Look {
             Shell::Posix => self.posix(s),
             // "$env:X_TOKEN" alone is no command, and prints it
             Shell::PowerShell if s.words.iter().any(|w| w.dynamic && secret_variable(&w.text)) => Some(Credentials),
-            Shell::PowerShell => { let w = power_command(&s.words, s.called); if w.is_empty() { None } else { self.call(&w, s) } }
+            Shell::PowerShell => { let w = power_command(&s.words, s.called, MAX_DEPTH); if w.is_empty() { None } else { self.call(&w, s) } }
             Shell::Cmd => self.cmd(s),
         }
     }
@@ -306,11 +339,11 @@ impl Look {
     }
 
     fn cmd(&mut self, s: &Simple) -> Option<RiskKind> {
-        let mut w = s.words.clone();
+        let mut w = &s.words[..];
         loop {
             let first = w.first()?.text.trim_start_matches('@').to_lowercase();
             match first.as_str() {
-                "" | "do" | "else" | "call" => { w.remove(0); }
+                "" | "do" | "else" | "call" => w = &w[1..],
                 // the condition has no end that could be told from the command
                 "if" => return (1..w.len()).find_map(|i| self.call(&w[i..], s).filter(|k| *k != Unclear)).or(when(w.len() > 1 && w[w.len() - 1].dynamic && w.len() < 4, Unclear)),
                 "for" | "rem" => return None,
@@ -319,6 +352,7 @@ impl Look {
             }
         }
         // "rd/s/q build"
+        let mut w = w.to_vec();
         let t = w[0].text.clone();
         if let Some(i) = t.find('/') && matches!(t[..i].to_lowercase().as_str(), "del" | "erase" | "rd" | "rmdir" | "format") {
             w[0].text.truncate(i);
@@ -328,6 +362,15 @@ impl Look {
     }
 
     fn call(&mut self, words: &[Word], s: &Simple) -> Option<RiskKind> {
+        // a program that runs a program that runs a program …
+        if self.left == 0 || self.calls >= MAX_DEPTH || !self.can_afford(words.iter().map(|w| w.text.len() + 1).sum()) { return Some(Unclear); }
+        self.calls += 1;
+        let k = self.named(words, s);
+        self.calls -= 1;
+        k
+    }
+
+    fn named(&mut self, words: &[Word], s: &Simple) -> Option<RiskKind> {
         let (p, args) = (&words[0], &words[1..]);
         if p.dynamic || p.text.is_empty() || (p.glob && p.text != "[") { return Some(Unclear); }
         let file = file_name(&p.text);
@@ -579,7 +622,7 @@ impl Look {
                 }
                 continue;
             }
-            for t in a.text.split(|c: char| power && c == ',').filter(|t| !t.is_empty()) { what.push(Word { text: t.to_string(), ..a.clone() }); }
+            for t in a.text.split(|c: char| power && c == ',').filter(|t| !t.is_empty()) { what.push(a.part(t)); }
             if a.text.is_empty() { what.push(a.clone()); }
         }
         let loose = what.iter().any(|w| w.glob || w.dynamic);
@@ -606,7 +649,7 @@ impl Look {
         if matches!(program_name(&p.text).as_str(), "powershell" | "pwsh" | "cmd" | "bash" | "sh" | "wsl") && args.len() > at + 1 { return Some(Unclear); }
         self.call(std::slice::from_ref(p), s).or_else(|| {
             let rest: Vec<Word> = args.iter().enumerate().filter(|(i, a)| *i > at && !is_option(a)).map(|(_, a)| a.clone()).collect();
-            let run: Vec<Word> = std::iter::once(p.clone()).chain(rest.iter().flat_map(|a| a.text.split([',', ' ']).filter(|t| !t.is_empty()).map(move |t| Word { text: t.trim_matches(['"', '\'']).to_string(), ..a.clone() }))).collect();
+            let run: Vec<Word> = std::iter::once(p.clone()).chain(rest.iter().flat_map(|a| a.text.split([',', ' ']).filter(|t| !t.is_empty()).map(move |t| a.part(t.trim_matches(['"', '\'']))))).collect();
             self.call(&run, s)
         })
     }
@@ -890,21 +933,22 @@ fn installer_file(p: &str) -> bool {
 }
 
 /// The command in a line of PowerShell: nothing for an expression, and what is assigned for an assignment.
-fn power_command(words: &[Word], called: bool) -> Vec<Word> {
+fn power_command(words: &[Word], called: bool, left: usize) -> Vec<Word> {
     let Some(f) = words.first() else { return vec![] };
+    if left == 0 { return vec![Word::unknown()]; }
     if called { return if f.block { vec![] } else { words.to_vec() }; }
     if f.opens || f.block || f.text.is_empty() { return vec![]; }
     if is_power_keyword(&f.text) { return vec![]; }
-    if ["return", "throw", "exit"].iter().any(|k| is(f, k)) { return power_command(&words[1..], false); }
+    if ["return", "throw", "exit"].iter().any(|k| is(f, k)) { return power_command(&words[1..], false, left - 1); }
     if f.text.starts_with('$') {
-        if let Some(i) = words.iter().take(3).position(|w| !w.quoted && matches!(w.text.as_str(), "=" | "+=" | "??=" | "in")) { return power_command(&words[i + 1..], false); }
+        if let Some(i) = words.iter().take(3).position(|w| !w.quoted && matches!(w.text.as_str(), "=" | "+=" | "??=" | "in")) { return power_command(&words[i + 1..], false, left - 1); }
         let Some((_, v)) = f.text.split_once('=').filter(|_| !f.quoted) else { return vec![] };
-        if v.is_empty() { return power_command(&words[1..], false); }
+        if v.is_empty() { return power_command(&words[1..], false, left - 1); }
         let mut rest = words.to_vec();
         rest[0] = Word { text: v.to_string(), dynamic: v.contains('$'), ..Word::default() };
-        return power_command(&rest, false);
+        return power_command(&rest, false, left - 1);
     }
-    if words.get(1).is_some_and(|w| w.text == "=") { return power_command(&words[2..], false); }
+    if words.get(1).is_some_and(|w| w.text == "=") { return power_command(&words[2..], false, left - 1); }
     let c = f.text.chars().next().unwrap_or(' ');
     let member = c == '.' && !f.text.starts_with("./") && !f.text.starts_with(".\\") && f.dynamic;
     if member || c.is_ascii_digit() || matches!(c, '[' | '@' | '-' | '!' | '+' | ',') { return vec![]; }

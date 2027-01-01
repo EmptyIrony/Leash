@@ -649,9 +649,18 @@ impl Hub {
     /// "always" for the tool does not cover it, and it covers no other call.
     pub fn permit(&self, ask: PermissionAsk) -> Result<PermissionDecision, String> {
         let sid = ask.session_id.as_deref().filter(|s| !s.is_empty()).ok_or("this tool call has no conversation to ask approval for")?;
-        let PermissionAsk { tool_key, tool_call, risk, reads, cancel, .. } = &ask;
+        let PermissionAsk { tool_key, tool_call, call, reads, cancel, .. } = &ask;
+        let counts = |st: &State| self.is_agy(st) && st.sessions.get(sid).is_some_and(in_auto);
         let mut st = self.lock();
-        let risk = risk.as_ref().filter(|_| self.is_agy(&st) && st.sessions.get(sid).is_some_and(in_auto));
+        let mut risk = None;
+        if let Some(call) = call && counts(&st) {
+            // not under the lock: an error in there would take the hub with it. The mode may be another one afterwards
+            drop(st);
+            risk = call.risk();
+            st = self.lock();
+            if !counts(&st) { risk = None; }
+        }
+        let risk = risk.as_ref();
         if *reads && risk.is_none() { return Ok(PermissionDecision::Allow); }
         if cancel.is_cancelled() { return Err("the call was cancelled before approval was asked".into()); }
         let Some(s) = st.sessions.get_mut(sid) else {
@@ -727,7 +736,7 @@ impl Hub {
     pub fn request_tool_permission(&self, sid: &str, tool_key: &str, tool_call: Value, cancel: &Cancel) -> Result<PermissionDecision, String> {
         self.permit(PermissionAsk {
             hub_id: self.id.clone(), agent_id: self.id.clone(), session_id: Some(sid.to_string()), tool_key: tool_key.to_string(), tool_call,
-            risk: None, reads: false, cancel: cancel.clone(),
+            call: None, reads: false, cancel: cancel.clone(),
         })
     }
 
