@@ -153,6 +153,41 @@ class CarriedStepTest {
         assertWaits(s)
     }
 
+    /** An unfinished call of Claude Code's holds it up, whatever it wrote or thought after it. */
+    @Test fun aCommandOfClaudesIsCarriedOverWhatCameAfterItBegan() {
+        for (later in listOf(thought("Waiting for it."), chunk("agent_message_chunk", "It runs now."))) {
+            val s = running("claude", user("go"), tool("make"), later)
+            assertEquals("before a message too", LiveTelemetryPhase.Tools, s.liveTelemetrySnapshot(Clock.now() + 5_000).phase)
+            val line = s.displayItems().firstNotNullOf { (it as? DisplayItem.Segment)?.segment }.liveLine
+            assertEquals("its line does not read as done", run("make"), line)
+            s.feed(user("a"))
+            assertCarried(s, run("make"))
+            s.feed(toolIs("make", "completed"))
+            assertWaits(s)
+        }
+        // what came after an ended one changes nothing
+        assertWaits(running("claude", user("go"), tool("make", status = "completed"), thought("next"), user("a")))
+        // a subagent may be in the background
+        assertWaits(running("claude", user("go"), subagent("Explore", "running"), thought("next"), user("a")))
+    }
+
+    /** Until the message is echoed the running turn's own line stands there. */
+    @Test fun theLiveLineShowsTheStepThatStillRuns() {
+        val s = running("claude", user("go"), tool("one"), tool("two"), toolIs("two", "completed"))
+        val line = s.displayItems().firstNotNullOf { (it as? DisplayItem.Segment)?.segment }.liveLine
+        assertEquals(run("one"), line)
+        s.feed(user("a"))
+        assertCarried(s, run("one"))
+    }
+
+    /** The row that goes still shows the step while it fades. */
+    @Test fun theCarriedStepKeepsItsActionWhenTheStepEnds() {
+        val s = running("claude", user("go"), tool("make"), user("a"))
+        val shown = s.live.carried!!
+        s.feed(toolIs("make", "completed"))
+        assertEquals(run("make"), shown.action)
+    }
+
     @Test fun theMessageIsPromisedNextOnlyWhereThatIsCertain() {
         for (agent in listOf("codex", "agy")) {
             assertCarried(running(agent, user("go"), tool("make"), user("a")), run("make"), messageNext = false)

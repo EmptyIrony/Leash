@@ -246,6 +246,23 @@ class ProjectFilesTest {
         assertEquals(ProjectFileDemo.COORDINATOR, demo.asked.first().sessionId)
     }
 
+    @Test fun inSplitViewAFileIsReadThroughTheConversationThatNamesIt() = page {
+        shell.navigation.openConversation("demo-refactor")
+        shell.navigation.openSplitView(ProjectFileDemo.COORDINATOR)
+        until("the second chat") { shell.model.store(ProjectFileDemo.COORDINATOR).attached }
+        frames(60)
+        for (x in 740..1060 step 20) if (shell.navigation.inspectorTarget == null) click(x, 100..260 step 4) { shell.navigation.inspectorTarget != null }
+        assertEquals(InspectorTarget.File(FILE, ProjectFileDemo.COORDINATOR), shell.navigation.inspectorTarget)
+        // the first conversation reads its pictures
+        fun asked() = demo.asked.firstOrNull { it.path == "src/Parser.kt" }
+        until("its bytes") { asked() != null }
+        assertEquals("claude" to ProjectFileDemo.COORDINATOR, asked()!!.let { it.agent to it.sessionId })
+        // the next conversation does not keep it
+        shell.navigation.select("demo-changes")
+        frames()
+        assertNull(shell.navigation.inspectorTarget)
+    }
+
     private class Page(val demo: ProjectFileDemo, val shell: DesktopShell, val scene: ImageComposeScene) {
         private var t = 0L
         val drafts get() = shell.projectDrafts("p1")

@@ -23,6 +23,7 @@ import dev.leash.personal.desktop.app.InspectorTab
 import dev.leash.personal.desktop.app.KeepFieldWhileHidden
 import dev.leash.personal.desktop.app.LocalTitleBar
 import dev.leash.personal.desktop.app.RestWhileMinimized
+import dev.leash.personal.desktop.app.SurviveLostGpu
 import dev.leash.personal.desktop.app.TeamTab
 import dev.leash.personal.desktop.app.TitleBar
 import dev.leash.personal.desktop.app.WindowChrome
@@ -91,6 +92,7 @@ fun main(args: Array<String>) {
             DesktopTheme(dark = false) {
                 WindowChrome(frame, titleBar, Desk.colors.sunkenBg, Leash.colors.textPrimary, dark = false)
                 if (System.getProperty("soak.old") == null) RestWhileMinimized(frame)
+                SurviveLostGpu(frame)
                 KeepFieldWhileHidden(frame)
                 CompositionLocalProvider(LocalTitleBar provides titleBar) { DesktopRoot(shell) }
             }

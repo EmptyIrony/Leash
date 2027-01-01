@@ -1,5 +1,7 @@
 package dev.leash.personal.core
 
+import dev.leash.personal.core.platform.PlatformUuid
+
 internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
     val out = mutableListOf<DisplayItem>()
     var group: ActivityGroup? = null
@@ -25,7 +27,7 @@ internal fun ChatStore.buildDisplayItems(): List<DisplayItem> {
             g.stats = stats ?: g.stats
             g.answerFollows = visibleAnswers.isNotEmpty()
             when {
-                g.live && g.id !in expandedGroups -> out += liveTimeline(g)
+                g.live && g.id !in expandedGroups -> out += liveTimeline(g, open)
                 g.live -> out += DisplayItem.Activity(g)
                 else -> for (item in finishedTimeline(g)) {
                     (item as? DisplayItem.Activity)?.group?.let { a -> a.working = a.steps.any { it.id in open } }
@@ -173,8 +175,9 @@ private fun finishedTimeline(g: ActivityGroup): List<DisplayItem> {
 /**
  * A live turn reads as it happens: the header, then thoughts, interim agent messages, and refreshed plan
  * checklists in full with each run of tools/subagents between them folded to one expandable segment line.
+ * The line of a run with one of the [open] steps is live also while the agent writes after it.
  */
-private fun liveTimeline(g: ActivityGroup): List<DisplayItem> {
+private fun liveTimeline(g: ActivityGroup, open: Set<PlatformUuid>): List<DisplayItem> {
     val items = mutableListOf<DisplayItem>(DisplayItem.Activity(g))
     var run = mutableListOf<ChatEntry>()
     var lastChecklistIndex: Int? = null
@@ -191,12 +194,18 @@ private fun liveTimeline(g: ActivityGroup): List<DisplayItem> {
                 else -> false
             }
         }
-        val active = (last || busy) && !g.answerFollows
+        val openStep = run.lastOrNull { it.id in open }   // of several at once, the last may be done already
+        val active = (last || busy) && !g.answerFollows || openStep != null
         if (!active && !listed) { run = mutableListOf(); return }
         val id = first.id.derived(2)
         val steps = run.toList()
         val segGroup = ActivityGroup(id, steps.toMutableList()).also { it.planEntries = g.planEntries }
-        val liveLine = if (active) (if (busy || !listed) segGroup.liveAction else LiveAction.Summary(segGroup.summary)) else null
+        val liveLine = when {
+            !active -> null
+            openStep != null -> ActivityGroup(openStep.id, mutableListOf(openStep)).liveAction
+            busy || !listed -> segGroup.liveAction
+            else -> LiveAction.Summary(segGroup.summary)
+        }
         items += DisplayItem.Segment(StepSegment(id, steps, liveLine))
         visibleSinceLastChecklist = true
         run = mutableListOf()

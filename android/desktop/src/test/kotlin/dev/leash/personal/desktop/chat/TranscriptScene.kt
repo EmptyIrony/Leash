@@ -202,7 +202,7 @@ internal abstract class PointerScene {
 /** A transcript over a text field that stands for the composer. */
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 internal class Chat(
-    items: List<DisplayItem>, val height: Int = 900, running: Boolean = false, motion: Boolean = false,
+    items: List<DisplayItem>, val width: Int = 900, val height: Int = 900, running: Boolean = false, motion: Boolean = false,
     translation: ThoughtTranslationBackend = UnsupportedThoughtTranslationBackend,
 ) : PointerScene() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
@@ -223,7 +223,7 @@ internal class Chat(
     var composerFocused = false
     private val composer = FocusRequester()
 
-    override val scene = ImageComposeScene(900, height, Density(1f), coroutineContext = Dispatchers.Swing) { Content(motion) }
+    override val scene = ImageComposeScene(width, height, Density(1f), coroutineContext = Dispatchers.Swing) { Content(motion) }
 
     @Composable
     private fun Content(motion: Boolean) {
@@ -266,13 +266,13 @@ internal fun answer(text: String, id: String = "a-1") = DisplayItem.Answer(Messa
 internal fun user(text: String, id: String = "u-1") = DisplayItem.User(MessageItem(MessageItem.Role.User, text, id))
 
 internal fun chat(
-    vararg items: DisplayItem, height: Int = 900, running: Boolean = false, motion: Boolean = false,
+    vararg items: DisplayItem, width: Int = 900, height: Int = 900, running: Boolean = false, motion: Boolean = false,
     translation: ThoughtTranslationBackend = UnsupportedThoughtTranslationBackend, block: suspend Chat.() -> Unit,
 ) =
     runBlocking(Dispatchers.Swing) {
         val was = Locale.getDefault()
         Locale.setDefault(Locale.US)
-        val chat = Chat(items.toList(), height, running, motion, translation)
+        val chat = Chat(items.toList(), width, height, running, motion, translation)
         try {
             chat.frames()
             delay(50)

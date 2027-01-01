@@ -2,6 +2,7 @@ package dev.leash.personal.desktop.projects
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -17,6 +19,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -31,11 +34,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import dev.leash.personal.core.platform.PlatformUuid
 import dev.leash.personal.core.protocol.Project
 import dev.leash.personal.core.protocol.ProjectEvent
@@ -64,7 +69,11 @@ import kotlinx.coroutines.launch
  * - Flights animate strictly in the Canvas draw phase so the transcript and task list never recompose per frame.
  * - Click-through overlay; never intercepts pointer events.
  */
-internal class DesktopProjectThreads(private val scope: CoroutineScope) {
+internal class DesktopProjectThreads(
+    private val scope: CoroutineScope,
+    private val clockSec: () -> Double = { System.nanoTime() / 1_000_000_000.0 },
+    scheduleAfter: ((delaySec: Double, action: () -> Unit) -> ThreadScheduleHandle)? = null,
+) {
     data class ActiveFlight(
         val id: Long,
         val flight: ProjectThreadFlight,
@@ -78,6 +87,8 @@ internal class DesktopProjectThreads(private val scope: CoroutineScope) {
     private var densityPx: Float = 1f
     private var transcriptPinned: Boolean = true
 
+    internal fun nowSec(): Double = clockSec()
+
     /** Observable only when staged rows/cards/departures/capsuleTint change (never on scroll or streaming). */
     var stateVersion by mutableIntStateOf(0)
         private set
@@ -87,8 +98,8 @@ internal class DesktopProjectThreads(private val scope: CoroutineScope) {
         private set
 
     val machine: ProjectThreadStateMachine = ProjectThreadStateMachine(
-        clockSec = { System.nanoTime() / 1_000_000_000.0 },
-        scheduleAfter = { delaySec, action ->
+        clockSec = clockSec,
+        scheduleAfter = scheduleAfter ?: { delaySec, action ->
             val job = scope.launch {
                 val ms = (delaySec * 1000.0).roundToInt().coerceAtLeast(0)
                 if (ms > 0) delay(ms.toLong())
@@ -98,7 +109,7 @@ internal class DesktopProjectThreads(private val scope: CoroutineScope) {
         },
     ).apply {
         onFlightLaunched = { flight, colorSpec, delaySec ->
-            val nowSec = System.nanoTime() / 1_000_000_000.0
+            val nowSec = clockSec()
             activeFlights = activeFlights + ActiveFlight(nextFlightId++, flight, colorSpec, nowSec, delaySec)
         }
         onInterruptFlights = {
@@ -253,12 +264,12 @@ internal fun DesktopProjectThreadCanvas(
 
     val c = Leash.colors
     val density = LocalDensity.current.density
-    val frameClockSec = remember { mutableDoubleStateOf(System.nanoTime() / 1_000_000_000.0) }
+    val frameClockSec = remember(threads) { mutableDoubleStateOf(threads.nowSec()) }
 
-    LaunchedEffect(flights.isNotEmpty()) {
+    LaunchedEffect(threads, flights.isNotEmpty()) {
         while (threads.activeFlights.isNotEmpty()) {
             withFrameNanos {
-                val nowSec = System.nanoTime() / 1_000_000_000.0
+                val nowSec = threads.nowSec()
                 frameClockSec.doubleValue = nowSec
                 threads.pruneFinishedFlights(nowSec)
             }
@@ -506,68 +517,230 @@ internal fun Modifier.projectThreadWordsEntrance(taskId: String, lineIndex: Int)
     }
 }
 
-/**
- * Reports a 「任务动态」 `ProjectNoteRow`'s landing edge `(right + 1, top + 21)` to [DesktopProjectThreads],
- * hides it while its return thread is in flight, and radially opens it from the landing edge on arrival.
- */
-internal fun Modifier.projectThreadCardEntrance(messageId: PlatformUuid): Modifier = composed {
-    val threads = LocalProjectThreads.current ?: return@composed this
-    val entrance = threads.cardEntrance(messageId)
-    val density = LocalDensity.current.density
+private class CardSlotMeasured {
+    var cardHeightDp: Float = 0f
+    var shownTopGapPx: Int = 0
+    var shownTotalHPx: Int = 0
+    var cardOffsetY: Int = 0
+    var cardHPx: Int = 0
+}
 
-    DisposableEffect(threads, messageId) {
-        onDispose { threads.machine.reportCardLandingPoint(messageId, null) }
+private class CardEntranceAnim(
+    val gapProgress: Animatable<Float, *>,
+    val clipFrac: Animatable<Float, *>,
+    val scale: Animatable<Float, *>,
+    val alpha: Animatable<Float, *>,
+)
+
+@Composable
+private fun rememberCardEntranceAnim(
+    messageId: PlatformUuid,
+    entrance: ProjectThreadStateMachine.CardEntrance,
+    onOpeningFrame: () -> Unit,
+): CardEntranceAnim {
+    val currentOnOpeningFrame by rememberUpdatedState(onOpeningFrame)
+    val initialGap = if (entrance.gapOpen || entrance.reduceMotion) 1f else 0f
+    val initialClip = if (entrance.reduceMotion) 1f else 0f
+    val initialScale = if (entrance.reduceMotion) 1f else ProjectThreadSpec.Entrance.CARD_SCALE_FROM
+    val anim = remember(messageId) {
+        CardEntranceAnim(
+            gapProgress = Animatable(initialGap),
+            clipFrac = Animatable(initialClip),
+            scale = Animatable(initialScale),
+            alpha = Animatable(0f),
+        )
     }
 
-    val positioned = this.onGloballyPositioned { coords ->
-        val rect = threads.toStageRect(coords.positionInRoot(), coords.size.width.toFloat(), coords.size.height.toFloat())
-        if (rect.width > 1f && rect.height > 1f) {
-            threads.machine.reportCardLandingPoint(messageId, ThreadPoint(rect.right + 1f, rect.top + 21f))
-        }
-    }
-
-    if (entrance == null) return@composed positioned
-
-    val clipFrac = remember(messageId) { Animatable(0f) }
-    val scaleAnim = remember(messageId) { Animatable(ProjectThreadSpec.Entrance.CARD_SCALE_FROM) }
-    val alphaAnim = remember(messageId) { Animatable(0f) }
-
-    LaunchedEffect(entrance.landed, entrance.reduceMotion) {
-        if (!entrance.landed) {
-            clipFrac.snapTo(0f)
-            scaleAnim.snapTo(if (entrance.reduceMotion) 1f else ProjectThreadSpec.Entrance.CARD_SCALE_FROM)
-            alphaAnim.snapTo(0f)
-        } else if (entrance.reduceMotion) {
-            clipFrac.snapTo(1f)
-            scaleAnim.snapTo(1f)
-            alphaAnim.animateTo(1f, tween((ProjectThreadSpec.Entrance.REDUCE_MOTION_FADE * 1000).roundToInt()))
+    LaunchedEffect(entrance.gapOpen, entrance.landed, entrance.reduceMotion) {
+        if (entrance.reduceMotion) {
+            anim.gapProgress.snapTo(1f)
+            anim.clipFrac.snapTo(1f)
+            anim.scale.snapTo(1f)
+            if (!entrance.landed) {
+                anim.alpha.snapTo(0f)
+            } else {
+                anim.alpha.animateTo(1f, tween((ProjectThreadSpec.Entrance.REDUCE_MOTION_FADE * 1000).roundToInt()))
+            }
+        } else if (!entrance.gapOpen && !entrance.landed) {
+            anim.gapProgress.snapTo(0f)
+            anim.clipFrac.snapTo(0f)
+            anim.scale.snapTo(ProjectThreadSpec.Entrance.CARD_SCALE_FROM)
+            anim.alpha.snapTo(0f)
         } else {
-            launch { alphaAnim.animateTo(1f, tween((ProjectThreadSpec.Entrance.CARD_FADE_DURATION * 1000).roundToInt())) }
-            launch { scaleAnim.animateTo(1f, spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMediumLow)) }
-            clipFrac.animateTo(1f, tween((ProjectThreadSpec.Entrance.CARD_CLIP_DURATION * 1000).roundToInt(), easing = FastOutSlowInEasing))
-        }
-    }
-
-    positioned
-        .graphicsLayer {
-            alpha = alphaAnim.value
-            scaleX = scaleAnim.value
-            scaleY = scaleAnim.value
-            transformOrigin = TransformOrigin(1f, 0.5f)
-        }
-        .drawWithContent {
-            val f = clipFrac.value
-            if (entrance.reduceMotion || f >= 0.999f) {
-                drawContent()
-            } else if (f > 0.001f) {
-                val maxR = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() + 24f * density
-                val r = maxR * f
-                val cx = size.width
-                val cy = minOf(21f * density, size.height * 0.5f)
-                val clip = Path().apply { addOval(Rect(cx - r, cy - r, cx + r, cy + r)) }
-                clipPath(clip) { this@drawWithContent.drawContent() }
+            val gapMs = (ProjectThreadSpec.Entrance.CARD_GAP_DURATION * 1000).roundToInt()
+            if (entrance.gapOpen) {
+                launch {
+                    anim.gapProgress.animateTo(1f, tween(gapMs, easing = LinearOutSlowInEasing)) {
+                        currentOnOpeningFrame()
+                    }
+                    currentOnOpeningFrame()
+                }
+            }
+            if (entrance.landed) {
+                launch { anim.alpha.animateTo(1f, tween((ProjectThreadSpec.Entrance.CARD_FADE_DURATION * 1000).roundToInt())) }
+                launch { anim.scale.animateTo(1f, tween(gapMs, easing = LinearOutSlowInEasing)) }
+                launch {
+                    anim.clipFrac.animateTo(
+                        1f,
+                        tween((ProjectThreadSpec.Entrance.CARD_CLIP_DURATION * 1000).roundToInt(), easing = LinearOutSlowInEasing),
+                    )
+                }
             }
         }
+    }
+    return anim
+}
+
+/**
+ * Wraps a 「任务动态」 `ProjectNoteRow` together with its leading vertical spacing [topGap].
+ *
+ * While a returning thread is in flight (`gapOpen == false`), measures natural height on Frame 0 while laying out
+ * at height 0 (including spacing) so nothing in the transcript moves. On arrival, smoothly opens room over
+ * [ProjectThreadSpec.Entrance.CARD_GAP_DURATION] (easing out, no overshoot) and reveals the card radially from
+ * the arrival edge. Zero animation overhead at rest (`entrance == null`).
+ */
+@Composable
+internal fun ProjectThreadCardSlot(
+    messageId: PlatformUuid,
+    topGap: Dp,
+    onOpeningFrame: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val threads = LocalProjectThreads.current
+    if (threads == null) {
+        Box(modifier.padding(top = topGap)) { content() }
+        return
+    }
+    val density = LocalDensity.current.density
+    val entrance = threads.cardEntrance(messageId)
+    val anim = if (entrance != null) rememberCardEntranceAnim(messageId, entrance, onOpeningFrame) else null
+    val measured = remember(messageId) { CardSlotMeasured() }
+
+    DisposableEffect(threads, messageId) {
+        onDispose {
+            threads.machine.reportCardGeometry(messageId, null)
+            threads.machine.reportCardLandingPoint(messageId, null)
+        }
+    }
+
+    val animModifier = if (entrance != null && anim != null) {
+        val arrivalYInCardPx = entrance.arrivalYInCard * density
+        Modifier
+            .graphicsLayer {
+                alpha = anim.alpha.value
+                scaleX = anim.scale.value
+                scaleY = anim.scale.value
+                val totalH = size.height
+                val pivotY = if (totalH > 1f) {
+                    ((measured.cardOffsetY + arrivalYInCardPx) / totalH).coerceIn(0f, 1f)
+                } else 0.5f
+                transformOrigin = TransformOrigin(1f, pivotY)
+            }
+            .drawWithContent {
+                val gNow = anim.gapProgress.value
+                val fNow = anim.clipFrac.value
+                if (gNow <= 0.001f || (!entrance.reduceMotion && fNow <= 0.001f)) return@drawWithContent
+                val clipSlot = gNow < 0.999f
+                val clipRadial = !entrance.reduceMotion && fNow < 0.999f
+                if (!clipSlot && !clipRadial) {
+                    drawContent()
+                    return@drawWithContent
+                }
+                val topY = measured.shownTopGapPx.toFloat()
+                val botY = measured.shownTotalHPx.toFloat()
+                if (botY <= topY) return@drawWithContent
+                if (clipRadial) {
+                    val maxR = hypot(size.width.toDouble(), measured.cardHPx.toDouble()).toFloat() + 24f * density
+                    val r = maxR * fNow
+                    val cx = size.width
+                    val cy = (measured.cardOffsetY + arrivalYInCardPx).coerceIn(topY, botY)
+                    val radial = Path().apply { addOval(Rect(cx - r, cy - r, cx + r, cy + r)) }
+                    if (clipSlot) {
+                        clipRect(left = 0f, top = topY, right = size.width, bottom = botY) {
+                            clipPath(radial) { this@drawWithContent.drawContent() }
+                        }
+                    } else {
+                        clipPath(radial) { this@drawWithContent.drawContent() }
+                    }
+                } else {
+                    clipRect(left = 0f, top = topY, right = size.width, bottom = botY) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+            }
+    } else {
+        Modifier
+    }
+
+    Layout(
+        content = content,
+        modifier = modifier
+            .onGloballyPositioned { coords ->
+                val rect = threads.toStageRect(coords.positionInRoot(), coords.size.width.toFloat(), coords.size.height.toFloat())
+                val h = if (measured.cardHeightDp > 1f) measured.cardHeightDp else max(0f, rect.height - topGap.value)
+                if (rect.width > 1f && h > 1f) {
+                    threads.machine.reportCardGeometry(
+                        messageId,
+                        ProjectThreadStateMachine.CardGeometry(rect, topGap.value, h),
+                    )
+                }
+            }
+            .then(animModifier),
+    ) { measurables, constraints ->
+        val child = measurables.first().measure(constraints.copy(minHeight = 0))
+        val cardHPx = child.height
+        val cardHDp = cardHPx / density
+        if (cardHDp > 1f) measured.cardHeightDp = cardHDp
+        val topGapPx = (topGap.value * density).roundToInt()
+
+        if (entrance == null || anim == null) {
+            val totalH = topGapPx + cardHPx
+            measured.shownTopGapPx = topGapPx
+            measured.shownTotalHPx = totalH
+            measured.cardOffsetY = topGapPx
+            measured.cardHPx = cardHPx
+            layout(child.width, totalH) {
+                child.place(0, topGapPx)
+            }
+        } else {
+            val g = anim.gapProgress.value.coerceIn(0f, 1f)
+            val shownTopGapPx = if (g >= 0.999f) topGapPx else (topGapPx * g).roundToInt()
+            val shownCardHPx = if (g >= 0.999f) cardHPx else (cardHPx * g).roundToInt()
+            val shownTotalHPx = shownTopGapPx + shownCardHPx
+            val cardOffsetY = shownTopGapPx - ((cardHPx - shownCardHPx) * entrance.upwardFraction).roundToInt()
+            measured.shownTopGapPx = shownTopGapPx
+            measured.shownTotalHPx = shownTotalHPx
+            measured.cardOffsetY = cardOffsetY
+            measured.cardHPx = cardHPx
+            layout(child.width, shownTotalHPx) {
+                if (shownCardHPx > 0) {
+                    child.place(0, cardOffsetY)
+                }
+            }
+        }
+    }
+}
+
+/** Reports the transcript's bottom content limit (stage dp) so collapsed return slots know whether they grow upward or downward. */
+internal fun Modifier.projectThreadTranscriptViewport(bottomPadding: Dp): Modifier = composed {
+    val threads = LocalProjectThreads.current ?: return@composed this
+    val bottomPaddingDp by rememberUpdatedState(bottomPadding.value)
+    val lastViewportBottom = remember(threads) { floatArrayOf(Float.NaN) }
+    DisposableEffect(threads) {
+        onDispose { threads.machine.reportTranscriptContentBottom(null) }
+    }
+    LaunchedEffect(threads, bottomPaddingDp) {
+        val vb = lastViewportBottom[0]
+        if (!vb.isNaN()) {
+            threads.machine.reportTranscriptContentBottom(vb - bottomPaddingDp)
+        }
+    }
+    this.onGloballyPositioned { coords ->
+        val rect = threads.toStageRect(coords.positionInRoot(), coords.size.width.toFloat(), coords.size.height.toFloat())
+        lastViewportBottom[0] = rect.bottom
+        threads.machine.reportTranscriptContentBottom(rect.bottom - bottomPaddingDp)
+    }
 }
 
 /** Reports the live telemetry capsule frame and draws a subtle tint pulse under Reduce Motion. */

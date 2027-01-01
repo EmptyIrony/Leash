@@ -2,12 +2,12 @@ package dev.leash.personal.ui.markdown
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,6 +71,7 @@ import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LeashShapes
 import dev.leash.personal.ui.design.components.CodeBlock as CodeBlockView
 import dev.leash.personal.ui.design.components.Hairline
+import dev.leash.personal.ui.design.components.HorizontalScrollBox
 import dev.leash.personal.ui.design.isDesktopPlatform
 import dev.leash.personal.ui.design.plainTextClipEntry
 import dev.leash.personal.ui.design.semibold
@@ -149,7 +150,8 @@ fun InlineText(
     text: AnnotatedString, style: TextStyle, color: Color, modifier: Modifier = Modifier, textAlign: TextAlign? = null, index: Long = 0,
 ) {
     val codeBg = Leash.colors.codeBg
-    val broken = if (isDesktopPlatform) remember(text) { text.withPathBreaks() } else null
+    val pathEnds = remember { PathEnds() }
+    val broken = if (isDesktopPlatform) remember(text) { text.withPathBreaks(pathEnds) } else null
     val ranges = remember(text) { (broken?.text ?: text).let { t -> t.getStringAnnotations(CODE_TAG, 0, t.length) }.map { it.start to it.end } }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val deco = if (ranges.isEmpty()) Modifier else Modifier.drawBehind {
@@ -382,8 +384,15 @@ fun MarkdownView(
     // Read frameTick so Compose recomposes while the soft edge is settling even after front reaches text.length.
     @Suppress("UNUSED_VARIABLE")
     val tick = frameTick
-    val animating = active && !reduced && !pacer.isSettled
-    val shownCount = if (animating) pacer.shownCount.coerceIn(0, text.length) else text.length
+    // The effects above run after this frame is drawn: words that have just arrived wait for them, or they would all show for one
+    // frame and be taken back, and the message would jump.
+    val paced = !reduced && when {
+        !initialized -> if (live) text.length <= 48 else animateEntrance
+        live -> wasLive || text.length <= 48
+        else -> wasLive || active
+    }
+    val shownCount = if (paced) pacer.shownCount.coerceIn(0, text.length) else text.length
+    val animating = shownCount < text.length || active && !reduced && !pacer.isSettled
     val shownText = if (shownCount < text.length) text.substring(0, shownCount) else text
     val sanitized = remember(shownText, live || animating) {
         if (live || animating) MarkdownStreamSanitizer.sanitizeDocument(shownText) else shownText
@@ -518,22 +527,25 @@ private fun MarkdownTable(t: Block.Table, number: Int, onOpenFile: (String) -> U
         val widths = remember(columns, maxWidth) { columns.fit(maxWidth.value).map { it.dp } }
         val numeric = columns.numeric
         val tableWidth = widths.fold(0.dp) { acc, w -> acc + w }
-        Column(Modifier.horizontalScroll(rememberScrollState())) {
-            (listOf(t.header) + t.rows).forEachIndexed { ri, row ->
-                Row(Modifier.background(if (ri == 0) headerTint else Color.Transparent)) {
-                    for (col in 0 until n) {
-                        val a = t.align.getOrElse(col) { 0 }
-                        val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
-                        InlineText(
-                            rememberInline(row.getOrNull(col) ?: "", onOpenFile),
-                            if (ri == 0) Leash.type.subheadline.semibold() else Leash.type.subheadline.copy(fontFeatureSettings = if (numeric[col]) "tnum" else null),
-                            if (ri == 0) c.textSecondary else color,
-                            Modifier.width(widths[col]).padding(horizontal = 12.dp, vertical = 9.dp),
-                            textAlign = align, index = blockIndex(number, ri * n + col),
-                        )
+        val scroll = rememberScrollState()
+        HorizontalScrollBox(scroll, barPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)) { scrollModifier ->
+            Column(scrollModifier) {
+                (listOf(t.header) + t.rows).forEachIndexed { ri, row ->
+                    Row(Modifier.background(if (ri == 0) headerTint else Color.Transparent)) {
+                        for (col in 0 until n) {
+                            val a = t.align.getOrElse(col) { 0 }
+                            val align = when { a == 1 -> TextAlign.Center; a == 2 || numeric[col] -> TextAlign.End; else -> TextAlign.Start }
+                            InlineText(
+                                rememberInline(row.getOrNull(col) ?: "", onOpenFile),
+                                if (ri == 0) Leash.type.subheadline.semibold() else Leash.type.subheadline.copy(fontFeatureSettings = if (numeric[col]) "tnum" else null),
+                                if (ri == 0) c.textSecondary else color,
+                                Modifier.width(widths[col]).padding(horizontal = 12.dp, vertical = 9.dp),
+                                textAlign = align, index = blockIndex(number, ri * n + col),
+                            )
+                        }
                     }
+                    if (ri < t.rows.size) Box(Modifier.width(tableWidth).height(with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }).background(c.hairline))
                 }
-                if (ri < t.rows.size) Box(Modifier.width(tableWidth).height(with(androidx.compose.ui.platform.LocalDensity.current) { 1f.toDp() }).background(c.hairline))
             }
         }
     }

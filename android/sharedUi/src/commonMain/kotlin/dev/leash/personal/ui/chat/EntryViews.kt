@@ -5,10 +5,10 @@ import dev.leash.personal.core.protocol.NoticeKind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,6 +62,7 @@ import dev.leash.personal.ui.design.pressable
 import dev.leash.personal.ui.design.tabular
 import dev.leash.personal.ui.design.components.CardHeader
 import dev.leash.personal.ui.design.components.CommandCapsule
+import dev.leash.personal.ui.design.components.HorizontalScrollBox
 import dev.leash.personal.ui.design.components.RaisedCard
 import dev.leash.personal.ui.design.components.ShellBubble
 import dev.leash.personal.ui.design.components.ChangesRow as ChangesRowView
@@ -239,11 +240,14 @@ fun ShellOutputView(stdout: String, stderr: String, exitCode: Int?) {
         }
         if (out.isEmpty() && err.isEmpty()) Text(stringResource(Res.string.no_output), style = Leash.type.mono, color = c.textTertiary)
         else {
-            SelectionContainer(Modifier.ownsPresses()) {
-                Column(Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp)) {
-                    val mono = Leash.type.mono
-                    if (out.isNotEmpty()) Text(clip(out, budget), style = mono, color = c.textPrimary, softWrap = false)
-                    if (err.isNotEmpty()) Text(clip(err, maxOf(3, budget - count(out))), style = mono, color = if (failed) c.danger else c.attention, softWrap = false)
+            val scroll = rememberScrollState()
+            HorizontalScrollBox(scroll, barPadding = PaddingValues(start = 0.dp, end = 8.dp, top = 6.dp, bottom = 0.dp)) { scrollModifier ->
+                SelectionContainer(Modifier.ownsPresses()) {
+                    Column(scrollModifier.padding(end = 8.dp)) {
+                        val mono = Leash.type.mono
+                        if (out.isNotEmpty()) Text(clip(out, budget), style = mono, color = c.textPrimary, softWrap = false)
+                        if (err.isNotEmpty()) Text(clip(err, maxOf(3, budget - count(out))), style = mono, color = if (failed) c.danger else c.attention, softWrap = false)
+                    }
                 }
             }
             if (lines > budget) Text(
@@ -291,8 +295,11 @@ fun CodeText(text: String, maxLines: Int = 200) {
     val shown = if (expanded) text else lines.take(maxLines).joinToString("\n")
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(Modifier.fillMaxWidth().clip(LeashShapes.inset).background(c.bgSunken).border(1.dp, c.hairline, LeashShapes.inset)) {
-            SelectionContainer(Modifier.ownsPresses()) {
-                Text(shown, Modifier.horizontalScroll(rememberScrollState()).padding(10.dp), style = Leash.type.monoSmall, color = c.textSecondary, softWrap = false)
+            val scroll = rememberScrollState()
+            HorizontalScrollBox(scroll) { scrollModifier ->
+                SelectionContainer(Modifier.ownsPresses()) {
+                    Text(shown, scrollModifier.padding(10.dp), style = Leash.type.monoSmall, color = c.textSecondary, softWrap = false)
+                }
             }
         }
         if (lines.size > maxLines && !expanded) Text(

@@ -100,6 +100,7 @@ import dev.leash.personal.ui.design.components.ButtonStyle
 import dev.leash.personal.ui.design.components.LeashButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Words for what went wrong. A call that was cut off because the user went to another page is no error. */
@@ -231,7 +232,7 @@ private fun ProjectsHome(onNew: () -> Unit) {
                     }
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            "${state.agentLabel(p.agent)} · ${stringResource(Res.string.proj_tasks_count, totalTasks)}",
+                            "${state.agentLabel(p.agent)} · ${pluralStringResource(Res.plurals.proj_tasks_count, totalTasks.toInt(), totalTasks)}",
                             style = DeskType.of(11.5f),
                             color = c.textTertiary,
                         )
@@ -271,7 +272,7 @@ private fun ProjectsHome(onNew: () -> Unit) {
                 ) {
                     ProjectTintBadge(a.tint, a.name, size = 24.dp)
                     Text(a.name, style = DeskType.of(13f, FontWeight.Medium), color = c.textSecondary, modifier = Modifier.weight(1f))
-                    Text(stringResource(Res.string.proj_tasks_count, a.tasks), style = DeskType.of(11.5f), color = c.textTertiary)
+                    Text(pluralStringResource(Res.plurals.proj_tasks_count, a.tasks.toInt(), a.tasks), style = DeskType.of(11.5f), color = c.textTertiary)
                     DeskButton(
                         stringResource(Res.string.proj_restore),
                         {
@@ -309,7 +310,7 @@ private fun ProjectWorkspace(project: Project, onOpenSettings: () -> Unit) {
     val ws = project.workspace
     val peerTag = ws?.let { " · ${it.peerName ?: it.peerId}" }.orEmpty()
     val totalTasks = project.counts.working + project.counts.waiting + project.counts.review + project.counts.done
-    val subtitle = "${state.agentLabel(project.agent)} · ${stringResource(Res.string.proj_tasks_count, totalTasks)}$peerTag"
+    val subtitle = "${state.agentLabel(project.agent)} · ${pluralStringResource(Res.plurals.proj_tasks_count, totalTasks.toInt(), totalTasks)}$peerTag"
 
     DesktopToolbarItems(project.name, subtitle) {
         if (project.wakes.held) {

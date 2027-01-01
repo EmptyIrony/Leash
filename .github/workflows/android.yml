@@ -40,12 +40,13 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-37.0" "build-tools;36.0.0"
 
+      # --continue: one failure does not hide the others; the build still fails at the end
       - name: Unit tests (:shared, :sharedUi, :app, :desktop), assembleDebug, :desktop:classes
         working-directory: android
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --console=plain -Ptailnet=off testDebugUnitTest :app:assembleDebug :desktop:classes
+          ./gradlew --no-daemon --console=plain -Ptailnet=off --continue testDebugUnitTest :app:assembleDebug :desktop:classes
 
       - name: Upload test reports
         if: always()
@@ -79,7 +80,7 @@ jobs:
       - name: Desktop and shared JVM unit tests (:shared:jvmTest, :desktop:test)
         working-directory: android
         run: |
-          .\gradlew.bat --no-daemon --console=plain "-Ptailnet=off" :shared:jvmTest :desktop:test
+          .\gradlew.bat --no-daemon --console=plain "-Ptailnet=off" --continue :shared:jvmTest :desktop:test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Upload test reports
