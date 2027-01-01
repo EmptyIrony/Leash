@@ -55,7 +55,9 @@ enum class MotionCurve(val spring: SpringParams, val reducedMillis: Int) {
     /** Gentle bouncy settle for race pills and rank badges. */
     JellyPill(SpringParams.swiftUI(0.26, 0.30), 150),
     /** 3D card holographic snap-back spring. */
-    JellyTilt(SpringParams.swiftUI(0.42, 0.32), 180);
+    JellyTilt(SpringParams.swiftUI(0.42, 0.32), 180),
+    /** Data drawing itself in once: a ring's arcs, a timeline's bars. iOS .smooth(0.7). */
+    Draw(SpringParams.swiftUI(0.7, 0.0), 200);
 
     fun <T> spec(reduced: Boolean, visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
         if (reduced) tween(reducedMillis, easing = if (this == Press) LinearOutSlowInEasing else FastOutSlowInEasing)
@@ -84,6 +86,8 @@ object Motion {
     fun <T> jellyPill(): FiniteAnimationSpec<T> = MotionCurve.JellyPill.spec(reduced)
     @Composable @ReadOnlyComposable
     fun <T> jellyTilt(): FiniteAnimationSpec<T> = MotionCurve.JellyTilt.spec(reduced)
+    @Composable @ReadOnlyComposable
+    fun <T> draw(): FiniteAnimationSpec<T> = MotionCurve.Draw.spec(reduced)
 
     private fun ints(c: MotionCurve, r: Boolean) = c.spec<IntOffset>(r, IntOffset(1, 1))
     private fun sizes(c: MotionCurve, r: Boolean) = c.spec<IntSize>(r, IntSize(1, 1))
