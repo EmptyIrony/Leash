@@ -71,7 +71,7 @@ import dev.leash.personal.ui.projects.ThreadPoint
 internal object ProjectScreens {
     private val FIXED_NOW_MS: Long by lazy { dev.leash.personal.core.Clock.now() }
 
-    private fun sampleProject(): Project {
+    internal fun sampleProject(): Project {
         val working1 = ProjectTask(
             id = "t-work-1",
             title = "签名测试版发布前检查：修复远端命令引号丢失与标题栏路径显示",
