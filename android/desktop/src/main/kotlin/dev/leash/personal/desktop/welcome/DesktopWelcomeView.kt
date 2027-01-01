@@ -120,7 +120,10 @@ fun DesktopWelcomeView(onOpenSwitcher: () -> Unit, onOpenQuota: () -> Unit, topI
     val shell = LocalDesktopShell.current
     val state by shell.model.state.collectAsState()
     // what was saved is known once the settings are read, and only then there is a home
-    val composer = remember(state.isConfigured) { WelcomeComposerState(shell.unsent.of(HOME_MESSAGE)) }
+    val composer = remember(state.isConfigured) {
+        shell.homeStarts.pageOpened()
+        WelcomeComposerState(shell.unsent.of(HOME_MESSAGE), shell.homeStarts)
+    }
     if (state.isConfigured) KeepUnsent(composer.unsent)
     val c = Leash.colors
     BoxWithConstraints(Modifier.fillMaxSize().background(Desk.colors.canvas)) {

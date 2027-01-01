@@ -12,6 +12,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import dev.leash.personal.core.AppModel
 import dev.leash.personal.desktop.app.DesktopNavigation
 import dev.leash.personal.desktop.app.LocalDesktopShell
+import dev.leash.personal.ui.chat.ComposerLogic
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -108,6 +109,34 @@ class UnsentMessages(private val model: AppModel) {
         m.images += images
         m.files += files
         isGone(m)
+    }
+
+    /** [text] and [files] of [sessionId] are on their way: they go, and what has come since stays. */
+    internal fun take(sessionId: String, text: String, files: List<DeskAttachment>) {
+        val m = of(sessionId)
+        if (m.draft.text.trim() == text) m.setText("")
+        m.files = m.files.filter { a -> files.none { it.id == a.id } }
+        keep(m)
+    }
+
+    /** They were not sent after all: what is no longer there comes before what is. */
+    internal fun putBack(sessionId: String, text: String, files: List<DeskAttachment>) {
+        val m = of(sessionId)
+        if (text.isNotEmpty() && m.draft.text.trim() != text) m.setText(ComposerLogic.withUnsent(m.draft.text, text))
+        m.files = files.filter { a -> m.files.none { it.id == a.id } } + m.files
+        keep(m)
+    }
+
+    internal fun isEmpty(sessionId: String): Boolean {
+        val m = kept[sessionId] ?: return model.state.value.drafts[sessionId].isNullOrBlank()
+        return m.draft.text.isBlank() && !m.hasAttachments
+    }
+
+    /** Changed without a pane: a pane does this when it leaves. */
+    private fun keep(m: UnsentMessage) {
+        if (m.panes > 0) return
+        model.setDraft(m.draft.text, m.sessionId)
+        letGo(m)
     }
 
     internal fun write(sessionId: String, text: String) {

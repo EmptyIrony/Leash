@@ -89,6 +89,9 @@ class DesktopShell(
     /** What is written in the conversations and not sent. */
     val unsent = dev.leash.personal.desktop.chat.UnsentMessages(model)
 
+    /** The conversations being started from the home page. */
+    val homeStarts = dev.leash.personal.desktop.welcome.HomeStarts(scope, unsent, navigation)
+
     private val transcriptPlaces = LinkedHashMap<String, dev.leash.personal.desktop.chat.TranscriptPlace>()
 
     /** Where a conversation's transcript was left, so switching back lands there (ios MacTranscriptCoordinator). */

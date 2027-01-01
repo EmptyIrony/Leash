@@ -26,7 +26,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,7 +106,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.jetbrains.compose.resources.stringResource
 
 /** What the home composer holds: the [unsent] message, the picked agent / model / effort / mode / workspace (ios MacWelcomeView @State). */
-internal class WelcomeComposerState(val unsent: UnsentMessage) {
+internal class WelcomeComposerState(val unsent: UnsentMessage, val starts: HomeStarts) {
     var draft: String
         get() = unsent.draft.text
         set(value) = unsent.setText(value)
@@ -118,8 +117,8 @@ internal class WelcomeComposerState(val unsent: UnsentMessage) {
     var effort by mutableStateOf<String?>(null)
     var mode by mutableStateOf<String?>(null)
     var workspace by mutableStateOf("~")
-    var launching by mutableStateOf(false)
-    var launchError by mutableStateOf<String?>(null)
+    val launching: Boolean get() = starts.launching
+    var launchError by starts::error
     var browsing by mutableStateOf(false)
     private var initialized = false
     private var catalog: ModelCatalog? = null
@@ -174,31 +173,24 @@ internal class WelcomeComposerState(val unsent: UnsentMessage) {
 }
 
 /** Starts the conversation: a session in the mapped folder, the picked model / effort / mode, the files, then the prompt. */
-private suspend fun AppModel.launchFromHome(s: WelcomeComposerState, cwd: String, catalog: ModelCatalog, onStarted: (String) -> Unit) {
+private fun AppModel.launchFromHome(s: WelcomeComposerState, cwd: String, catalog: ModelCatalog) {
     val text = s.draft.trim()
     val files = s.files
+    val agent = s.agent
     val modelVal = s.modelValue
     val effortVal = s.effort
     val modeVal = s.mode
     s.persist()
-    s.launching = true
-    s.launchError = null
-    try {
-        val sid = newSession(cwd, s.agent)
+    // one that is still being read does not go with it
+    s.starts.launch(text, s.unsent.files.filter { it is DeskAttachment.Upload }) {
+        val sid = newSession(cwd, agent)
         val st = store(sid)
         catalog.learn(st)
         st.modelOption?.let { opt -> if (modelVal.isNotEmpty() && opt.choices.any { it.value == modelVal } && (opt.current as? JsonPrimitive)?.content != modelVal) setConfig(st, opt, JsonPrimitive(modelVal)) }
         st.effortOption?.let { opt -> if (!effortVal.isNullOrEmpty() && opt.choices.any { it.value == effortVal } && (opt.current as? JsonPrimitive)?.content != effortVal) setConfig(st, opt, JsonPrimitive(effortVal)) }
         if (!modeVal.isNullOrEmpty()) choose(modeVal, st)
         send(st, text, files = files)
-        s.draft = ""
-        // one that was still being read has not gone with it
-        s.unsent.files = s.unsent.files.filter { a -> files.none { it.id == a.id } }
-        onStarted(sid)
-    } catch (e: Exception) {
-        s.launchError = desktopErrorText(e)
-    } finally {
-        s.launching = false
+        sid
     }
 }
 
@@ -209,7 +201,6 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
     val nav = shell.navigation
     val state by model.state.collectAsState()
     val c = Leash.colors
-    val scope = rememberCoroutineScope()
     val catalog = remember(shell.prefs) { modelCatalog(shell.prefs) }
     val mapper = WorkspaceMapper(state)
     val aura = c.agentTint(s.agent)
@@ -231,7 +222,7 @@ internal fun HomeComposerCard(s: WelcomeComposerState, compact: Boolean) {
         if (!canSend) return
         shell.voice.stopIfRecording(HOME_VOICE_OWNER, skipFinalDecode = true)
         val cwd = (resolution as? WorkspaceResolution.Mapped)?.agentPath ?: return
-        scope.launch { model.launchFromHome(s, cwd, catalog) { nav.select(it) } }
+        model.launchFromHome(s, cwd, catalog)
     }
     // not the page's scope: what is still being read when it is left belongs to the message all the same
     fun chooseFiles() = shell.scope.launch {

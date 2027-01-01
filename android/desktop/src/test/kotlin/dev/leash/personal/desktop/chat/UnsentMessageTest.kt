@@ -91,10 +91,15 @@ class UnsentMessageTest {
         var refuses = false
         var prompts = 0
         var startsNothing = false
+        /** What session/new waits for. */
+        var start: suspend () -> Unit = {}
+        var starts = 0
+        val prompted = mutableListOf<String?>()
         val deleted = mutableSetOf<String>()
         override suspend fun call(method: String, params: JsonElement, timeoutMs: Long?): JsonElement {
             if (method == "session/prompt") {
                 prompts++
+                prompted += params["sessionId"].string
                 if (refuses) throw BridgeError(-32000, "agent is down")
             }
             if (method == "team/send") {
@@ -102,7 +107,11 @@ class UnsentMessageTest {
                 teamSend()
                 return JsonObject(emptyMap())
             }
-            if (startsNothing && method == "session/new") throw BridgeError(-32000, "no room")
+            if (method == "session/new") {
+                starts++
+                start()
+                if (startsNothing) throw BridgeError(-32000, "no room")
+            }
             val r = soak.call(method, params, timeoutMs)
             if (method != "session/list") return r
             return JsonObject(r.jsonObject + ("sessions" to JsonArray(r["sessions"].array.orEmpty().filter { it["sessionId"].string !in deleted })))
@@ -421,6 +430,96 @@ class UnsentMessageTest {
         assertEquals("", typed())
         assertNull(place("a.txt"))
         assertNull(shell.model.state.value.drafts["home.composer"])
+    }
+
+    /** Sends [text] from the home page; the bridge has not started the conversation until the result is completed. */
+    private suspend fun Window.startSlowly(text: String): CompletableDeferred<Unit> {
+        val started = CompletableDeferred<Unit>()
+        bridge.start = { started.await() }
+        go(null)
+        type(text)
+        focus()
+        val before = bridge.starts
+        enter()
+        until { bridge.starts == before + 1 }
+        return started
+    }
+
+    @Test
+    fun aConversationStartsAlsoWhenTheHomePageWasLeft() = inWindow {
+        val before = shell.model.state.value.sessions.map { it.id }.toSet()
+        val started = startSlowly("start this")
+        open("soak-1")
+        type("for one")
+        started.complete(Unit)
+        until { bridge.prompts > 0 }
+        frames(20)
+        assertEquals("soak-1", shell.navigation.selection)
+        assertEquals("for one", typed())
+        val new = shell.model.state.value.sessions.map { it.id }.single { it !in before }
+        assertEquals(listOf<String?>(new), bridge.prompted)
+        assertEquals(1, bridge.starts)
+        go(null)
+        assertEquals("", typed())
+        assertNull(shell.model.state.value.drafts["home.composer"])
+    }
+
+    @Test
+    fun whatIsWrittenOnTheHomePageWhileAConversationStartsIsANewMessage() = inWindow {
+        val first = startSlowly("one")
+        open("soak-1")
+        go(null)
+        assertEquals("", typed())
+        type("two")
+        first.complete(Unit)
+        until { bridge.prompts == 1 }
+        frames(20)
+        assertNull("taken away while writing", shell.navigation.selection)
+        assertEquals("two", typed())
+        // two at once, and nothing new on the page: the one that is there opens
+        val second = startSlowly("two")
+        go(DesktopNavigation.USAGE_TAG)
+        go(null)
+        assertEquals("", typed())
+        second.complete(Unit)
+        until { shell.navigation.selection != null }
+        until { bridge.prompts == 2 }
+        assertEquals(bridge.prompted.last(), shell.navigation.selection)
+        assertTrue(shell.model.state.value.drafts.isEmpty())
+    }
+
+    @Test
+    fun aStartThatFailsAfterTheHomePageWasLeftIsToldThere() = inWindow {
+        bridge.startsNothing = true
+        go(null)
+        openDialog = { listOf(text("a.txt")) }
+        chooseFiles()
+        until { shows("a.txt") }
+        val first = startSlowly("one")
+        open("soak-1")
+        first.complete(Unit)
+        frames(20)
+        assertEquals("", typed())
+        assertTrue(!shows("no room"))
+        go(null)
+        assertTrue(shows("no room"))
+        assertEquals("one", typed())
+        assertTrue(shows("a.txt"))
+        // and when something new was written there meanwhile, that stays too
+        val second = startSlowly("one")
+        open("soak-1")
+        go(null)
+        assertEquals("", typed())
+        assertNull(place("a.txt"))
+        type("two")
+        openDialog = { listOf(text("b.txt")) }
+        chooseFiles()
+        until { shows("b.txt") }
+        second.complete(Unit)
+        until { shows("no room") }
+        assertEquals("one\ntwo", typed())
+        assertEquals(listOf("a.txt", "b.txt"), inOrder("a.txt", "b.txt"))
+        assertEquals(0, bridge.prompts)
     }
 
     @Test
