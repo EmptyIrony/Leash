@@ -4,6 +4,7 @@ import dev.leash.personal.core.protocol.WorkspaceContextArgs
 import dev.leash.personal.core.protocol.WorkspaceInstructionScope
 import dev.leash.personal.core.protocol.WorkspaceInstructionSet
 import dev.leash.personal.core.protocol.WorkspaceShellKind
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.After
@@ -118,7 +119,11 @@ class DesktopLocalContextTest {
         0, ProcessBuilder(listOf("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid") + args).directory(project.toFile()).start().waitFor(),
     )
 
-    private fun state() = DesktopLocalGitState.read(project, top.resolve("home"))
+    /** With time enough for a busy computer: what is asked here is what is known, not how fast. */
+    private fun limits(folders: Int = 20_000, foldersMs: Long = 120_000) = DesktopLocalGitState.Limits(commandMs = 60_000, allMs = 300_000, folders = folders, foldersMs = foldersMs)
+
+    private fun state(root: Path = project, links: Boolean = File.separatorChar == '/', limits: DesktopLocalGitState.Limits = limits()) =
+        DesktopLocalGitState.read(root, top.resolve("home"), links, limits)
 
     @Test fun lookingRunsNothingTheRepositoryNames() {
         put("up/proj/a.txt" to "a", "up/proj/.gitattributes" to "* filter=evil diff=evil")
@@ -210,7 +215,10 @@ class DesktopLocalContextTest {
         git("commit", "-q", "-m", "first")
         put("up/proj/new/x.txt" to "")
         assertEquals("an ordinary submodule costs nothing", listOf("?? new/"), state()?.status)
-        assertEquals("too many folders to know them", emptyList<String>(), DesktopLocalGitState.read(project, top.resolve("home"), maxFolders = 1)?.status)
+        // without the new files it would read as clean
+        for ((why, limits) in listOf("too many folders to know them" to limits(folders = 1), "no time to know them" to limits(foldersMs = 0))) {
+            assertEquals(why, listOf("trunk", null, 1), state(limits = limits).let { listOf(it?.branch, it?.status, it?.commits?.size) })
+        }
 
         val away = "gitdir: //host.invalid/git"
         put("up/proj/ignored/x/.git" to away)
@@ -224,7 +232,7 @@ class DesktopLocalContextTest {
         assertEquals(emptyList<String>(), state()?.status)
         put("up/proj/deep/sub/.git" to away)
         assertNull("a submodule", state()!!.status)
-        assertNull("also with too many folders", DesktopLocalGitState.read(project, top.resolve("home"), maxFolders = 1)!!.status)
+        assertNull("also with too many folders", state(limits = limits(folders = 1))!!.status)
     }
 
     @Test fun whereJavaMisreadsLinksNoneIsTakenAmongGitsFiles() {
@@ -232,9 +240,9 @@ class DesktopLocalContextTest {
         git("init", "-q", "-b", "trunk")
         // so Java gives on Windows what is \??\unc\host.invalid\share
         assumeTrue("Windows lets only some users make links", runCatching { Files.createSymbolicLink(project.resolve(".git/refs/x"), Path.of("unc/host.invalid/share")) }.isSuccess)
-        assertNull(DesktopLocalGitState.read(project, top.resolve("home"), links = false))
+        assertNull(state(links = false))
         Files.delete(project.resolve(".git/refs/x"))
-        assertEquals("trunk", DesktopLocalGitState.read(project, top.resolve("home"), links = false)?.branch)
+        assertEquals("trunk", state(links = false)?.branch)
     }
 
     @Test fun theStateOfAWorktree() {
@@ -243,23 +251,23 @@ class DesktopLocalContextTest {
         git("add", ".")
         git("commit", "-q", "-m", "first")
         git("worktree", "add", "-q", "-b", "side", "../side")
-        val state = DesktopLocalGitState.read(top.resolve("up/side"), top.resolve("home"))!!
+        val state = state(top.resolve("up/side"))!!
         assertEquals(listOf("side", emptyList<String>(), 1), listOf(state.branch, state.status, state.commits.size))
     }
 
     @Test fun theStateOfTheRepository() {
         put("up/proj/a.txt" to "a")
         git("init", "-q", "-b", "trunk")
-        assertEquals("trunk" to emptyList<String>(), DesktopLocalGitState.read(project, top.resolve("home"))!!.let { it.branch to it.commits })
+        assertEquals("trunk" to emptyList<String>(), state()!!.let { it.branch to it.commits })
         git("add", ".")
         git("commit", "-q", "-m", "first")
         for (i in 10..54) Files.writeString(project.resolve("n$i.txt"), "")
-        val state = DesktopLocalGitState.read(project, top.resolve("home"))!!
+        val state = state()!!
         assertEquals(listOf<Any?>("trunk", 40, "?? n10.txt", 5L), listOf(state.branch, state.status?.size, state.status?.first(), state.moreStatus))
         assertTrue(state.commits.single().endsWith(" first"))
         val below = Files.createDirectories(project.resolve("deep/er"))
-        assertEquals("from the top of the repository", state, DesktopLocalGitState.read(below, top.resolve("home")))
+        assertEquals("from the top of the repository", state, state(below))
         git("checkout", "-q", "--detach")
-        assertNull(DesktopLocalGitState.read(project, top.resolve("home"))!!.branch)
+        assertNull(state()!!.branch)
     }
 }
