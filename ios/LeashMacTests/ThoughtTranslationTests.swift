@@ -73,6 +73,27 @@ final class ThoughtTranslationTests: XCTestCase {
             ThoughtTranslator.completedParagraphPrefix(of: closedFence),
             "Para one.\n\n```swift\nlet a = 1\n\nlet b = 2\n```"
         )
+        // A block inside a longer one does not end it.
+        let nested = "````text\n```powershell\n# comment\n\nWrite-Host hi\n```\n\nstill inside"
+        XCTAssertNil(ThoughtTranslator.completedParagraphPrefix(of: nested))
+        XCTAssertEqual(ThoughtTranslator.completedParagraphPrefix(of: nested + "\n````\n\nAfter"), nested + "\n````")
+        XCTAssertNil(ThoughtTranslator.completedParagraphPrefix(of: "~~~sh\necho a\n\necho b\n~~~"))
+        XCTAssertEqual(ThoughtTranslator.completedParagraphPrefix(of: "~~~sh\necho a\n\necho b\n~~~~\n\nAfter"), "~~~sh\necho a\n\necho b\n~~~~")
+        XCTAssertEqual(ThoughtTranslator.completedParagraphPrefix(of: "```inline```\n\nNext paragraph"), "```inline```")
+    }
+
+    func testCodeInsideNestedFencesIsNotTranslated() async {
+        ThoughtTranslator.shared.testTranslateSegment = { "ZH[\($0)]" }
+        let code = [
+            "````text", "```powershell", "# Checking deployment status in the script.", "```", "This line is still inside the outer fence.", "````",
+            "~~~sh", "# Another English comment inside a tilde fence.", "~~~",
+        ]
+        let source = ["Inspecting the wrapper script now."] + code + ["Finished checking the output now."]
+        let item = MessageItem(role: .thought, text: source.joined(separator: "\n"), messageId: nil)
+        ThoughtTranslator.shared.translateIfNeeded(item, live: false)
+        await waitUntil { item.translatedText != nil }
+        let expected = ["ZH[Inspecting the wrapper script now.]"] + code + ["ZH[Finished checking the output now.]"]
+        XCTAssertEqual(item.translatedText, expected.joined(separator: "\n"))
     }
 
     func testDisplayedThoughtTextPreservesTranslatedPrefixAndAppendsStreamingSuffix() {

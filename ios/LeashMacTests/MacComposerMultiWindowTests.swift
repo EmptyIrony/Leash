@@ -383,7 +383,7 @@ final class MacComposerMultiWindowTests: XCTestCase {
         ))
         _ = coordTV.performKeyEquivalent(with: cmdV)
         flush(winA)
-        XCTAssertEqual(coordComposer.images.count, 1, "⌘V in Window A must attach picture to coordinator composer")
+        XCTAssertEqual(coordStore.unsent.images.count, 1, "⌘V in Window A must attach picture to coordinator composer")
         XCTAssertTrue(reply.images.isEmpty, "Background Window B reply focus must not steal ⌘V picture paste in Window A")
 
         // Press ⌘Return in Window A -> must send coordinator composer, NOT the unfinished reply!

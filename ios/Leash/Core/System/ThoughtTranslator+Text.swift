@@ -33,7 +33,7 @@ extension ThoughtTranslator {
             return nil
         }
         let body = rawText[firstNonWS...]
-        var inFence = false
+        var fence: CodeFence?
         var lastClosedBreak: String.Index? = nil
         var idx = body.startIndex
         var sawContentBeforeBreak = false
@@ -42,13 +42,14 @@ extension ThoughtTranslator {
             let lineStart = idx
             let nl = body[idx...].firstIndex(of: "\n")
             let lineEnd = nl ?? body.endIndex
-            let trimmedLine = body[lineStart..<lineEnd].trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = body[lineStart..<lineEnd]
+            let nextFence = CodeFence.after(line, open: fence)
 
-            if trimmedLine.hasPrefix("```") {
-                inFence.toggle()
+            if nextFence != fence {
+                fence = nextFence
                 sawContentBeforeBreak = true
-            } else if trimmedLine.isEmpty {
-                if !inFence && sawContentBeforeBreak && nl != nil {
+            } else if line.allSatisfy(\.isWhitespace) {
+                if fence == nil && sawContentBeforeBreak && nl != nil {
                     lastClosedBreak = lineStart
                 }
             } else {

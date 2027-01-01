@@ -6,15 +6,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Isolated macOS composer state shared by reference with `ChatView` lifecycle closures (draft save/restore,
-/// drag-and-drop, voice toggle, "Run Shell Command" menu item) without `ChatView.body` ever observing `buffer`,
-/// `images`, `files`, or focus.
+/// voice toggle, "Run Shell Command" menu item) without `ChatView.body` ever observing `buffer` or focus. What is
+/// attached is the conversation's own (`ChatStore.unsent`).
 @Observable
 @MainActor
 final class MacComposerState {
     let buffer = ComposerTextBuffer()
-    var images: [Data] = []
-    /// Files picked in the composer; stored on the agent's host when the message goes out.
-    var files: [PendingFile] = []
 
     var draft: String {
         get { buffer.text }
@@ -32,8 +29,6 @@ final class MacComposerState {
 
     func reset(draft initialDraft: String = "") {
         buffer.setText(initialDraft, clearUndo: true)
-        images = []
-        files = []
     }
 
     func requestFocus() {
@@ -82,7 +77,7 @@ struct MacChatDock: View {
     var isShell: Bool { summary.isShell }
     var isBtw: Bool { model.asksSideQuestions(store.agent) && summary.isBtwPrefix }
     var sideQuestionsFull: Bool { store.sideQuestions.count >= AppModel.maxSideQuestions }
-    var hasDraft: Bool { summary.hasText || !composer.images.isEmpty || !composer.files.isEmpty }
+    var hasDraft: Bool { summary.hasText || !store.unsent.isEmpty }
 
     var canSend: Bool {
         if isBtw { return composerEnabled && summary.hasBtwQuestion && !sideQuestionsFull }
@@ -107,7 +102,7 @@ struct MacChatDock: View {
 
     var activePromptSuggestion: String? {
         guard composerEnabled, !store.running, !trayVisible,
-              summary.isEmpty, !composer.hasMarkedText, composer.images.isEmpty, composer.files.isEmpty, store.queued.isEmpty,
+              summary.isEmpty, !composer.hasMarkedText, store.unsent.isEmpty, store.queued.isEmpty,
               let s = store.promptSuggestions.first, !s.isEmpty else { return nil }
         return s
     }
@@ -234,11 +229,11 @@ struct MacChatDock: View {
                 composer.draft = merged
                 model.setDraft(merged, for: store.sessionId)
             }
-            composer.images.insert(contentsOf: back.images, at: 0)
-            composer.files.insert(contentsOf: back.files, at: 0)
+            store.unsent.images.insert(contentsOf: back.images, at: 0)
+            store.unsent.files.insert(contentsOf: back.files, at: 0)
         }
         .haptic(.impact(weight: .light), trigger: sendTick)
-        .haptic(.selection, trigger: composer.images.count + composer.files.count) { old, new in new > old }
+        .haptic(.selection, trigger: store.unsent.tally, when: UnsentAttachments.Tally.grew)
     }
 
     var macComposerShape: RoundedRectangle {
@@ -309,7 +304,7 @@ struct MacChatDock: View {
         }
     }
 
-    var macHasAttachments: Bool { (!composer.images.isEmpty || !composer.files.isEmpty) && !isShell && !isBtw }
+    var macHasAttachments: Bool { !store.unsent.isEmpty && !isShell && !isBtw }
 
     @ViewBuilder var macComposerBanners: some View {
         if store.composerError != nil || isShell || isBtw || pickedCommand != nil || macHasAttachments {
@@ -326,13 +321,13 @@ struct MacChatDock: View {
 
     var macAttachmentStrip: some View {
         MacAttachmentFlow {
-            ForEach(Array(composer.images.enumerated()), id: \.offset) { i, d in
+            ForEach(Array(store.unsent.images.enumerated()), id: \.offset) { i, d in
                 if let ui = PlatformImage(data: d) {
                     Image(platformImage: ui).resizable().scaledToFill().frame(width: 48, height: 48)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.macSunkenBorder, lineWidth: 1))
                         .overlay(alignment: .topTrailing) {
-                            Button { composer.images.remove(at: i) } label: {
+                            Button { store.unsent.images.remove(at: i) } label: {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white, Color.black.opacity(0.6))
                             }
                             .buttonStyle(.plain)
@@ -341,9 +336,9 @@ struct MacChatDock: View {
                         }
                 }
             }
-            ForEach(composer.files) { f in
+            ForEach(store.unsent.files) { f in
                 ComposerFileChip(file: f, uploading: false) {
-                    composer.files.removeAll { $0.id == f.id }
+                    store.unsent.files.removeAll { $0.id == f.id }
                     store.composerError = nil
                 }
             }

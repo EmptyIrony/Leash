@@ -27,20 +27,17 @@ struct IOSDraftImage: Identifiable, Equatable {
 }
 
 /// Isolated composer state shared via reference with `ChatView` closures (lifecycle draft save/restore, "Run Shell
-/// Command" menu item) without `ChatView.body` ever observing `draft`, `images`, or `files`.
+/// Command" menu item) without `ChatView.body` ever observing `draft`. What is attached is the conversation's own
+/// (`ChatStore.unsent`).
 @Observable
 @MainActor
 final class IOSComposerState {
     var draft: String = ""
-    var images: [IOSDraftImage] = []
-    var files: [PendingFile] = []
     /// Bumped by external menu actions (e.g. "Run Shell Command") to focus the composer field.
     var focusTick = 0
 
     func reset(draft initialDraft: String = "") {
         draft = initialDraft
-        images = []
-        files = []
     }
 }
 
@@ -97,7 +94,7 @@ struct IOSChatDock: View {
     var shellCommand: String { String(composer.draft.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var hasDraft: Bool {
-        summary.hasText || !composer.images.isEmpty || !composer.files.isEmpty
+        summary.hasText || !store.unsent.isEmpty
     }
 
     var canSend: Bool {
@@ -249,7 +246,7 @@ struct IOSChatDock: View {
         }
         .haptic(.impact(weight: .light), trigger: sendTick)
         .haptic(.impact(flexibility: .rigid, intensity: 0.9), trigger: stopTick)
-        .haptic(.selection, trigger: composer.images.count + composer.files.count) { old, new in new > old }
+        .haptic(.selection, trigger: store.unsent.tally, when: UnsentAttachments.Tally.grew)
         .onChange(of: store.running) { _, _ in store.forgetRemovedQueued() }
         .onChange(of: store.turnStartedAt) { _, _ in store.forgetRemovedQueued() }
         .onChange(of: store.removedQueued) { _, r in
@@ -267,13 +264,13 @@ struct IOSChatDock: View {
                 composer.draft = composer.draft.isEmpty ? back.text : back.text + "\n" + composer.draft
                 model.setDraft(composer.draft, for: store.sessionId)   // its only copy now
             }
-            composer.files.insert(contentsOf: back.files, at: 0)
+            store.unsent.files.insert(contentsOf: back.files, at: 0)
             guard !back.images.isEmpty else { return }
             Task {
                 let built = await IOSEfficiencyExecutor.run {
                     back.images.map { IOSDraftImage.fromPreparedJPEG($0) }
                 }
-                composer.images.insert(contentsOf: built, at: 0)
+                store.unsent.images.insert(contentsOf: built, at: 0)
             }
         }
         .alert("需要 Google AI Studio API Key", isPresented: $showVoiceKeyAlert) {

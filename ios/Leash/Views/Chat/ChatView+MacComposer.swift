@@ -21,10 +21,10 @@ extension ChatView {
                     let ext = url.pathExtension.lowercased()
                     let isImg = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "gif"].contains(ext)
                     if isImg, imageInput, let data = try? Data(contentsOf: url), let jpeg = ImageTools.jpeg(data) {
-                        withAnimation(Motion.quick) { macComposer.images.append(jpeg) }
+                        withAnimation(Motion.quick) { store.unsent.images.append(jpeg) }
                     } else {
                         let loaded = PendingFile.load(.success([url]), agent: store.agent, model: model)
-                        withAnimation(Motion.quick) { macComposer.files += loaded.files }
+                        withAnimation(Motion.quick) { store.unsent.files += loaded.files }
                         if let msg = loaded.errorMessage { store.composerError = msg; Haptics.error() }
                     }
                 }
@@ -78,8 +78,9 @@ extension ChatView {
                         var t = Transaction()
                         t.disablesAnimations = true
                         withTransaction(t) {
-                            model.send(store, text: s.prompt, images: macComposer.images, files: macComposer.files, steer: false)
+                            model.send(store, text: s.prompt, images: store.unsent.images, files: store.unsent.files, steer: false)
                             macComposer.reset()
+                            store.unsent.clear()
                             pinned = true
                         }
                         scrollToBottom(animated: true)
