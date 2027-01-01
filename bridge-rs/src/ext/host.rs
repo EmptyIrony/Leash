@@ -342,7 +342,7 @@ impl ExtensionsApi for ExtensionHost {
             .filter(|e| e.hub_id == hub_id && e.session_id.as_deref() == Some(session_id) && e.ext.name() == name)
             .map(|e| (e.seq, e.wire_name.as_str()))
             .collect();
-        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.sort_by_key(|b| std::cmp::Reverse(b.0));
         let mut out = Vec::with_capacity(found.len());
         for (_, w) in found {
             if !out.iter().any(|x: &String| x == w) { out.push(w.to_string()); }

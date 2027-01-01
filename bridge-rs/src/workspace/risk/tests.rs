@@ -175,6 +175,10 @@ fn ordinary_developer_commands_do_not_false_alarm() {
         "[[ -f Cargo.toml ]] && echo ok",
         "curl -s http://localhost:8787/api -H \"Accept: application/json\"",
         "gh pr list --state open && gh run view 18 --log-failed",
+        "rm -rf dist",
+        "rm -rf web/dist .next .nuxt .turbo .pytest_cache",
+        "git check-ignore -v .env",
+        "git check-ignore -- .env certs/a.pem",
     ]);
     runs(Shell::PowerShell, &[
         r".\gradlew.bat testDebugUnitTest :app:assembleDebug :desktop:classes",
@@ -183,18 +187,27 @@ fn ordinary_developer_commands_do_not_false_alarm() {
         r#"cargo test --lib 2>&1 | Select-String -Pattern "test result|FAILED""#,
         r#"git log -n 5 --pretty=format:"%h %s" | ForEach-Object { Write-Output $_ }"#,
         r#"if (Test-Path .\build) { Remove-Item -Recurse -Force .\build }; .\gradlew.bat :desktop:test"#,
+        r"Remove-Item -Recurse -Force .\dist, .\.next, .\.nuxt, .\.turbo, .\.pytest_cache",
     ]);
     runs(Shell::Cmd, &[
         r#"git log --format="%H %s" -n 5"#,
         r#"findstr /s /n "RiskKind" src\*.rs"#,
         "cargo test --workspace && echo OK",
+        "rd /s /q dist",
     ]);
-    // Security regressions: fixes for xargs and search patterns must still fail closed on real risks.
-    asks(Shell::Posix, Delete, &["find . -print0 | xargs -0 rm", "find . | xargs -I {} rm {}"]);
+    // Security regressions: fixes for xargs, build outputs, and search/check-ignore must still fail closed on real risks.
+    asks(Shell::Posix, Delete, &[
+        "find . -print0 | xargs -0 rm", "find . | xargs -I {} rm {}",
+        "rm -rf src/dist", "rm -rf ../dist", "rm -rf /tmp/dist", "rm -rf dist/../src",
+        "rm -rf ../.next", "rm -rf src/.pytest_cache",
+    ]);
     asks(Shell::Posix, Git, &["find . | xargs -I {} git push {}"]);
     asks(Shell::Posix, Unclear, &["find . -print0 | xargs -0 $CMD foo", "find . | xargs $CMD"]);
     asks(Shell::Posix, Credentials, &[
         "grep foo .env", "grep -f .env foo", "rg -n foo ~/.ssh", "git grep foo .env",
         "git commit -m \"$GITHUB_TOKEN\"", "rg --glob '.env' foo src/",
+        "git check-ignore \"$GITHUB_TOKEN\"", "git check-ignore --stdin < .env", "git -C ~/.ssh check-ignore .env",
     ]);
+    // PowerShell -Headers remains gated as Credentials by design.
+    asks(Shell::PowerShell, Credentials, &[r#"Invoke-RestMethod https://example.com -Headers @{ Accept = 'application/json' }"#]);
 }

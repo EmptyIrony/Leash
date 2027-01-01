@@ -140,7 +140,12 @@ fn plain(w: &Word) -> bool {
 /// What a build makes again. A source folder of that name is not.
 fn build_output(w: &Word) -> bool {
     let p = slashed(&w.text);
-    plain(w) && !p.split('/').any(|c| c == "src") && p.split('/').any(|c| matches!(c, "build" | "target" | ".gradle" | "node_modules" | "__pycache__"))
+    plain(w)
+        && !p.split('/').any(|c| c == "src")
+        && p.split('/').any(|c| matches!(
+            c,
+            "build" | "target" | ".gradle" | "node_modules" | "__pycache__" | "dist" | ".next" | ".nuxt" | ".turbo" | ".pytest_cache"
+        ))
 }
 
 fn secret_name(n: &str) -> bool {
@@ -966,6 +971,9 @@ fn text_arg_indices(name: &str, args: &[Word]) -> Vec<usize> {
                         if matches!(a.text.as_str(), "--grep" | "-S" | "-G") && j + 1 < rest.len() { skip.push(i + 1 + j + 1); }
                         else if a.text.starts_with("--grep=") { skip.push(i + 1 + j); }
                     }
+                }
+                "check-ignore" => {
+                    for j in 0..rest.len() { skip.push(i + 1 + j); }
                 }
                 _ => {}
             }

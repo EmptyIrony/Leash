@@ -2774,4 +2774,138 @@ fn agy_multi_session_wire_names_tool_call_id_tying_and_unrecognized_auto_log() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn agy_reload_overlap_wire_name_serves_wire_cards_and_gate_agree() {
+    use crate::ext::{ExtensionHost, HostOptions};
+    use crate::protocol::{SessionWorkspaceRef, WorkspaceAnnounceFrame, WorkspacePeerPlatform};
+    use crate::workspace::{WorkspaceExtension, WorkspacePeers};
+
+    let tmp = std::env::temp_dir().join(format!("leash-hub-agy-reload-{}", crate::crypto::random_hex(4)));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let home = tmp.to_string_lossy().into_owned();
+    let peers = WorkspacePeers::new(Some(&home));
+    let peer_client = Phone::new(92);
+    peers.announce(&peer_client.client, WorkspaceAnnounceFrame {
+        peer_id: "win-1".into(), name: "WinPC".into(), platform: WorkspacePeerPlatform::Windows,
+        home: r"C:\Users\me".into(), enabled: true, roots: vec![], skills: vec![],
+        abilities: Some(vec![crate::protocol::WorkspaceAbility::Tools]),
+        mcp_servers: vec![],
+    });
+    let host = ExtensionHost::new(HostOptions {
+        extensions: vec![Arc::new(WorkspaceExtension::with_peers(None, None, peers.clone()))],
+        state_dir: None, version: "test".into(), log: Arc::new(|_| {}),
+        relay_command: vec![node(), format!("{}/tests/fixtures/mcp-relay.mjs", env!("CARGO_MANIFEST_DIR"))],
+    });
+    let mut env = platform::process_env();
+    env.insert("MOCK_MODES".into(), "1".into());
+    let h = Hub::new(HubOptions {
+        id: "agy".into(), label: "Antigravity".into(),
+        agent_command: node(), agent_args: vec![format!("{}/tests/fixtures/mock-agent.mjs", env!("CARGO_MANIFEST_DIR"))],
+        agent_env: env, log: Arc::new(|_| {}), home: home.clone(),
+        locks: Locks::Off, idle_close_ms: 0,
+        prompt_via: Some("antigravity".into()),
+        extensions: Some(host.clone() as Arc<dyn ExtensionsApi>),
+        workspace_peers: Some(peers.clone()), ..Default::default()
+    });
+    h.start_agent();
+    assert_eq!(h.agent_state(), "ready");
+    let p = Phone::new(1);
+    h.add_client(&p.client);
+
+    let ws_ref = SessionWorkspaceRef {
+        peer_id: "win-1".into(), peer_name: Some("WinPC".into()),
+        root: r"D:\Proj".into(), mcp_servers: None, skills: None,
+    };
+    let sid = h.handle_call(Some(&p.client), "session/new", obj! {
+        "cwd" => r"D:\Proj", "workspace" => protocol::to_value(&ws_ref),
+    }).unwrap().get("sessionId").to_js_string();
+    h.handle_call(None, "session/set_mode", obj! { "sessionId" => sid.as_str(), "modeId" => "auto" }).unwrap();
+
+    let ws_srv = crate::workspace::WORKSPACE_SERVER;
+    let w_old = host.wire_name("agy", &sid, ws_srv).expect("initial wire name");
+    assert_eq!(host.wire_names("agy", &sid, ws_srv), vec![w_old.clone()]);
+
+    // Simulate reload overlap: `declarations` opens a fresh suffixed server for the same session before `retire` removes the old one.
+    let decl = host.declarations(obj! {
+        "hubId" => "agy", "agentId" => "agy", "sessionId" => sid.as_str(),
+        "cwd" => home.as_str(), "transport" => "stdio", "uniqueNames" => true,
+    }).unwrap();
+    let w_new = decl.get("mcpServers").idx(0).get("name").to_js_string();
+    assert_ne!(w_new, w_old, "reload must mint a fresh wire name");
+
+    // During overlap: `wire_name` deterministically picks the newest (`w_new`), `wire_names` lists newest-first,
+    // and `serves_wire` agrees with `wire_names` for both `w_new` and `w_old` (and rejects any other name).
+    assert_eq!(host.wire_name("agy", &sid, ws_srv).as_deref(), Some(w_new.as_str()));
+    assert_eq!(host.wire_names("agy", &sid, ws_srv), vec![w_new.clone(), w_old.clone()]);
+    assert!(host.serves_wire("agy", &sid, ws_srv, &w_new));
+    assert!(host.serves_wire("agy", &sid, ws_srv, &w_old));
+    assert!(!host.serves_wire("agy", &sid, ws_srv, ws_srv));
+    assert!(!host.serves_wire("agy", &sid, ws_srv, "leash_workspace_deadbeef"));
+
+    let mut seen = p.ops("request").len();
+    let send_pair = |tc_id: &str, rpc_id: u64, wire: &str| {
+        let wrap = obj! {
+            "ServerName" => wire, "ToolName" => "Edit",
+            "Arguments" => obj! { "file_path" => "a.rs", "old_string" => "a", "new_string" => "b" },
+        };
+        h.on_agent_notification("session/update", obj! {
+            "sessionId" => sid.as_str(),
+            "update" => obj! {
+                "sessionUpdate" => "tool_call", "toolCallId" => tc_id,
+                "name" => "call_mcp_tool", "title" => "MCP Tool Edit", "kind" => "execute", "status" => "in_progress",
+                "args" => wrap.clone(), "rawInput" => wrap.clone(),
+            },
+        });
+        h.on_agent_request(Value::from(rpc_id), "session/request_permission", obj! {
+            "sessionId" => sid.as_str(),
+            "toolCall" => obj! {
+                "sessionUpdate" => "tool_call", "toolCallId" => tc_id,
+                "name" => "call_mcp_tool", "title" => "MCP Tool Edit", "kind" => "execute", "status" => "pending",
+                "args" => wrap.clone(), "rawInput" => wrap,
+            },
+            "options" => arr![
+                obj! { "optionId" => "allow", "name" => "Allow", "kind" => "allow_once" },
+                obj! { "optionId" => "deny", "name" => "Deny", "kind" => "reject_once" },
+            ],
+            "_meta" => obj! { "antigravity" => obj! { "autoReview" => obj! { "decision" => "escalated", "mode" => "auto", "trigger" => obj! { "type" => "default_fallback" } } } },
+        });
+    };
+
+    // During overlap, both `w_old` and `w_new` produce ordinary cards AND pass the Auto gate with 0 cards.
+    for (idx, wire) in [w_old.as_str(), w_new.as_str()].iter().enumerate() {
+        let tc_id = format!("overlap_{}", idx);
+        send_pair(&tc_id, 4000 + idx as u64, wire);
+        let upd = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some(tc_id.as_str()));
+        assert_eq!(upd.at(&["update", "title"]).as_str(), Some("Edit a.rs"), "card must recognize active wire {}", wire);
+        assert_eq!(upd.at(&["update", "content"]).idx(0).get("type").as_str(), Some("diff"));
+    }
+    assert_eq!(p.ops("request").len(), seen, "both active wire names during reload overlap must agree with serves_wire and raise 0 cards");
+
+    // Now finish reload by retiring the old server: only `w_new` remains active.
+    host.retire("agy", &sid, decl.get("ids"));
+    assert_eq!(host.wire_name("agy", &sid, ws_srv).as_deref(), Some(w_new.as_str()));
+    assert_eq!(host.wire_names("agy", &sid, ws_srv), vec![w_new.clone()]);
+    assert!(host.serves_wire("agy", &sid, ws_srv, &w_new));
+    assert!(!host.serves_wire("agy", &sid, ws_srv, &w_old));
+
+    // After retire: `w_new` still produces ordinary cards and 0 cards in Auto.
+    send_pair("after_new", 4010, &w_new);
+    let upd_new = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("after_new"));
+    assert_eq!(upd_new.at(&["update", "title"]).as_str(), Some("Edit a.rs"));
+    assert_eq!(p.ops("request").len(), seen, "new wire name after retire must raise 0 cards");
+
+    // After retire: retired `w_old` is rejected by BOTH cards (stays raw MCP) AND the gate (keeps its card).
+    send_pair("after_old", 4011, &w_old);
+    let upd_old = p.wait_op("update", |m| m.at(&["update", "toolCallId"]).as_str() == Some("after_old"));
+    assert_eq!(upd_old.at(&["update", "name"]).as_str(), Some("call_mcp_tool"), "retired wire name must not be rewritten");
+    assert_eq!(upd_old.at(&["update", "title"]).as_str(), Some("MCP Tool Edit"));
+    let req_old = wait_new_request(&p, &mut seen);
+    assert_eq!(req_old.at(&["params", "toolCall", "title"]).as_str(), Some("MCP Tool Edit"), "retired wire name must keep its card");
+    h.reply(Some(&p.client), req_old.get("key").str_or_empty(), obj! { "outcome" => obj! { "outcome" => "selected", "optionId" => "deny" } }, Value::Null).unwrap();
+
+    h.stop();
+    host.close();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 
