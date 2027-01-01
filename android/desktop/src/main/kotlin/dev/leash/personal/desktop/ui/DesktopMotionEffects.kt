@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,18 +72,18 @@ fun LiveEqualizer(tint: Color = Leash.colors.running, height: Dp = 12.dp, modifi
     val transition = rememberInfiniteTransition()
     Row(modifier.height(height), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
         for ((min, max, timing) in bars) {
+            // read only while drawing: the bars move all the time a conversation works
             val scale = if (reduced) {
-                0.65f
+                null
             } else {
-                val v by transition.animateFloat(
+                transition.animateFloat(
                     min, max,
                     infiniteRepeatable(tween(timing.first, easing = FastOutSlowInEasing), RepeatMode.Reverse, StartOffset(timing.second)),
                 )
-                v
             }
             Box(
                 Modifier.width(2.2.dp).fillMaxHeight()
-                    .graphicsLayer { scaleY = scale; transformOrigin = TransformOrigin(0.5f, 1f) }
+                    .graphicsLayer { scaleY = scale?.value ?: 0.65f; transformOrigin = TransformOrigin(0.5f, 1f) }
                     .clip(CircleShape).background(tint),
             )
         }
@@ -100,10 +99,10 @@ fun AuroraBeam(primary: Color, secondary: Color, modifier: Modifier = Modifier, 
         if (reduced) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(primary, secondary))).graphicsLayer { alpha = 0.75f })
         } else {
-            val phase by rememberInfiniteTransition().animateFloat(-0.55f, 1.15f, infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing)))
+            val phase = rememberInfiniteTransition().animateFloat(-0.55f, 1.15f, infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing)))
             val w = maxOf(maxWidth * 0.48f, 120.dp)
             Box(
-                Modifier.width(w).fillMaxHeight().offset(x = maxWidth * phase)
+                Modifier.width(w).fillMaxHeight().graphicsLayer { translationX = maxWidth.toPx() * phase.value }
                     .background(Brush.horizontalGradient(listOf(Color.Transparent, primary.copy(alpha = 0.85f), secondary, primary.copy(alpha = 0.85f), Color.Transparent))),
             )
         }
@@ -117,13 +116,16 @@ fun AgentOrb(agent: String, size: Dp = 48.dp, pulsing: Boolean = false, modifier
     val primary = c.agentTint(agent)
     val reduced = LocalReduceMotion.current
     val breathe = if (pulsing && !reduced) {
-        val v by rememberInfiniteTransition().animateFloat(0.98f, 1.05f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse))
-        v
+        rememberInfiniteTransition().animateFloat(0.98f, 1.05f, infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse))
     } else {
-        0.98f
+        null
     }
     Box(modifier.size(size * 1.45f), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize().graphicsLayer { scaleX = breathe; scaleY = breathe }) {
+        Canvas(Modifier.fillMaxSize().graphicsLayer {
+            val s = breathe?.value ?: 0.98f
+            scaleX = s
+            scaleY = s
+        }) {
             val r = size.toPx() * 0.78f
             drawCircle(Brush.radialGradient(listOf(primary.copy(alpha = if (pulsing) 0.22f else 0.12f), Color.Transparent), center, r), r)
         }

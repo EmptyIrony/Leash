@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,15 +112,13 @@ fun ThoughtRow(
     val dimForTranslation = translating && item.translatedText == null
 
     val pulseAlpha = if ((live || translating) && !reduced) {
-        val transition = rememberInfiniteTransition(label = "thoughtPulse")
-        val a by transition.animateFloat(
+        rememberInfiniteTransition(label = "thoughtPulse").animateFloat(
             initialValue = 0.55f,
             targetValue = 1.0f,
             animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
             label = "thoughtAlpha",
         )
-        a
-    } else 1f
+    } else null
 
     val displayed = item.displayedThoughtText(translate = shouldTranslate)
     val shown = remember(displayed, live) { if (live) MarkdownStreamSanitizer.sanitizeInline(displayed) else displayed }
@@ -139,8 +139,11 @@ fun ThoughtRow(
                 Icon(
                     LeashIcons.think,
                     contentDescription = null,
-                    tint = if (live || translating) c.accent.copy(alpha = pulseAlpha) else c.thoughtInk.copy(alpha = 0.72f),
-                    modifier = Modifier.size(15.dp),
+                    tint = if (live || translating) c.accent else c.thoughtInk.copy(alpha = 0.72f),
+                    modifier = Modifier.size(15.dp).graphicsLayer {
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                        alpha = pulseAlpha?.value ?: 1f
+                    },
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
