@@ -59,7 +59,8 @@ fun DesktopToolbarItems(
     val host = LocalToolbarHost.current
     val spec = remember(title, subtitle, center, actions) { ToolbarSpec(title, subtitle, center, actions) }
     SideEffect { host.spec = spec }
-    DisposableEffect(host) { onDispose { if (host.spec === spec) host.spec = null } }
+    // also by [spec]: a page whose title has changed would leave the later one behind
+    DisposableEffect(host, spec) { onDispose { if (host.spec === spec) host.spec = null } }
 }
 
 /**
