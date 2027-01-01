@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import dev.leash.personal.desktop.app.titleBarControl
 import dev.leash.personal.ui.design.ContinuousShape
 import dev.leash.personal.ui.design.Leash
 import dev.leash.personal.ui.design.LocalReduceMotion
@@ -64,15 +65,7 @@ import java.awt.Cursor
 @Composable
 fun DeskTooltip(text: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     TooltipArea(
-        tooltip = {
-            val shape = ContinuousShape(6.dp)
-            Text(
-                text,
-                style = DeskType.of(11.5f),
-                color = Leash.colors.textPrimary,
-                modifier = Modifier.background(Leash.colors.panel, shape).border(1.dp, Leash.colors.hairline, shape).padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-        },
+        tooltip = { DeskTooltipLabel(text) },
         modifier = modifier,
         delayMillis = 600,
         tooltipPlacement = TooltipPlacement.CursorPoint(offset = DpOffset(0.dp, 16.dp)),
@@ -80,11 +73,22 @@ fun DeskTooltip(text: String, modifier: Modifier = Modifier, content: @Composabl
     )
 }
 
+@Composable
+fun DeskTooltipLabel(text: String) {
+    val shape = ContinuousShape(6.dp)
+    Text(
+        text,
+        style = DeskType.of(11.5f),
+        color = Leash.colors.textPrimary,
+        modifier = Modifier.background(Leash.colors.panel, shape).border(1.dp, Leash.colors.hairline, shape).padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
+
 /** A flat toolbar glyph (28 dp) with a hover fill and its tooltip. */
 @Composable
 fun ToolbarIconButton(icon: ImageVector, help: String, enabled: Boolean = true, tint: Color = Leash.colors.textSecondary, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    DeskTooltip(help) {
+    DeskTooltip(help, Modifier.titleBarControl()) {
         Box(
             Modifier.size(28.dp)
                 .alpha(if (enabled) 1f else 0.35f)

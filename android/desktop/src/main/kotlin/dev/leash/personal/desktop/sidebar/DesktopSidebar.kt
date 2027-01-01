@@ -60,6 +60,7 @@ import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.ShellCommand
 import dev.leash.personal.desktop.app.TOOLBAR_HEIGHT
 import dev.leash.personal.desktop.app.run
+import dev.leash.personal.desktop.app.titleBarArea
 import dev.leash.personal.desktop.projects.ProjectTintBadge
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.empty_filter
@@ -180,7 +181,7 @@ internal fun DesktopSidebar(shell: DesktopShell, state: AppState, board: TeamBoa
 
     Column(Modifier.fillMaxSize()) {
         // the sidebar's part of the toolbar
-        Row(Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).titleBarArea().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             ToolbarIconButton(Icons.AutoMirrored.Outlined.ViewSidebar, stringResource(Res.string.shell_toggle_sidebar_help)) { shell.run(ShellCommand.ToggleSidebar) }
             Spacer(Modifier.weight(1f))
             ToolbarIconButton(Icons.AutoMirrored.Rounded.ManageSearch, stringResource(Res.string.sidebar_quick_jump_help), onClick = onOpenSwitcher)

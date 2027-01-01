@@ -1,8 +1,11 @@
 package dev.leash.personal.desktop.app
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.tooling.ComposeToolingApi
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -15,9 +18,11 @@ import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.win32.StdCallLibrary
-import java.awt.Window
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
+import javax.swing.Timer
 
 /** Leash's mark (the Mac app icon's sizes): the title bar, the taskbar, Alt+Tab and the tray pick the size they draw. */
 object AppIcon {
@@ -30,12 +35,22 @@ object AppIcon {
 }
 
 /**
- * Gives a window Leash's icon and paints its native title bar (DWM, Windows 11) in [caption] with [text], dark or light
- * with the theme, so the frame runs into the window's own surface instead of the system grey. The frame stays native:
- * snap layouts, resize edges, the shadow. Windows 10 only takes the dark/light choice; other systems keep their frame.
+ * Gives a window Leash's icon and takes its caption off ([NativeTitleBar], Windows 11), so the content draws the top row with
+ * the window's buttons ([bar], [WindowButtons]). The frame stays native: snap layouts, resize edges, the shadow.
+ *
+ * Where the caption stays, it is painted in [caption] with [text] (DWM), dark or light with the theme, so it runs into the
+ * window's own surface instead of the system grey. Windows 10 only takes the dark/light choice; other systems keep their frame.
  */
 @Composable
-fun WindowChrome(window: Window, caption: Color, text: Color, dark: Boolean) {
+fun WindowChrome(window: ComposeWindow, bar: TitleBar, caption: Color, text: Color, dark: Boolean) {
+    DisposableEffect(window, bar) {
+        val native = NativeTitleBar.install(window, bar)
+        val popups = PopupWatch(window, bar)
+        onDispose {
+            popups.close()
+            native?.close()
+        }
+    }
     LaunchedEffect(window) { window.iconImages = AppIcon.images }
     LaunchedEffect(window, caption, text, dark) {
         if (!Platform.isWindows()) return@LaunchedEffect
@@ -47,6 +62,41 @@ fun WindowChrome(window: Window, caption: Color, text: Color, dark: Boolean) {
         dwm.set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, if (dark) 1 else 0)
         dwm.set(hwnd, DWMWA_CAPTION_COLOR, colorRef(caption))
         dwm.set(hwnd, DWMWA_TEXT_COLOR, colorRef(text))
+    }
+}
+
+/**
+ * Tells [bar] while a menu or another popup is open in [window]. They open and close after a click, a key or a move of the
+ * pointer, so this looks then, and goes on looking while one is open.
+ */
+@OptIn(ComposeToolingApi::class)
+private class PopupWatch(private val window: ComposeWindow, private val bar: TitleBar) : MouseAdapter(), AutoCloseable {
+    private val timer = Timer(POPUP_LOOK_MS) { look() }
+
+    init {
+        window.addMouseListener(this)
+        window.addMouseMotionListener(this)
+    }
+
+    // every popup is a layer of its own beside the window's content
+    private fun look() {
+        bar.contentTakesClicks = window.semanticsOwners.size > 1
+        if (bar.contentTakesClicks) timer.start() else timer.stop()
+    }
+
+    override fun mouseMoved(e: MouseEvent) = look()
+    override fun mousePressed(e: MouseEvent) = look()
+    override fun mouseReleased(e: MouseEvent) = timer.start()
+    override fun mouseExited(e: MouseEvent) = timer.start()
+
+    override fun close() {
+        timer.stop()
+        window.removeMouseListener(this)
+        window.removeMouseMotionListener(this)
+    }
+
+    private companion object {
+        const val POPUP_LOOK_MS = 50
     }
 }
 

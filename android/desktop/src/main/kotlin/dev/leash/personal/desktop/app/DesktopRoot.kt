@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,8 @@ fun DesktopRoot(shell: DesktopShell) {
     val density = LocalDensity.current
     val scope = shell.scope
     var showIgnition by remember { mutableStateOf(false) }
+    val titleBar = LocalTitleBar.current
+    SideEffect { titleBar?.onDragAreaPressed = { nav.showQuickSwitcher = false } }
 
     CompositionLocalProvider(
         LocalDesktopShell provides shell,
@@ -153,6 +156,8 @@ fun DesktopRoot(shell: DesktopShell) {
                 DesktopQuickSwitcher(onClose = { nav.showQuickSwitcher = false }, onOpenQuota = { nav.showQuota = true })
             }
             DesktopToastOverlay()
+            // over the sheets' scrim: they belong to the window, not to what is under a sheet
+            if (titleBar != null) WindowButtons(titleBar, Modifier.align(Alignment.TopEnd))
             if (showIgnition) {
                 androidx.compose.runtime.key(nav.ignitionReplayTick) {
                     DesktopIgnitionOverlay(agents = state.agents, onFinish = { showIgnition = false })
@@ -211,7 +216,9 @@ private fun Detail(shell: DesktopShell) {
 @Composable
 private fun DetailToolbar(shell: DesktopShell) {
     val nav = shell.navigation
-    DesktopToolbarRow(shell.toolbar.spec, Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 10.dp)) {
+    // the page's actions keep a little distance from the window's buttons
+    val end = LocalTitleBar.current.buttonsWidth.let { if (it > 0.dp) it + 6.dp else 10.dp }
+    DesktopToolbarRow(shell.toolbar.spec, Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).titleBarArea().padding(start = 10.dp, end = end)) {
         if (shell.sidebarHidden) {
             ToolbarIconButton(Icons.AutoMirrored.Outlined.ViewSidebar, stringResource(Res.string.shell_toggle_sidebar_help)) { shell.run(ShellCommand.ToggleSidebar) }
         }
