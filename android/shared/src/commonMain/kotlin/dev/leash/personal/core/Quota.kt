@@ -32,11 +32,11 @@ fun QuotaInfo.poolForModel(value: String?): QuotaPool? {
 }
 
 /**
- * The limiting (pool, bucket) for a model on a given agent. Claude: the general pool plus any model-scoped pool
- * (e.g. Fable); Antigravity: the pool the model draws from.
+ * The limiting (pool, bucket) for a model on a given agent. Claude and Codex: the general pools plus any model-scoped
+ * pool matching the chosen model (e.g. Fable); Antigravity: the pool the model draws from.
  */
 fun QuotaInfo.limiting(value: String?, agent: String): Pair<QuotaPool, QuotaBucket>? {
-    val candidates: List<QuotaPool> = if (agent == "claude") {
+    val candidates: List<QuotaPool> = if (agent == "claude" || agent == "codex") {
         val v = (value ?: "").lowercase()
         pools.filter { p -> p.model.let { it == null || v.contains(it.lowercase()) } }
     } else listOfNotNull(poolForModel(value))

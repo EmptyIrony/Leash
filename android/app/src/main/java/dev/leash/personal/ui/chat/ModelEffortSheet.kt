@@ -385,7 +385,7 @@ private fun ModelListPanel(
             Box(Modifier.padding(top = 8.dp))
         }
         groups.forEach { (p, choices) ->
-            val limit = quota?.limiting(if (agent == "claude") option.current.string else QuotaFormat.poolHint(p.name.lowercase()), agent)
+            val limit = quota?.limiting(if (agent == "claude" || agent == "codex") option.current.string else QuotaFormat.poolHint(p.name.lowercase()), agent)
             SectionHeader(
                 providerName(p), leading = { ProviderIcon(p, 16.dp) },
                 trailing = limit?.second?.let { b ->
