@@ -294,7 +294,7 @@ export const scenarios = [
     name: 'a task through the app on this computer',
     on: 'darwin',
     agents: ['alpha', 'beta'],
-    each: (id, repo) => id === 'beta' ? { container: true, helper: [process.execPath, repo + '/bridge/remote/helper.mjs'] } : {},
+    each: (id, repo) => id === 'beta' ? { container: true, env: { MOCK_MCP_ACP: '1' }, helper: [process.execPath, repo + '/bridge/remote/helper.mjs'] } : {},
     tail: 600,
     steps: [
       ['create', async c => {
@@ -303,6 +303,7 @@ export const scenarios = [
         c.vars.pid = r.result.project.id;
         const b = await board(c, p => p.coordinator.sessionId && !p.coordinator.running && p.coordinator.step);
         c.vars.sid = b.coordinator.sessionId;
+        await c.call('bridge/attach', { sessionId: c.vars.sid });
       }],
       ['nobody is here', async c => {
         await prompt(c, 'ext: project spawn_task {"title":"Too soon","prompt":"mock: say x","agent":"beta"}');
@@ -321,8 +322,8 @@ export const scenarios = [
         await asked;
         const p = await board(c, p => p.tasks[0]?.status === 'readyForReview');
         must(!p.workspace && p.tasks[0].agent === 'beta', 'the project is as it was');
-        const s = (await c.call('session/list', {})).result.sessions.find(s => s.sessionId === p.tasks[0].sessionId && s._leash?.workspace);
-        must(s?._leash.workspace.peerId === 'mac-1' && s._leash.workspace.root === c.home, 'its conversation works through the app');
+        const s = (await c.call('session/list', {})).result.sessions.find(s => s.sessionId === p.tasks[0].sessionId && s.workspace);
+        must(s?.workspace.peerId === 'mac-1' && s.workspace.root === c.home, 'its conversation works through the app');
       }],
     ],
   },
