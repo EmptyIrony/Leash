@@ -146,6 +146,8 @@ pub trait QuotaApi: Send + Sync {
     fn latest(&self) -> Value;
     fn refresh(&self, max_age_ms: u64) -> Result<Value, String>;
     fn set_on_update(&self, f: Box<dyn Fn(Value) + Send + Sync>);
+    /// Cancel any in-flight poll and stop its child process when the bridge/hub shuts down.
+    fn stop(&self) {}
 }
 
 /// Every exit of an agent's quota reading (pushes, bridge/quota, hello/state, bridge/usage) goes through
@@ -158,6 +160,7 @@ impl AgentQuota {
     pub fn refresh(&self, max_age_ms: u64) -> Result<Option<QuotaInfo>, String> {
         self.inner.refresh(max_age_ms).map(|q| crate::usage::budget::live_quota(&self.agent, &q))
     }
+    pub fn stop(&self) { self.inner.stop(); }
 }
 
 pub enum Locks { Default, Off, With(LocksFn) }

@@ -238,4 +238,66 @@ final class QuotaForecastTests: XCTestCase {
         XCTAssertEqual(built.summary.weeklyCapUsd, 150, accuracy: 1e-6)
         XCTAssertEqual(built.summary.weeklyRemainingUsd, 75, accuracy: 1e-6)
     }
+
+    func testLimitingForCodexClaudeAndAgy() throws {
+        // Codex: general pool + optional model-scoped pool; tightest wins, even for gpt-* models.
+        let codexQuota = QuotaInfo(
+            planTier: "Pro",
+            pools: [
+                QuotaPool(id: "codex", label: "Codex", model: nil, buckets: [
+                    QuotaBucket(id: "codex-weekly", window: "weekly", remainingFraction: 0.94, resetMs: 1_799_376_274_000, baselineCapUsd: 100),
+                ], countsInSummary: true),
+                QuotaPool(id: "codex_spark", label: "GPT-5.3-Codex-Spark", model: "gpt-5.3-codex-spark", buckets: [
+                    QuotaBucket(id: "codex_spark-5h", window: "5h", remainingFraction: 0.25, resetMs: nil, baselineCapUsd: 15),
+                ], countsInSummary: false),
+            ],
+            fetchedAt: 1_800_000_000_000
+        )
+        let gptLimit = try XCTUnwrap(codexQuota.limiting(forModel: "gpt-5.4", agent: "codex"))
+        XCTAssertEqual(gptLimit.pool.id, "codex")
+        XCTAssertEqual(gptLimit.bucket.window, "weekly")
+        XCTAssertEqual(try XCTUnwrap(gptLimit.bucket.fraction), 0.94, accuracy: 1e-6)
+
+        let sparkLimit = try XCTUnwrap(codexQuota.limiting(forModel: "gpt-5.3-codex-spark", agent: "codex"))
+        XCTAssertEqual(sparkLimit.pool.id, "codex_spark")
+        XCTAssertEqual(sparkLimit.bucket.window, "5h")
+        XCTAssertEqual(try XCTUnwrap(sparkLimit.bucket.fraction), 0.25, accuracy: 1e-6)
+
+        // Claude: unchanged general + model-scoped matching.
+        let claudeQuota = QuotaInfo(
+            planTier: nil,
+            pools: [
+                QuotaPool(id: "claude", label: "Claude", model: nil, buckets: [
+                    QuotaBucket(id: "c-5h", window: "5h", remainingFraction: 0.80, resetMs: nil, baselineCapUsd: 20),
+                ], countsInSummary: true),
+                QuotaPool(id: "claude-fable", label: "Claude · Fable", model: "Fable", buckets: [
+                    QuotaBucket(id: "c-fable-wk", window: "weekly", remainingFraction: 0.30, resetMs: nil, baselineCapUsd: 150),
+                ], countsInSummary: false),
+            ],
+            fetchedAt: 1_800_000_000_000
+        )
+        XCTAssertEqual(claudeQuota.limiting(forModel: "claude-opus", agent: "claude")?.pool.id, "claude")
+        XCTAssertEqual(claudeQuota.limiting(forModel: "claude-fable-5", agent: "claude")?.pool.id, "claude-fable")
+
+        // Antigravity (agy): unchanged 3p / argon / gemini routing.
+        let agyQuota = QuotaInfo(
+            planTier: "Ultra",
+            pools: [
+                QuotaPool(id: "gemini", label: "Gemini", model: nil, buckets: [
+                    QuotaBucket(id: "g-5h", window: "5h", remainingFraction: 0.70, resetMs: nil, baselineCapUsd: 20),
+                ], countsInSummary: true),
+                QuotaPool(id: "3p", label: "Claude & GPT", model: nil, buckets: [
+                    QuotaBucket(id: "3p-5h", window: "5h", remainingFraction: 0.50, resetMs: nil, baselineCapUsd: 15),
+                ], countsInSummary: true),
+                QuotaPool(id: "gemini-argon", label: "Argon", model: nil, buckets: [
+                    QuotaBucket(id: "a-wk", window: "weekly", remainingFraction: 0.40, resetMs: nil, baselineCapUsd: 140),
+                ], countsInSummary: true),
+            ],
+            fetchedAt: 1_800_000_000_000
+        )
+        XCTAssertEqual(agyQuota.limiting(forModel: "gpt-5.4", agent: "agy")?.pool.id, "3p")
+        XCTAssertEqual(agyQuota.limiting(forModel: "claude-sonnet", agent: "agy")?.pool.id, "3p")
+        XCTAssertEqual(agyQuota.limiting(forModel: "gemini-argon-pro", agent: "agy")?.pool.id, "gemini-argon")
+        XCTAssertEqual(agyQuota.limiting(forModel: "gemini-pro", agent: "agy")?.pool.id, "gemini")
+    }
 }

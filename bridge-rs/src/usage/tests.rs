@@ -706,6 +706,77 @@ fn quota_budget_iso_parsing_and_pool_matching() {
     assert!(model_belongs_to_pool("claude", "claude", None, "claude-opus-5-5"));
     assert!(model_belongs_to_pool("claude", "claude-fable", Some("Fable"), "claude-fable-1"));
     assert!(!model_belongs_to_pool("claude", "claude-fable", Some("Fable"), "claude-opus-5-5"));
+
+    // Codex general vs model-scoped pool
+    assert!(model_belongs_to_pool("codex", "codex", None, "gpt-5.4"));
+    assert!(model_belongs_to_pool("codex", "codex_spark", Some("gpt-5.3-codex-spark"), "gpt-5.3-codex-spark"));
+    assert!(!model_belongs_to_pool("codex", "codex_spark", Some("gpt-5.3-codex-spark"), "gpt-5.4"));
+
+    // Codex model-scoped sub-pool does not double-count in summary when general "codex" has a forecast window
+    use crate::protocol::{QuotaBucket, QuotaPool};
+    let codex_pools = vec![
+        QuotaPool {
+            id: "codex".into(),
+            label: "Codex".into(),
+            model: None,
+            counts_in_summary: true,
+            buckets: vec![QuotaBucket { id: "codex-weekly".into(), window: "weekly".into(), remaining_fraction: Some(0.94), reset_ms: Some(1_799_376_274_000), baseline_cap_usd: Some(100.0) }],
+        },
+        QuotaPool {
+            id: "codex_spark".into(),
+            label: "GPT-5.3-Codex-Spark".into(),
+            model: Some("gpt-5.3-codex-spark".into()),
+            counts_in_summary: true,
+            buckets: vec![QuotaBucket { id: "codex_spark-5h".into(), window: "5h".into(), remaining_fraction: Some(0.5), reset_ms: None, baseline_cap_usd: Some(15.0) }],
+        },
+    ];
+    assert!(super::budget::counts_in_summary("codex", "codex", &codex_pools));
+    assert!(!super::budget::counts_in_summary("codex", "codex_spark", &codex_pools));
+}
+
+#[test]
+fn codex_live_weekly_only_quota_uses_matching_key_and_no_extra_5h_window() {
+    let store = UsageStore::memory();
+    let now_ms = super::budget::parse_iso_ms("2026-12-15T12:00:00Z").unwrap();
+    let inside_wk = super::budget::parse_iso_ms("2026-12-14T10:30:00Z").unwrap();
+    store.record(UsageRecord {
+        ts: inside_wk,
+        agent: "codex".into(),
+        session_id: "c1".into(),
+        cwd: None,
+        kind: "turn".into(),
+        models: vec![ModelUsageEntry {
+            model: "gpt-5.4".into(),
+            tokens: TokenBreakdown { input_tokens: 1000, output_tokens: 500, total_tokens: 1500, ..Default::default() },
+        }],
+        reported_cost_usd: Some(10.0),
+        session_cost_usd: None,
+        duration_ms: None,
+    });
+    let feed = obj! {
+        "planTier" => "Pro",
+        "pools" => arr![obj! {
+            "id" => "codex",
+            "label" => "Codex",
+            "buckets" => arr![obj! {
+                "id" => "codex-weekly",
+                "window" => "weekly",
+                "remainingFraction" => 0.90,
+                "resetMs" => now_ms + 3 * 86_400_000,
+            }],
+        }],
+        "fetchedAt" => now_ms,
+    };
+    let live = super::budget::live_quota("codex", &feed).unwrap();
+    let report = store.query_with_quotas(
+        &obj! { "period" => "7d" },
+        &[super::budget::AgentQuotaInput { id: "codex".into(), label: "Codex".into(), quota: Some(live) }],
+    );
+    let windows = report.get("quotaWindows").items();
+    assert_eq!(windows.len(), 1, "weekly-only live Codex quota must not emit a duplicate or phantom 5h window");
+    assert_eq!(windows[0].get("key").str_or_empty(), "codex:codex:weekly");
+    assert_eq!(windows[0].get("hasLiveQuota").as_bool(), Some(true));
+    assert_eq!(windows[0].get("baselineCapUsd").as_f64(), Some(100.0));
 }
 
 #[test]
