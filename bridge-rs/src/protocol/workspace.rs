@@ -143,6 +143,29 @@ pub enum WorkspaceRequestKind {
     /// Read what an agent sees of a project beside it (a `WorkspaceContextArgs`, answered with `WorkspaceContext`). Asked
     /// only of a peer that announced `projectContext`.
     ProjectContext,
+    /// Show that the app runs on the bridge's own computer, as the same user (a `WorkspaceSameComputerArgs`, answered with
+    /// `WorkspaceSameComputerResult`; no `root`). Asked only of a peer that announced `sameComputer`.
+    SameComputer,
+}
+
+/// The payload of a `sameComputer` request. The bridge has written a word into the file `id` of a folder both sides know
+/// by themselves: `dev.leash.same-computer` in the user's own temporary folder on the computer's disk (macOS:
+/// DARWIN_USER_TEMP_DIR). No path is sent, and the app opens nothing else.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSameComputerArgs {
+    /// 32 lowercase hex digits; the app refuses anything else.
+    pub id: String,
+}
+
+/// What a `sameComputer` request is answered with. The bridge compares it with what it wrote.
+#[typeshare]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSameComputerResult {
+    /// The file's content, when it is 64 lowercase hex digits and nothing more (an error otherwise).
+    pub word: String,
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a

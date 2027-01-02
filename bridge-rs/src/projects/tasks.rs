@@ -22,7 +22,7 @@ impl Say {
     }
 }
 
-pub struct NewTask { pub title: String, pub brief: String, pub agent: String, pub cwd: String, pub id: String, pub tree: Option<(Tree, ProjectWorktree)> }
+pub struct NewTask { pub title: String, pub brief: String, pub agent: String, pub cwd: String, pub id: String, pub tree: Option<(Tree, ProjectWorktree)>, pub workspace: Option<SessionWorkspaceRef> }
 
 fn text_block(text: String) -> Value { obj! { "type" => "text", "text" => text } }
 
@@ -48,7 +48,7 @@ impl Projects {
                 running: false, step: String::new(), summary: None, isolation: if worktree.is_some() { ProjectIsolation::Worktree } else { ProjectIsolation::Shared },
                 worktree, handoff: None, outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: now, updated_at: now,
             },
-            entries: vec![], brief: n.brief.clone(), cwd: n.cwd, briefed: false, since: now, tree, paths: vec![], summed_up: false, marked: false,
+            entries: vec![], brief: n.brief.clone(), cwd: n.cwd, workspace: n.workspace, briefed: false, since: now, tree, paths: vec![], summed_up: false, marked: false,
             follow: Follow::default(), follow_turn: Default::default(), live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
         };
         t.entry(ProjectEntryKind::Brief, |e| { e.agent = Some(n.agent); e.text = Some(clip_str(&n.brief, MAX_TEXT)); });
@@ -67,8 +67,8 @@ impl Projects {
         t.marked = false;
         t.stand(ProjectTaskStatus::Working, None);
         t.task.updated_at = rt::now_ms();
-        let (agent, cwd) = (t.task.agent.clone(), t.cwd.clone());
-        let workspace = p.workspace_for(&cwd);
+        let (agent, cwd, own) = (t.task.agent.clone(), t.cwd.clone(), t.workspace.clone());
+        let workspace = own.map(|ws| SessionWorkspaceRef { root: cwd.clone(), ..ws }).or_else(|| p.workspace_for(&cwd));
         self.changed(st);
         let (me, pid, tid) = (self.clone(), pid.to_string(), tid.to_string());
         rt::spawn("project-task", move || {

@@ -34,8 +34,12 @@
 //                                 branch; a merge that cannot be is taken back whole
 //   helper.mjs worktree-remove <root> <path> <branch> <base> <baseHead> [force]
 //                                 remove a worktree and its branch; refused while work would be lost, unless forced
+//   helper.mjs host-word <port>   in a container: the word the bridge offers for a moment at this port of the container's
+//                                 host; {word: null} without one. The bridge tells by it that this is a container on its
+//                                 own computer
 //   helper.mjs update <harness>   run native CLI update (`agy update`, `claude update`, `codex update`) on this host
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -1169,7 +1173,7 @@ async function git(cwd, args, { timeout = 20_000 } = {}) {
   }
 }
 const gitOk = (cwd, args) => git(cwd, args).then(() => true, () => false);
-const isDirty = async cwd => (await git(cwd, ['status', '--porcelain'], { timeout: WORKTREE_GIT_TIMEOUT_MS })) !== '';
+const isDirty = async cwd => (await git(cwd, ['--no-optional-locks', 'status', '--porcelain'], { timeout: WORKTREE_GIT_TIMEOUT_MS })) !== '';
 
 async function worktreeCreate(cwd, project, task, branch) {
   for (const id of [project, task]) if (!/^[\w-]+$/.test(id || '')) throw refused('bad id');
@@ -1386,6 +1390,26 @@ async function updateHarness(harness) {
   };
 }
 
+/** 64 hex digits at most from a port of the computer this container runs on; no other answer is passed on. */
+async function hostWord(port) {
+  const n = Number(port);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) fail(-32602, 'bad port');
+  for (const host of ['host.docker.internal', 'host.containers.internal']) {
+    const text = await new Promise(resolve => {
+      let got = '';
+      const s = net.connect({ host, port: n });
+      const end = () => { clearTimeout(timer); s.destroy(); resolve(got); };
+      const timer = setTimeout(end, 3000);
+      s.setEncoding('latin1');
+      s.on('data', d => { got += d; if (got.length > 64) end(); });
+      s.on('end', end);
+      s.on('error', end);
+    });
+    if (/^[0-9a-f]{64}$/.test(text)) return { word: text };
+  }
+  return { word: null };
+}
+
 try {
   if (cmd === 'browse') out(await browse(arg));
   else if (cmd === 'read') out(await read(arg, arg2, argv[3], argv[4]));
@@ -1404,6 +1428,7 @@ try {
   else if (cmd === 'worktree-status') out(await worktreeStatus(arg, arg2, argv[3]));
   else if (cmd === 'worktree-merge') out(await worktreeMerge(arg, arg2, argv[3]));
   else if (cmd === 'worktree-remove') out(await worktreeRemove(arg, arg2, argv[3], argv[4], argv[5], argv[6]));
+  else if (cmd === 'host-word') out(await hostWord(arg));
   else if (cmd === 'update') out(await updateHarness(arg));
   else fail(-32601, 'unknown helper command ' + cmd);
 } catch (e) { fail(typeof e.code === 'number' ? e.code : -32603, e.message, e.problem ?? fsProblem(e)); }

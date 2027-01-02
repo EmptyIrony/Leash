@@ -19,6 +19,8 @@ pub enum WorkspaceAbility {
     BackgroundCommands,
     /// Answers `WorkspaceRequestKind::ProjectContext`.
     ProjectContext,
+    /// Answers `WorkspaceRequestKind::SameComputer`. An app without it is never taken to be on the bridge's computer.
+    SameComputer,
 }
 
 /// The tool a [`WorkspaceToolPayload`] asks for.

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 // The scenarios run.mjs plays against both bridges. A step is [name, async ctx => {...}]: ctx.call(method, params)
@@ -20,6 +21,15 @@ async function board(c, f, ms = 15000) {
   const last = () => c.p.inbox.findLast(m => m.op === 'projects')?.board.projects.find(p => p.id === c.vars.pid);
   await c.p.until(() => { const p = last(); return p && f(p); }, ms).catch(() => { throw new Error('no such board; the last: ' + JSON.stringify(last())); });
   return last();
+}
+
+/** Answers the next request to this client as a desktop app does; answer(payload, root): the result. */
+async function asApp(c, kind, answer) {
+  c.vars.answered ??= new Set();
+  const m = await c.p.until(m => m.op === 'workspace_request' && !c.vars.answered.has(m.id), 15000);
+  c.vars.answered.add(m.id);
+  must(m.kind === kind, 'asked ' + kind + ', not ' + m.kind);
+  c.p.send({ op: 'workspace_response', id: m.id, ok: true, payload: JSON.stringify(answer(JSON.parse(m.payload), m.root)) });
 }
 
 export const scenarios = [
@@ -275,6 +285,45 @@ export const scenarios = [
         must(r.result.board.archived.length === 1 && !r.result.board.projects.length, 'archived');
         await c.call('projects/restore', { projectId: c.vars.pid });
         must((await c.call('projects/list')).result.board.projects.length === 1, 'back');
+      }],
+    ],
+  },
+  {
+    // beta does not see this computer's files; the app that shows it is here opens the project's folder to it.
+    // Only a macOS bridge has a folder that proves it (workspace/own.rs).
+    name: 'a task through the app on this computer',
+    on: 'darwin',
+    agents: ['alpha', 'beta'],
+    each: (id, repo) => id === 'beta' ? { container: true, env: { MOCK_MCP_ACP: '1' }, helper: [process.execPath, repo + '/bridge/remote/helper.mjs'] } : {},
+    tail: 600,
+    steps: [
+      ['create', async c => {
+        for (let i = 0; i < 9; i++) await c.call('session/new', { cwd: c.home, agent: 'alpha' });
+        const r = await c.call('projects/create', { name: 'Game', agent: 'alpha', cwd: c.home, goal: 'hello' });
+        c.vars.pid = r.result.project.id;
+        const b = await board(c, p => p.coordinator.sessionId && !p.coordinator.running && p.coordinator.step);
+        c.vars.sid = b.coordinator.sessionId;
+        await c.call('bridge/attach', { sessionId: c.vars.sid });
+      }],
+      ['nobody is here', async c => {
+        await prompt(c, 'ext: project spawn_task {"title":"Too soon","prompt":"mock: say x","agent":"beta"}');
+        must(JSON.stringify(c.p.inbox).includes('Enable Local Workspace'), 'the coordinator is told what the user has to do');
+        must((await board(c, () => true)).tasks.length === 0, 'no task');
+      }],
+      ['the app shows that it is here', async c => {
+        const mac = { op: 'workspace_announce', enabled: true, peerId: 'mac-1', name: 'Mac', platform: 'macos', home: c.home, roots: [c.home], mcpServers: [], skills: [], abilities: ['tools', 'sameComputer'] };
+        c.p.send(mac);
+        const dir = execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim() + '/dev.leash.same-computer/';
+        await asApp(c, 'sameComputer', (q, root) => { must(/^[0-9a-f]{32}$/.test(q.id) && !root, 'a name, no path'); return { word: fs.readFileSync(dir + q.id, 'utf8') }; });
+      }],
+      ['the task is bound', async c => {
+        const asked = prompt(c, 'ext: project spawn_task {"title":"Far","prompt":"mock: say far","agent":"beta"}');
+        await asApp(c, 'browse', (_, root) => { must(root === c.home, 'the project\'s folder'); return {}; });
+        await asked;
+        const p = await board(c, p => p.tasks[0]?.status === 'readyForReview');
+        must(!p.workspace && p.tasks[0].agent === 'beta', 'the project is as it was');
+        const s = (await c.call('session/list', {})).result.sessions.find(s => s.sessionId === p.tasks[0].sessionId && s.workspace);
+        must(s?.workspace.peerId === 'mac-1' && s.workspace.root === c.home, 'its conversation works through the app');
       }],
     ],
   },

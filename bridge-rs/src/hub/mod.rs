@@ -26,6 +26,7 @@ mod log;
 mod subagents;
 mod inbound;
 mod locks;
+mod nearby;
 mod promptcache;
 mod sent;
 mod sessions;
@@ -146,6 +147,8 @@ pub trait QuotaApi: Send + Sync {
     fn latest(&self) -> Value;
     fn refresh(&self, max_age_ms: u64) -> Result<Value, String>;
     fn set_on_update(&self, f: Box<dyn Fn(Value) + Send + Sync>);
+    /// Cancel any in-flight poll and stop its child process when the bridge/hub shuts down.
+    fn stop(&self) {}
 }
 
 /// Every exit of an agent's quota reading (pushes, bridge/quota, hello/state, bridge/usage) goes through
@@ -158,6 +161,7 @@ impl AgentQuota {
     pub fn refresh(&self, max_age_ms: u64) -> Result<Option<QuotaInfo>, String> {
         self.inner.refresh(max_age_ms).map(|q| crate::usage::budget::live_quota(&self.agent, &q))
     }
+    pub fn stop(&self) { self.inner.stop(); }
 }
 
 pub enum Locks { Default, Off, With(LocksFn) }
@@ -198,6 +202,8 @@ pub struct HubOptions {
     pub orchestrator: Option<bool>,
     pub on_orchestrator_change: Option<OrchestratorChangeFn>,
     pub remote: Option<bool>,
+    /// whether a remote agent runs in a container on this computer (config.json); None: found out when it matters (nearby.rs)
+    pub container: Option<bool>,
     pub phone: Option<PhoneFactory>,
     pub usage: Option<crate::usage::UsageStore>,
     /// How long the agent's prompt cache is kept (the hint above the composer).
@@ -222,7 +228,7 @@ impl Default for HubOptions {
             agent_cwd: home.clone(), agent_env: platform::process_env(), log: Arc::new(|s| println!("{}", s)), max_events: 10000,
             home, session_meta: None, helper: None, max_listed: 0, list_per_cwd: false, idle_close_ms: 20 * 60 * 1000,
             locks: Locks::Default, locks_max_age_ms: 3000, lock_sweep_ms: 15000, subagent_status: None, subagent_poll_ms: 2500, synth_subagent_grace_ms: 4000, turbo: None, btw: None, cleanup_fork: None, unavailable: None,
-            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, phone: None, usage: None,
+            recheck: None, state_dir: None, extensions: None, prompt_via: None, default_mode: None, orchestrator: None, on_orchestrator_change: None, remote: None, container: None, phone: None, usage: None,
             prompt_cache: Default::default(), update_agent: None,
             local_helper: vec!["bun".into(), "helper.mjs".into()],
             workspace_session_meta: None,
@@ -309,6 +315,9 @@ pub struct Core {
     pub btw_opt: Option<bool>,
     pub cleanup_fork: Option<CleanupForkFn>,
     pub remote: bool,
+    container: Option<bool>,
+    /// what nearby.rs found out about the agent with this pid
+    container_seen: Mutex<Option<(Option<u32>, bool)>>,
     pub prompt_via: Option<String>,
     pub state_dir: Option<String>,
     pub recheck: Option<RecheckFn>,
@@ -548,7 +557,7 @@ impl Hub {
                 helper: o.helper, local_helper: o.local_helper, max_listed: o.max_listed, list_per_cwd: o.list_per_cwd, idle_close_ms,
                 locks_max_age_ms: o.locks_max_age_ms, lock_reuse_ms, default_mode: o.default_mode, on_orchestrator_change: o.on_orchestrator_change,
                 turbo: o.turbo.unwrap_or(!has_helper), btw_opt: o.btw, cleanup_fork: o.cleanup_fork,
-                remote: o.remote.unwrap_or(has_helper), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
+                remote: o.remote.unwrap_or(has_helper), container: o.container, container_seen: Mutex::new(None), prompt_via: o.prompt_via, state_dir, recheck: o.recheck, locks_fn,
                 subagent_status: o.subagent_status, synth_subagent_grace_ms: o.synth_subagent_grace_ms,
                 extensions: o.extensions.filter(|e| e.size() > 0), phone, usage: o.usage, cache_policy: o.prompt_cache, update_agent: o.update_agent, quota: Mutex::new(None), clients, log_fn,
                 st: Mutex::new(State {

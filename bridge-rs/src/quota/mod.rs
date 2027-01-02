@@ -1,5 +1,6 @@
 //! Agent quota, read only when the phone asks (bridge/quota); nothing runs on a timer.
 //!  * QuotaPoller: Antigravity through the agy CLI's own statusLine hook (statusline.rs).
+//!  * CodexQuotaPoller: Codex through one-shot `codex app-server --stdio` `account/rateLimits/read` (codex.rs).
 //!  * FnQuotaPoller: a function that returns it normalized (the Claude host helper's "quota" command).
 
 use crate::hub::{LogFn, QuotaApi};
@@ -8,11 +9,13 @@ use crate::protocol::{QuotaBucket, QuotaInfo, QuotaPool};
 use crate::rt::{self, Deferred};
 use std::sync::{Arc, Mutex};
 
+mod codex;
 mod statusline;
 mod tail;
 #[cfg(test)]
 mod tests;
 
+pub use codex::{normalize_codex_rate_limits, resolve_codex_bin, CodexQuotaPoller};
 pub use statusline::{sink_main, QuotaPoller, SpawnFn, SpawnReq, Spawned};
 pub use tail::tui_tail;
 

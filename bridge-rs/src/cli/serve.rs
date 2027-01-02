@@ -9,7 +9,7 @@ use crate::hub::{Hub, HubEvent, HubOptions, Locks, QuotaApi, BRIDGE_VERSION};
 use crate::json::Value;
 use crate::net::{no_fetch, FetchFn};
 use crate::platform::{self, Env, Platform};
-use crate::quota::{FnQuotaPoller, QuotaPoller};
+use crate::quota::{resolve_codex_bin, CodexQuotaPoller, FnQuotaPoller, QuotaPoller};
 use crate::router::{Router, RouterOptions};
 use crate::rt;
 use crate::server::Server;
@@ -223,16 +223,10 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             let env = agent_env.clone();
             let plat = d.platform();
             let find = d.find.clone();
-            let bundled = platform::join(plat, &[&d.home, ".leash", "codex-acp", "node_modules", ".bin", "codex"]);
+            let home_dir = d.home.clone();
             Some(Arc::new(move || {
                 crate::hub::update::run_local_cli_update(
-                    &|| {
-                        env.get("CODEX_PATH")
-                            .filter(|s| !s.is_empty())
-                            .and_then(|s| (find)(s))
-                            .or_else(|| (find)("codex"))
-                            .or_else(|| (find)(&bundled))
-                    },
+                    &|| resolve_codex_bin(&env, &home_dir, plat, find.as_ref()),
                     &env,
                     plat,
                 )
@@ -248,6 +242,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
         else if a.get("kind").str_or_empty() == "claude-local" || named("claude") { CachePolicy::Reported }
         else { CachePolicy::Off }
     };
+    let codex_quota_env = agent_env.clone();
     let hub = Hub::new(HubOptions {
         id: p.id.clone(), label: p.label.clone(), agent_command: command.clone(), agent_args: args,
         agent_cwd: a.get("cwd").as_str().filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(platform::home_dir), agent_env,
@@ -272,7 +267,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             Some(obj! { "command" => found, "args" => plan.args, "env" => env_json(&run_env(&m)) })
         })),
         state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode, orchestrator, on_orchestrator_change,
-        remote: Some(is_remote), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), prompt_cache, update_agent, local_helper,
+        remote: Some(is_remote), container: a.get("container").as_bool(), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), prompt_cache, update_agent, local_helper,
         ..Default::default()
     });
     *hub_cell.lock().unwrap() = Some(hub.downgrade());
@@ -293,10 +288,28 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
                 h.run_helper(&["quota".to_string()], 60_000, None, None).map_err(|e| e.message)
             }), log_fn()));
         }
+        "codex" if should_attach_codex_quota(a, quota_on, is_remote, helper.is_some()) => {
+            let env = codex_quota_env;
+            let plat = d.platform();
+            let find = d.find.clone();
+            let home_dir = d.home.clone();
+            let resolve_env = env.clone();
+            let resolve = Arc::new(move || resolve_codex_bin(&resolve_env, &home_dir, plat, find.as_ref()));
+            hub.attach_quota(Arc::new(CodexQuotaPoller::new(resolve, env, plat, log_fn())) as Arc<dyn QuotaApi>);
+        }
         _ => {}
     }
     let _ = &s.fetch;
     hub
+}
+
+/// Only a local `codex-local` entry (never a remote command or another agent kind) may poll this machine's Codex account.
+pub(crate) fn should_attach_codex_quota(def: &Value, quota_on: bool, is_remote: bool, has_helper: bool) -> bool {
+    quota_on
+        && !is_remote
+        && !has_helper
+        && def.get("kind").str_or_empty() == "codex-local"
+        && def.get("quota").str_or_empty() == "codex"
 }
 
 /// Ctrl+C / SIGINT, SIGTERM (Unix), and Windows console control events: stop the main loop and shut down cleanly.
@@ -362,6 +375,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     // names both a URL and a token. A `tunnel://` URL additionally starts the reverse tunnel listener (only when
     // `workspace.tunnel.listen` is configured) and routes requests over it instead of the HTTP fetch.
     let workspace_peers = crate::workspace::WorkspacePeers::new(Some(&dir));
+    if let Some(folder) = crate::workspace::own::private_folder() { workspace_peers.keep_words_in(folder); }
     let ws_setting = crate::workspace::workspace_setting(&cfg, &platform::process_env());
     let mut workspace_run: Option<crate::workspace::WorkspaceConfig> = None;
     let mut static_ws_client: Option<Arc<crate::workspace::RemoteWorkspaceClient>> = None;
@@ -600,5 +614,23 @@ mod tests {
             assert!(!env.contains_key(k), "an agent subprocess must not inherit {}", k);
         }
         assert!(!env.keys().any(|k| k.starts_with("LEASH_WORKSPACE")));
+    }
+
+    #[test]
+    fn codex_quota_attaches_only_for_enabled_local_codex_entries() {
+        let local_default = obj! { "id" => "codex", "kind" => "codex-local", "quota" => "codex" };
+        assert!(should_attach_codex_quota(&local_default, true, false, false));
+        // Global quota.enabled = false turns it off.
+        assert!(!should_attach_codex_quota(&local_default, false, false, false));
+        // Explicit off in agent config wins.
+        let explicit_bool_off = obj! { "id" => "codex", "kind" => "codex-local", "quota" => false };
+        assert!(!should_attach_codex_quota(&explicit_bool_off, true, false, false));
+        let explicit_str_off = obj! { "id" => "codex", "kind" => "codex-local", "quota" => "off" };
+        assert!(!should_attach_codex_quota(&explicit_str_off, true, false, false));
+        // Remote Codex or another kind never reads this Mac's account.
+        assert!(!should_attach_codex_quota(&local_default, true, true, true));
+        assert!(!should_attach_codex_quota(&local_default, true, false, true));
+        let other_kind = obj! { "id" => "codex", "command" => "ssh", "quota" => "codex" };
+        assert!(!should_attach_codex_quota(&other_kind, true, false, false));
     }
 }

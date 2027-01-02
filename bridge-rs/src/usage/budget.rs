@@ -242,13 +242,13 @@ pub fn is_forecast_window(window: &str) -> bool {
     matches!(window, "5h" | "weekly" | "daily" | "monthly")
 }
 
-/// Whether a pool's windows count towards the cross-harness runway summary: Claude's model-scoped
-/// sub-pools (e.g. Fable) are already inside the general "claude" pool, so they are left out when it is forecast.
+/// Whether a pool's windows count towards the cross-harness runway summary: Claude's and Codex's model-scoped
+/// sub-pools (e.g. Fable) are already inside the general pool, so they are left out when it is forecast.
 pub fn counts_in_summary(agent: &str, pool_id: &str, pools: &[QuotaPool]) -> bool {
-    if agent != "claude" || pool_id == "claude" {
+    if (agent != "claude" && agent != "codex") || pool_id == agent {
         return true;
     }
-    !pools.iter().any(|p| p.id == "claude" && p.buckets.iter().any(|b| is_forecast_window(&b.window)))
+    !pools.iter().any(|p| p.id == agent && p.buckets.iter().any(|b| is_forecast_window(&b.window)))
 }
 
 /// The live quota reading as the apps get it: each forecast-window bucket carries its `baselineCapUsd`
@@ -294,7 +294,7 @@ pub fn model_belongs_to_pool(agent: &str, pool_id: &str, pool_model: Option<&str
                 true
             }
         }
-        "claude" => {
+        "claude" | "codex" => {
             if let Some(pm) = pool_model.filter(|s| !s.is_empty()) {
                 m.contains(&pm.to_lowercase())
             } else {

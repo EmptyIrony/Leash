@@ -55,10 +55,10 @@ extension QuotaInfo {
     }
 
     /// The limiting (pool, bucket) for a model on a given agent.
-    /// Claude: the general pool plus any model-scoped pool (e.g. Fable); Antigravity: the pool the model draws from.
+    /// Claude & Codex: the general pool plus any model-scoped pool (e.g. Fable); Antigravity: the pool the model draws from.
     func limiting(forModel value: String?, agent: String) -> (pool: QuotaPool, bucket: QuotaBucket)? {
         var candidates: [QuotaPool]
-        if agent == "claude" {
+        if agent == "claude" || agent == "codex" {
             let v = (value ?? "").lowercased()
             candidates = pools.filter { $0.model == nil || v.contains(($0.model ?? "").lowercased()) }
         } else {

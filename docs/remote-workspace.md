@@ -319,7 +319,15 @@ A harness reports a workspace call as a call of an MCP server ("leash_workspace:
 
 ### What a computer can do
 
-A desktop app announces `abilities` (`WorkspaceAbility`) with its folders. The bridge asks only for what was announced. `tools` stands for the tools above, `backgroundCommands` and `projectContext` for the sections after it. An app or a CLI from before this answers no tool call: the agent is told at once to have Leash updated on that computer. The Windows app and the Mac app announce all three.
+A desktop app announces `abilities` (`WorkspaceAbility`) with its folders. The bridge asks only for what was announced. `tools` stands for the tools above, `backgroundCommands` and `projectContext` for the sections after it. An app or a CLI from before this answers no tool call: the agent is told at once to have Leash updated on that computer. The Windows app and the Mac app announce all three. The Mac app also announces `sameComputer` (next section); a client without it is simply never taken to be on the bridge's computer.
+
+### A project here, an agent in a container here
+
+A project in a folder of the bridge's own computer can give a task to an agent that does not see that computer's files, such as Claude Code in a container. Nobody has to name a folder: the bridge binds that one task to the Leash app on the same computer, with the project's folder (`projects/own.rs`). The project and its other tasks stay as they are. The order is: a folder that was named, a folder remembered for that agent, then this. Folder permissions, approval cards and the risk gate are those of every conversation bound to a computer; no MCP servers or Skills come with it, as nobody chose any.
+
+- **That the app is on this computer** (`workspace/own.rs`, `MacSameComputer.swift`): the bridge writes a random word into a file in the user's own temporary folder (`DARWIN_USER_TEMP_DIR`, mode 0700), and the app says what is in it. Both ask their own system for the folder; only the file's random name and the word go over the wire. The proof belongs to the connection. Once work was bound this way, a connection under the same peer id that has not shown it gets none of it (`ownOnly` in `workspace-sessions.json`). Name, platform and address count for nothing. It does not protect against another program of the same user on this computer, nor against a client with the bridge's token that relays the word through a second bridge the app is connected to. Only a bridge on macOS can ask.
+- **That the agent is in a container here** and not on another machine (`hub/nearby.rs`): its helper fetches a random word from a port the bridge opens on 127.0.0.1 for a moment, by way of `host.docker.internal` or `host.containers.internal`. Anything else counts as another machine, where everything is as before. `"container": true` (or `false`) at the agent in `config.json` says it by hand. The helper in the container must know `host-word`.
+- **When it cannot be done** the coordinator is told what the user has to do: open Leash, switch Local Workspace on, or allow the folder. While Local Workspace is off the app says nothing of itself, so the bridge cannot tell that from Leash being closed.
 
 ## Still open / needs live verification
 

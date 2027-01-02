@@ -150,6 +150,7 @@ extension CallProblem {
         case .mergeConflict: return String(localized: "The branch does not merge cleanly. Nothing was changed.")
         case .commandRunning: return String(localized: "A command is still running in the worktree: \(command ?? ""). Stop it or wait for it.")
         case .workspaceOffline: return String(localized: "The desktop workspace computer is offline. Open Leash there with Local Workspace enabled.")
+        case .workspaceFolderNotAllowed: return String(localized: "Leash on that computer does not let agents work in \(path ?? "") yet. Add the folder there in Settings › Local › Allowed Folders.")
         }
     }
 }

@@ -26,7 +26,7 @@ pub struct FileScope { places: Vec<PlaceScope> }
 #[derive(Clone, Debug)]
 struct PlaceScope {
     plat: Platform,
-    /// True only for an agent on the bridge's own computer (safe to resolve symlinks on local disk).
+    /// True only where the files are on the bridge's own computer (safe to resolve symlinks on local disk).
     local: bool,
     home: Option<String>,
     /// Folder relative paths resolve against.
@@ -137,9 +137,15 @@ impl PlaceScope {
         let hub = hubs.get(agent);
         let peer_ws = p.workspace.is_some();
         let my_peer = p.workspace.as_ref().map(|w| w.peer_id.as_str());
-        let local = !peer_ws && hub.is_some_and(|h| !h.remote);
-        let home = if peer_ws { None } else { hub.map(|h| h.home.clone()).filter(|h| !h.is_empty()) };
-        let same_host = |other: &str| peer_ws || other == agent || same_computer(hubs, other, agent);
+        // a task with a binding of its own works on this computer, whichever agent has it (own.rs)
+        let bound = !peer_ws && t.workspace.is_some() && t.task.agent == agent;
+        let local = !peer_ws && (bound || hub.is_some_and(|h| !h.remote));
+        // such a project's own agent is one of this computer's
+        let home_of = if bound { hubs.get(&p.agent) } else { hub };
+        let home = if peer_ws { None } else { home_of.map(|h| h.home.clone()).filter(|h| !h.is_empty()) };
+        let same_host = |other: &str| peer_ws || other == agent || (local && hubs.get(other).is_some_and(|h| !h.remote));
+        // the app's worktrees are on its computer, whichever agent they were made for
+        let tree_here = |tr: &Tree| peer_ws || if tr.peer_id.is_some() { local } else { same_host(&tr.agent) };
 
         let mut raw_allowed = Vec::new();
         let mut raw_base: Option<String> = None;
@@ -156,8 +162,7 @@ impl PlaceScope {
             if raw_base.is_none() { raw_base = Some(d.clone()); }
             raw_allowed.push(d.clone());
         }
-        let tree_agent = t.tree.as_ref().map(|tr| tr.agent.as_str()).unwrap_or(t.task.agent.as_str());
-        let own_tree_here = (t.tree.is_some() || t.task.worktree.is_some()) && same_host(tree_agent);
+        let own_tree_here = match &t.tree { Some(tr) => tree_here(tr), None => t.task.worktree.is_some() && same_host(&t.task.agent) };
         if own_tree_here {
             if let Some(w) = &t.task.worktree {
                 if !w.path.is_empty() {
@@ -204,8 +209,8 @@ impl PlaceScope {
             if proj.workspace.as_ref().map(|w| w.peer_id.as_str()) != my_peer { continue; }
             for other in &proj.tasks {
                 if proj.id == p.id && other.id() == t.id() { continue; }
-                let other_agent = other.tree.as_ref().map(|tr| tr.agent.as_str()).unwrap_or(other.task.agent.as_str());
-                if !same_host(other_agent) { continue; }
+                let here = match &other.tree { Some(tr) => tree_here(tr), None => same_host(&other.task.agent) || (local && other.workspace.is_some()) };
+                if !here { continue; }
                 if let Some(w) = &other.task.worktree {
                     if let Some(a) = resolve_root(&w.path, home.as_deref(), plat, local) { push_unique(&mut excluded, a); }
                 }

@@ -1393,6 +1393,9 @@ enum class CallFailure(val string: String) {
     /// Desktop workspace peer is offline or disconnected.
     @SerialName("workspaceOffline")
     WorkspaceOffline("workspaceOffline"),
+    /// The Leash app on the computer that has the folder `path` does not open it to agents (the user has to allow it there).
+    @SerialName("workspaceFolderNotAllowed")
+    WorkspaceFolderNotAllowed("workspaceFolderNotAllowed"),
 }
 
 /// Who holds a conversation (`lockedElsewhere`), as the agent's session lock says.
@@ -1470,7 +1473,8 @@ data class CallProblem (
     /// `fileTooLarge`: the file's size and the limit, in bytes.
     val size: Long? = null,
     val limit: Long? = null,
-    /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far).
+    /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far). `workspaceFolderNotAllowed`: the
+    /// folder.
     val path: String? = null,
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.
     val io: String? = null,
@@ -2935,6 +2939,9 @@ enum class WorkspaceAbility(val string: String) {
     /// Answers `WorkspaceRequestKind::ProjectContext`.
     @SerialName("projectContext")
     ProjectContext("projectContext"),
+    /// Answers `WorkspaceRequestKind::SameComputer`. An app without it is never taken to be on the bridge's computer.
+    @SerialName("sameComputer")
+    SameComputer("sameComputer"),
 }
 
 /// The `workspace_announce` frame from a desktop client: enables, updates, or disables local workspace hosting on this
@@ -3282,6 +3289,10 @@ enum class WorkspaceRequestKind(val string: String) {
     /// only of a peer that announced `projectContext`.
     @SerialName("projectContext")
     ProjectContext("projectContext"),
+    /// Show that the app runs on the bridge's own computer, as the same user (a `WorkspaceSameComputerArgs`, answered with
+    /// `WorkspaceSameComputerResult`; no `root`). Asked only of a peer that announced `sameComputer`.
+    @SerialName("sameComputer")
+    SameComputer("sameComputer"),
 }
 
 /// The `workspace_request` push, to one desktop peer: run `kind` against `root` with JSON `payload` and answer with a
@@ -3305,6 +3316,22 @@ data class WorkspaceResponseFrame (
     val payload: String? = null,
     /// Error detail when `ok` is false.
     val error: String? = null
+)
+
+/// The payload of a `sameComputer` request. The bridge has written a word into the file `id` of a folder both sides know
+/// by themselves: `dev.leash.same-computer` in the user's own temporary folder on the computer's disk (macOS:
+/// DARWIN_USER_TEMP_DIR). No path is sent, and the app opens nothing else.
+@Serializable
+data class WorkspaceSameComputerArgs (
+    /// 32 lowercase hex digits; the app refuses anything else.
+    val id: String
+)
+
+/// What a `sameComputer` request is answered with. The bridge compares it with what it wrote.
+@Serializable
+data class WorkspaceSameComputerResult (
+    /// The file's content, when it is 64 lowercase hex digits and nothing more (an error otherwise).
+    val word: String
 )
 
 /// The tool a [`WorkspaceToolPayload`] asks for.

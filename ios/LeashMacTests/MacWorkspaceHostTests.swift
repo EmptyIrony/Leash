@@ -206,6 +206,59 @@ final class MacWorkspaceHostTests: MacWorkspaceTestCase {
         XCTAssertFalse(stopped.stopped, "it had ended by itself")
     }
 
+    // MARK: the bridge's own computer
+
+    /// The word the bridge wrote is told, also before the user has chosen a folder, and nothing else is.
+    func testOnlyAWordOfTheBridgeIsTold() async throws {
+        let folder = home.path + "/private/" + MacSameComputer.folder
+        let (id, word) = (String(repeating: "0a", count: 16), String(repeating: "f1", count: 32))
+        try write(word, to: folder + "/" + id, mode: 0o600)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        executor = MacLocalWorkspaceExecutor(home: home, path: path, sameComputer: MacSameComputer(userFolder: home.path + "/private/"))
+        func said(_ id: String) async throws -> WorkspaceResponseFrame { try await ask(.sameComputer, root: nil, ["id": id], config()) }
+        let right: WorkspaceSameComputerResult = try decoded(try await said(id).payload)
+        XCTAssertEqual(right.word, word)
+
+        // what the bridge never asks for
+        func put(_ name: String, _ text: String, mode: Int = 0o600) throws -> String {
+            try write(text, to: folder + "/" + name, mode: mode)
+            return name
+        }
+        func name(_ digit: String) -> String { String(repeating: digit, count: 32) }
+        try write(word, to: home.path + "/private/word", mode: 0o600)
+        try FileManager.default.createSymbolicLink(atPath: folder + "/" + name("1"), withDestinationPath: folder + "/" + id)
+        try FileManager.default.createDirectory(atPath: folder + "/" + name("2"), withIntermediateDirectories: true)
+        var wrong = ["", "../word", folder + "/" + id, name("3"), name("1"), name("2"), id.uppercased()]
+        wrong.append(try put("word", word))
+        wrong.append(try put(name("4"), word, mode: 0o644))
+        wrong.append(try put(name("5"), word + "\n"))
+        wrong.append(try put(name("6"), String(word.dropLast())))
+        wrong.append(try put(name("7"), String(repeating: "secret: ", count: 8)))
+        for id in wrong {
+            let answer = try await said(id)
+            XCTAssertNil(answer.payload, id)
+            XCTAssertEqual(answer.error, MacSameComputer.refusal.message, "the same whatever is wrong: \(id)")
+        }
+        let strange = try await ask(.sameComputer, root: nil, ["path": "/etc/hosts"], config())
+        XCTAssertFalse(strange.ok)
+
+        // a folder others have a hand in, or a link to one
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+        let open = try await said(id)
+        XCTAssertFalse(open.ok)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        try FileManager.default.moveItem(atPath: folder, toPath: home.path + "/moved")
+        try FileManager.default.createSymbolicLink(atPath: folder, withDestinationPath: home.path + "/moved")
+        let linked = try await said(id)
+        XCTAssertFalse(linked.ok)
+    }
+
+    @MainActor func testThisMacSaysWhereTheWordsAre() throws {
+        let folder = try XCTUnwrap(MacSameComputer.user.userFolder)
+        XCTAssertEqual(try mode(folder) & 0o777, 0o700, "nobody else gets in")
+        XCTAssertTrue(MacLocalWorkspaceController.abilities.contains(.sameComputer))
+    }
+
     // MARK: worktrees
 
     /// A repository in the project folder, with `app/` in it.

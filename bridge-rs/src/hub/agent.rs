@@ -203,6 +203,7 @@ impl Hub {
             }
         }
         for t in self.timers.lock().unwrap().drain(..) { rt::clear_timer(t); }
+        if let Some(q) = self.quota() { q.stop(); }
         if let Some(a) = agent { a.stop(); }
     }
 

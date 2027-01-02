@@ -355,6 +355,10 @@ impl Front for Router {
             (self.log)(format!("workspace peer '{}' {}", peer_id, if enabled { "online" } else { "offline" }));
             self.broadcast(&self.workspace_peers.push_frame());
         }
+        if enabled && self.workspace_peers.can_prove() && !self.workspace_peers.is_own(peer_id.trim()) {
+            let (peers, log, id) = (self.workspace_peers.clone(), self.log.clone(), peer_id.trim().to_string());
+            rt::spawn("same-computer", move || if peers.prove(&id) { log(format!("workspace peer '{}' is on this computer", id)); });
+        }
     }
 
     fn workspace_response(&self, c: &ClientRef, frame: crate::protocol::WorkspaceResponseFrame) {

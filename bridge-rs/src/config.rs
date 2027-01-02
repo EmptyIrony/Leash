@@ -65,7 +65,7 @@ pub fn write_private(path: &str, data: &str) -> std::io::Result<()> {
 pub fn local_claude_entry() -> Value { obj! { "id" => "claude", "label" => "Claude Code", "kind" => "claude-local", "quota" => "helper", "maxListed" => 200 } }
 
 /// Codex on this machine: codex-acp is found when the bridge starts. No Turbo: Codex has its own approval modes.
-pub fn local_codex_entry() -> Value { obj! { "id" => "codex", "label" => "Codex", "kind" => "codex-local", "turbo" => false } }
+pub fn local_codex_entry() -> Value { obj! { "id" => "codex", "label" => "Codex", "kind" => "codex-local", "quota" => "codex", "turbo" => false } }
 
 /// Agent entry for Claude Code on another host, reached through a command prefix (e.g. ssh -T me@box) or a zsh function
 /// from ~/.zshrc (`shell_function`). `repo` is the Leash checkout and `home` the home directory ON THAT HOST; both are
