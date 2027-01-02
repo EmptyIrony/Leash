@@ -137,6 +137,7 @@ class DesktopLocalWorkspaceExecutor(
                     // Once started, git runs to its end (its own limits apply): killed halfway it leaves locks and half a merge.
                     worktrees.execute(payloadObj, roots)
                 }
+                WorkspaceRequestKind.SameComputer -> error("sameComputer is not supported on this computer")
             }
             WorkspaceResponseFrame(id = req.id, ok = true, payload = resultJson, error = null)
         } catch (e: Exception) {

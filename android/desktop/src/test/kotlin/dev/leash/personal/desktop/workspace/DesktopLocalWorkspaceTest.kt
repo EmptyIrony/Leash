@@ -1,14 +1,31 @@
 package dev.leash.personal.desktop.workspace
 
+import dev.leash.personal.core.AppModel
+import dev.leash.personal.core.BridgeLink
+import dev.leash.personal.core.DemoBridge
+import dev.leash.personal.core.InMemorySettingsStore
+import dev.leash.personal.core.Settings
+import dev.leash.personal.core.protocol.WorkspaceAbility
+import dev.leash.personal.core.protocol.WorkspaceAnnounceFrame
 import dev.leash.personal.core.protocol.WorkspaceBashArgs
 import dev.leash.personal.core.protocol.WorkspaceCommandArgs
 import dev.leash.personal.core.protocol.WorkspaceContext
 import dev.leash.personal.core.protocol.WorkspaceRequestKind
 import dev.leash.personal.core.protocol.WorkspaceRequestPush
+import dev.leash.personal.core.protocol.decodeProtocol
 import dev.leash.personal.core.protocol.decodeResult
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -494,6 +511,56 @@ class DesktopLocalWorkspaceTest {
             assertTrue(call("""{"tool":"Read","arguments":{"path":"a"}}""").error!!.contains("malformed"))
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sameComputerIsRefusedWithoutReadingFilesAndNotAnnounced() {
+        val dir = Files.createTempDirectory("leash-desk-same-").toFile()
+        val cfgFile = File(dir, "workspace.json")
+        val cfg = DesktopLocalWorkspaceConfig(enabled = true, allowedRoots = listOf(dir.absolutePath))
+        DesktopLocalWorkspaceConfig.save(cfg, cfgFile)
+        val executor = DesktopLocalWorkspaceExecutor()
+        val mcp = DesktopLocalMcpManager()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val resp = executor.execute(
+                WorkspaceRequestPush(
+                    id = "same-1",
+                    kind = WorkspaceRequestKind.SameComputer,
+                    root = "",
+                    payload = """{"id":"0123456789abcdef0123456789abcdef"}""",
+                    timeoutMs = 10_000L,
+                ),
+                cfg,
+                mcp,
+            )
+            assertFalse("SameComputer must be refused on desktop", resp.ok)
+            assertEquals(null, resp.payload)
+            assertTrue("refusal must carry an error message", !resp.error.isNullOrBlank())
+
+            val sent = mutableListOf<JsonElement>()
+            val demo = DemoBridge(scope)
+            val link = object : BridgeLink by demo {
+                override fun send(frame: JsonElement) {
+                    sent += frame
+                }
+            }
+            val model = AppModel(scope, InMemorySettingsStore(Settings(useDemo = true)), realLink = link, demoLink = { link })
+            model.start()
+            runBlocking {
+                withTimeout(5_000) { model.state.first { it.isConnected } }
+            }
+            val controller = DesktopLocalWorkspaceController(model, scope, configFile = cfgFile, autoBind = false)
+            controller.announceCurrentState()
+            val announceJson = sent.lastOrNull { (it as? JsonObject)?.get("op")?.jsonPrimitive?.content == "workspace_announce" }
+            assertTrue("expected workspace_announce frame", announceJson != null)
+            val announced = decodeProtocol<WorkspaceAnnounceFrame>(announceJson!!, "workspace_announce")!!
+            assertFalse("desktop must not announce SameComputer", WorkspaceAbility.SameComputer in announced.abilities.orEmpty())
+            assertTrue("desktop still announces Tools", WorkspaceAbility.Tools in announced.abilities.orEmpty())
+        } finally {
+            scope.cancel()
+            dir.deleteRecursively()
         }
     }
 

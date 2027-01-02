@@ -39,8 +39,19 @@ class ErrorWordsTest {
         assertEquals("The worktree has work that is not merged yet.", en.problemText(Problem("x", call = CallProblem(CallFailure.WorktreeUnmerged))))
         assertEquals("A command is still running in the worktree: npm run watch. Stop it or wait for it.",
             en.problemText(Problem("x", call = CallProblem(CallFailure.CommandRunning, command = "npm run watch"))))
+        assertEquals("Leash on that computer does not let agents work in /Users/me/app yet. Add the folder there in Settings › Local › Allowed Folders.",
+            en.problemText(Problem("x", call = CallProblem(CallFailure.WorkspaceFolderNotAllowed, path = "/Users/me/app"))))
+        assertEquals("Leash on that computer does not let agents work in this folder yet. Add the folder there in Settings › Local › Allowed Folders.",
+            en.problemText(Problem("x", call = CallProblem(CallFailure.WorkspaceFolderNotAllowed))))
+        assertEquals("Leash on that computer does not let agents work in this folder yet. Add the folder there in Settings › Local › Allowed Folders.",
+            en.problemText(Problem("x", call = CallProblem(CallFailure.WorkspaceFolderNotAllowed, path = ""))))
         assertEquals("plain words", en.problemText(Problem("plain words")))
-        assertEquals(texts("values-zh-rCN").getValue("issue_closed_by_bridge"), words("values-zh-rCN").linkText("closed", Issue.ClosedByBridge, null))
+        val zh = words("values-zh-rCN")
+        assertEquals("那台电脑上的 Leash 尚未允许 Agent 在 /Users/me/app 中工作。请在那里的“设置 › 本机 › 允许访问的文件夹”中添加。",
+            zh.problemText(Problem("x", call = CallProblem(CallFailure.WorkspaceFolderNotAllowed, path = "/Users/me/app"))))
+        assertEquals("那台电脑上的 Leash 尚未允许 Agent 在这个文件夹中工作。请在那里的“设置 › 本机 › 允许访问的文件夹”中添加。",
+            zh.problemText(Problem("x", call = CallProblem(CallFailure.WorkspaceFolderNotAllowed))))
+        assertEquals(texts("values-zh-rCN").getValue("issue_closed_by_bridge"), zh.linkText("closed", Issue.ClosedByBridge, null))
         assertEquals("a system reason", en.linkText("a system reason", null, null))
     }
 }

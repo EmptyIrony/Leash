@@ -63,6 +63,8 @@
     <string name="call_agent_exited">Agent 已停止，等它运行后再试。</string>
     <string name="call_timed_out">电脑太久没有回应。</string>
     <string name="call_workspace_offline">桌面工作区电脑离线，请在该电脑上打开 Leash 并开启本地工作区。</string>
+    <string name="call_workspace_folder_not_allowed">那台电脑上的 Leash 尚未允许 Agent 在这个文件夹中工作。请在那里的“设置 › 本机 › 允许访问的文件夹”中添加。</string>
+    <string name="call_workspace_folder_not_allowed_path">那台电脑上的 Leash 尚未允许 Agent 在 %1$s 中工作。请在那里的“设置 › 本机 › 允许访问的文件夹”中添加。</string>
     <string name="call_bridge_stopping">Bridge 正在关闭。</string>
     <string name="call_cannot_resume">%1$s 无法打开之前的对话。</string>
     <string name="call_unknown_agent">Bridge 上没有叫 %1$s 的 agent。</string>

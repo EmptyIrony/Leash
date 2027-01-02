@@ -88,6 +88,8 @@ import dev.leash.personal.ui.res.call_unsupported_native_update
 import dev.leash.personal.ui.res.call_unsupported_orchestrator
 import dev.leash.personal.ui.res.call_unsupported_phone_use
 import dev.leash.personal.ui.res.call_unsupported_workspace
+import dev.leash.personal.ui.res.call_workspace_folder_not_allowed
+import dev.leash.personal.ui.res.call_workspace_folder_not_allowed_path
 import dev.leash.personal.ui.res.call_workspace_offline
 import dev.leash.personal.ui.res.call_unsupported_side_questions
 import dev.leash.personal.ui.res.call_unsupported_steering
@@ -283,6 +285,9 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             CallFailure.MergeConflict -> s(Res.string.call_merge_conflict)
             CallFailure.CommandRunning -> s(Res.string.call_command_running, p.command.orEmpty())
             CallFailure.WorkspaceOffline -> s(Res.string.call_workspace_offline)
+            CallFailure.WorkspaceFolderNotAllowed -> p.path?.takeIf { it.isNotEmpty() }
+                ?.let { s(Res.string.call_workspace_folder_not_allowed_path, it) }
+                ?: s(Res.string.call_workspace_folder_not_allowed)
         }
     }
 
@@ -375,6 +380,8 @@ class ErrorWords internal constructor(private val templates: Map<StringResource,
             Res.string.call_unsupported_phone_use,
             Res.string.call_unsupported_workspace,
             Res.string.call_workspace_offline,
+            Res.string.call_workspace_folder_not_allowed,
+            Res.string.call_workspace_folder_not_allowed_path,
             Res.string.call_rewind_busy,
             Res.string.call_rewind_background,
             Res.string.call_rewind_provider,
