@@ -153,3 +153,299 @@ fn tui_text_strips_escapes_and_redacts_emails() {
     assert_eq!(tail::tui_text("abcdef", None, 3), ": …def");
     assert_eq!(tail::tui_text("", Some("signal SIGTERM"), 3), " (signal SIGTERM)");
 }
+
+#[test]
+fn normalize_codex_maps_pro_plus_multi_limit_and_missing_used_percent() {
+    // Pro account: single weekly window in `primary`, `secondary: null`, accountId/credits omitted.
+    let pro = json::parse(r#"{
+        "accountId": "acct-secret-123",
+        "ordinaryUsageAllowed": true,
+        "rateLimits": {
+            "limitId": "codex",
+            "limitName": null,
+            "primary": { "usedPercent": 6, "windowDurationMins": 10080, "resetsAt": 1799376274 },
+            "secondary": null,
+            "credits": { "hasCredits": false, "unlimited": false, "balance": "0" },
+            "planType": "pro"
+        },
+        "rateLimitsByLimitId": {
+            "codex": {
+                "limitId": "codex",
+                "limitName": null,
+                "primary": { "usedPercent": 6, "windowDurationMins": 10080, "resetsAt": 1799376274 },
+                "secondary": null,
+                "planType": "pro"
+            }
+        }
+    }"#).unwrap();
+    let q = normalize_codex_rate_limits(&pro).unwrap();
+    assert_eq!(q.get("planTier").str_or_empty(), "Pro");
+    assert!(!q.to_json().contains("acct-secret-123"));
+    assert!(!q.to_json().contains("credits"));
+    let pools = q.get("pools").items();
+    assert_eq!(pools.len(), 1);
+    assert_eq!(pools[0].get("id").str_or_empty(), "codex");
+    assert_eq!(pools[0].get("label").str_or_empty(), "Codex");
+    assert!(pools[0].get("model").is_null());
+    let buckets = pools[0].get("buckets").items();
+    assert_eq!(buckets.len(), 1, "missing secondary window must not be invented");
+    assert_eq!(buckets[0].get("window").str_or_empty(), "weekly");
+    assert!((buckets[0].get("remainingFraction").as_f64().unwrap() - 0.94).abs() < 1e-9);
+    assert_eq!(buckets[0].get("resetMs").as_u64(), Some(1_799_376_274_000));
+
+    // Plus + model-scoped pool + non-numeric usedPercent + unknown windowDurationMins.
+    let multi = json::parse(r#"{
+        "rateLimits": { "limitId": "codex", "planType": "plus" },
+        "rateLimitsByLimitId": {
+            "codex_spark": {
+                "limitId": "codex_spark",
+                "limitName": "GPT-5.3-Codex-Spark",
+                "normalModelSlug": "gpt-5.3-codex-spark",
+                "primary": { "usedPercent": "bad", "windowDurationMins": 300, "resetsAt": 1798142337 },
+                "secondary": { "windowDurationMins": 90, "resetsAt": null },
+                "planType": "plus"
+            },
+            "codex": {
+                "limitId": "codex",
+                "limitName": null,
+                "primary": { "usedPercent": 10, "windowDurationMins": 10080, "resetsAt": 1798331407 },
+                "secondary": { "usedPercent": 25, "windowDurationMins": 300, "resetsAt": 1798142337 },
+                "planType": "plus"
+            }
+        }
+    }"#).unwrap();
+    let q2 = normalize_codex_rate_limits(&multi).unwrap();
+    assert_eq!(q2.get("planTier").str_or_empty(), "Plus");
+    let p2 = q2.get("pools").items();
+    assert_eq!(p2.len(), 2);
+    assert_eq!(p2[0].get("id").str_or_empty(), "codex", "general codex pool sorts first");
+    let b0 = p2[0].get("buckets").items();
+    assert_eq!(b0[0].get("window").str_or_empty(), "5h", "sorted 5h before weekly regardless of primary/secondary slot");
+    assert!((b0[0].get("remainingFraction").as_f64().unwrap() - 0.75).abs() < 1e-9);
+    assert_eq!(b0[1].get("window").str_or_empty(), "weekly");
+    assert!((b0[1].get("remainingFraction").as_f64().unwrap() - 0.90).abs() < 1e-9);
+
+    assert_eq!(p2[1].get("id").str_or_empty(), "codex_spark");
+    assert_eq!(p2[1].get("label").str_or_empty(), "GPT-5.3-Codex-Spark");
+    assert_eq!(p2[1].get("model").str_or_empty(), "gpt-5.3-codex-spark");
+    let b1 = p2[1].get("buckets").items();
+    assert_eq!(b1[0].get("window").str_or_empty(), "5h");
+    assert!(b1[0].get("remainingFraction").is_null(), "non-numeric usedPercent must stay null");
+    assert_eq!(b1[1].get("window").str_or_empty(), "other");
+    assert!(b1[1].get("remainingFraction").is_null(), "missing usedPercent must stay null");
+
+    // Typed round-trip through read_feed keeps everything intact.
+    let typed = read_feed(&q).unwrap();
+    assert_eq!(typed.plan_tier.as_deref(), Some("Pro"));
+    assert_eq!(typed.pools[0].buckets[0].reset_ms, Some(1_799_376_274_000));
+}
+
+#[test]
+fn resolve_codex_bin_prefers_env_then_path_then_bundled() {
+    use crate::platform::{Env, Platform};
+    let mut env = Env::new();
+    env.insert("CODEX_PATH".into(), "/custom/codex".into());
+    let find = |c: &str| match c {
+        "/custom/codex" => Some("/custom/codex".into()),
+        "codex" => Some("/opt/homebrew/bin/codex".into()),
+        "/home/u/.leash/codex-acp/node_modules/.bin/codex" => Some(c.into()),
+        _ => None,
+    };
+    assert_eq!(resolve_codex_bin(&env, "/home/u", Platform::Posix, &find).as_deref(), Some("/custom/codex"));
+
+    let empty = Env::new();
+    assert_eq!(resolve_codex_bin(&empty, "/home/u", Platform::Posix, &find).as_deref(), Some("/opt/homebrew/bin/codex"));
+
+    let bundled_only = |c: &str| (c == "/home/u/.leash/codex-acp/node_modules/.bin/codex").then(|| c.into());
+    assert_eq!(
+        resolve_codex_bin(&empty, "/home/u", Platform::Posix, &bundled_only).as_deref(),
+        Some("/home/u/.leash/codex-acp/node_modules/.bin/codex")
+    );
+
+    let win_bundled = |c: &str| (c == "C:\\Users\\u\\.leash\\codex-acp\\node_modules\\.bin\\codex").then(|| format!("{}.cmd", c));
+    assert_eq!(
+        resolve_codex_bin(&empty, "C:\\Users\\u", Platform::Win32, &win_bundled).as_deref(),
+        Some("C:\\Users\\u\\.leash\\codex-acp\\node_modules\\.bin\\codex.cmd")
+    );
+}
+
+#[test]
+fn sanitize_codex_error_redacts_secrets_and_emails() {
+    let raw = "auth failed for alice@example.com accountId=acct_999 Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig sk-live1234567890abcdef";
+    let clean = sanitize_codex_error(raw);
+    assert!(!clean.contains("alice@example.com"), "{}", clean);
+    assert!(!clean.contains("acct_999"), "{}", clean);
+    assert!(!clean.contains("eyJhbGci"), "{}", clean);
+    assert!(!clean.contains("sk-live1234567890"), "{}", clean);
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_poller_handles_notifications_cache_errors_malformed_timeout_and_stop() {
+    use crate::platform::Platform;
+    let work = temp("codex");
+    let fake_js = format!("{}/fake-codex.mjs", work);
+    std::fs::write(&fake_js, r#"
+import fs from 'node:fs';
+import readline from 'node:readline';
+
+const modeFile = process.env.FAKE_MODE_FILE || '';
+const mode = (modeFile && fs.existsSync(modeFile)) ? fs.readFileSync(modeFile, 'utf8').trim() : (process.env.FAKE_MODE || 'ok');
+const pidFile = process.env.FAKE_PID_FILE || '';
+const countFile = process.env.FAKE_COUNT_FILE || '';
+if (pidFile) fs.writeFileSync(pidFile, String(process.pid));
+if (countFile) {
+  const prev = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, 'utf8') || '0') : 0;
+  fs.writeFileSync(countFile, String(prev + 1));
+}
+if (mode === 'hang') {
+  process.on('SIGTERM', () => {}); // ignore SIGTERM so SIGKILL escalation is exercised
+  setInterval(() => {}, 10000);
+} else if (mode === 'early_exit') {
+  process.stderr.write('fatal for user@example.com token=eyJhbGciOiJIUzI1NiJ9.a.b\n');
+  process.exit(2);
+} else {
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'remoteControl/status/changed', params: {} }) + '\n');
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 999, result: { unrelated: true } }) + '\n');
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { userAgent: 'fake' } }) + '\n');
+  } else if (msg.method === 'account/rateLimits/read') {
+    if (mode === 'malformed') {
+      process.stdout.write('not valid json {{{\n');
+      return;
+    }
+    if (mode === 'signed_out') {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'codex account authentication required to read rate limits' } }) + '\n');
+      return;
+    }
+    if (mode === 'api_key') {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'chatgpt authentication required to read rate limits' } }) + '\n');
+      return;
+    }
+    if (mode === 'hang_after_init') {
+      setInterval(() => {}, 10000);
+      return;
+    }
+    if (!msg.params || msg.params.excludeResetCreditDetails !== true) {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: 'missing excludeResetCreditDetails' } }) + '\n');
+      return;
+    }
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'account/rateLimits/updated', params: {} }) + '\n');
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        accountId: 'acct-never-leak',
+        rateLimits: {
+          limitId: 'codex',
+          primary: { usedPercent: 6, windowDurationMins: 10080, resetsAt: 1799376274 },
+          secondary: null,
+          planType: 'pro'
+        },
+        rateLimitsByLimitId: {
+          codex: {
+            limitId: 'codex',
+            primary: { usedPercent: 6, windowDurationMins: 10080, resetsAt: 1799376274 },
+            secondary: null,
+            planType: 'pro'
+          }
+        }
+      }
+    }) + '\n');
+  }
+});
+}
+"#).unwrap();
+
+    let fake_bin = format!("{}/codex", work);
+    script(&fake_bin, &format!("#!/bin/sh\nexec '{}' '{}' \"$@\"\n", node(), fake_js));
+
+    let make_poller = |mode: &str, pid_file: &str, count_file: &str, timeout_ms: u64| {
+        let mut env = crate::platform::process_env();
+        env.insert("FAKE_MODE".into(), mode.into());
+        env.insert("FAKE_PID_FILE".into(), pid_file.into());
+        env.insert("FAKE_COUNT_FILE".into(), count_file.into());
+        let b = fake_bin.clone();
+        let mut p = CodexQuotaPoller::new(Arc::new(move || Some(b.clone())), env, Platform::Posix, quiet());
+        p.timeout_ms = timeout_ms;
+        p
+    };
+
+    // 1. Happy path with notifications/unrelated messages before answers + caching + force.
+    let pid_ok = format!("{}/ok.pid", work);
+    let cnt_ok = format!("{}/ok.cnt", work);
+    let p_ok = make_poller("ok", &pid_ok, &cnt_ok, 5000);
+    let q = p_ok.refresh(0).unwrap();
+    assert_eq!(q.get("planTier").str_or_empty(), "Pro");
+    assert_eq!(q.get("pools").idx(0).get("buckets").idx(0).get("window").str_or_empty(), "weekly");
+    assert!(!q.to_json().contains("acct-never-leak"));
+    let pid: u32 = std::fs::read_to_string(&pid_ok).unwrap().trim().parse().unwrap();
+    assert!(!crate::platform::signal(pid, 0, false), "child must be gone after read");
+    // Cached within 120s -> does not respawn.
+    assert_eq!(p_ok.refresh(120_000).unwrap(), q);
+    assert_eq!(std::fs::read_to_string(&cnt_ok).unwrap().trim(), "1");
+    // Force -> respawns.
+    let _ = p_ok.refresh(0).unwrap();
+    assert_eq!(std::fs::read_to_string(&cnt_ok).unwrap().trim(), "2");
+
+    // 2. Signed out & API-key errors map cleanly; last good reading stays in latest().
+    let p_out = make_poller("signed_out", "", "", 5000);
+    assert_eq!(p_out.refresh(0).unwrap_err(), "Codex is not signed in");
+    let p_api = make_poller("api_key", "", "", 5000);
+    assert_eq!(p_api.refresh(0).unwrap_err(), "Codex quota requires a ChatGPT login");
+    let mode_file = format!("{}/mode.txt", work);
+    std::fs::write(&mode_file, "ok").unwrap();
+    let mut env_keep = crate::platform::process_env();
+    env_keep.insert("FAKE_MODE_FILE".into(), mode_file.clone());
+    let b_keep = fake_bin.clone();
+    let mut p_keep = CodexQuotaPoller::new(Arc::new(move || Some(b_keep.clone())), env_keep, Platform::Posix, quiet());
+    p_keep.timeout_ms = 5000;
+    let first_good = p_keep.refresh(0).unwrap();
+    std::fs::write(&mode_file, "api_key").unwrap();
+    assert_eq!(p_keep.refresh(0).unwrap_err(), "Codex quota requires a ChatGPT login");
+    assert_eq!(p_keep.latest(), first_good, "last good reading must be preserved on error");
+
+    // 3. Malformed output kills child and returns error.
+    let pid_mal = format!("{}/mal.pid", work);
+    let p_mal = make_poller("malformed", &pid_mal, "", 5000);
+    let e_mal = p_mal.refresh(0).unwrap_err();
+    assert!(e_mal.contains("malformed"), "{}", e_mal);
+    let pid_m: u32 = std::fs::read_to_string(&pid_mal).unwrap().trim().parse().unwrap();
+    assert!(!crate::platform::signal(pid_m, 0, false), "child must be killed on malformed output");
+
+    // 4. Early exit redacts email and JWT from stderr.
+    let p_die = make_poller("early_exit", "", "", 5000);
+    let e_die = p_die.refresh(0).unwrap_err();
+    assert!(e_die.contains("exited early (exit 2)"), "{}", e_die);
+    assert!(!e_die.contains("user@example.com"), "{}", e_die);
+    assert!(!e_die.contains("eyJhbGci"), "{}", e_die);
+
+    // 5. Timeout kills hung child (even ignoring SIGTERM) before refresh() returns.
+    let pid_to = format!("{}/to.pid", work);
+    let p_to = make_poller("hang", &pid_to, "", 350);
+    let e_to = p_to.refresh(0).unwrap_err();
+    assert!(e_to.contains("timed out"), "{}", e_to);
+    let pid_t: u32 = std::fs::read_to_string(&pid_to).unwrap().trim().parse().unwrap();
+    assert!(!crate::platform::signal(pid_t, 0, false), "child must be killed and reaped after timeout");
+
+    // 6. Bridge/hub stop() cancels an in-flight read and kills the child.
+    let pid_st = format!("{}/st.pid", work);
+    let p_st = Arc::new(make_poller("hang_after_init", &pid_st, "", 10_000));
+    let p_st2 = p_st.clone();
+    let handle = std::thread::spawn(move || p_st2.refresh(0));
+    let mut waited = 0;
+    while !std::path::Path::new(&pid_st).exists() && waited < 3000 {
+        rt::sleep_ms(20);
+        waited += 20;
+    }
+    p_st.stop();
+    let e_st = handle.join().unwrap().unwrap_err();
+    assert_eq!(e_st, "stopped");
+    let pid_s: u32 = std::fs::read_to_string(&pid_st).unwrap().trim().parse().unwrap();
+    assert!(!crate::platform::signal(pid_s, 0, false), "child must be killed on stop()");
+
+    let _ = std::fs::remove_dir_all(&work);
+}

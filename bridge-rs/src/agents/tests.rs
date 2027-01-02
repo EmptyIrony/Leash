@@ -105,8 +105,16 @@ fn local_codex_detected_with_its_env_and_search_order() {
     assert!(c.get("envUnset").is_null());
     assert_eq!(c.get("env").get("NO_BROWSER").str_or_empty(), "1");
     assert_eq!(c.get("turbo").as_bool(), Some(false));
+    assert_eq!(c.get("quota").str_or_empty(), "codex");
     assert!(c.get("helper").is_null());
     assert_eq!(detected_entries(&p).last().unwrap(), &local_codex_entry());
+    // Saved config without "quota" inherits quota="codex" through materialize; explicit false/off overrides it.
+    let saved_without_quota = json::parse(r#"{"id":"codex","label":"Codex","kind":"codex-local","turbo":false}"#).unwrap();
+    assert_eq!(materialize(&saved_without_quota, &machine(M { files: vec![CODEX], ..M::default() })).get("quota").str_or_empty(), "codex");
+    let explicit_off = json::parse(r#"{"id":"codex","label":"Codex","kind":"codex-local","quota":false}"#).unwrap();
+    assert_eq!(materialize(&explicit_off, &machine(M { files: vec![CODEX], ..M::default() })).get("quota").as_bool(), Some(false));
+    let other_kind = json::parse(r#"{"id":"codex","label":"Codex","command":"/usr/bin/codex-acp","args":[]}"#).unwrap();
+    assert!(materialize(&other_kind, &machine(M { files: vec![CODEX], ..M::default() })).get("quota").is_null());
     let mut e = local_codex_entry();
     e.set("env", obj! { "CODEX_PATH" => "/opt/codex" });
     assert_eq!(materialize(&e, &machine(M { files: vec![CODEX], ..M::default() })).get("env").get("CODEX_PATH").str_or_empty(), "/opt/codex");

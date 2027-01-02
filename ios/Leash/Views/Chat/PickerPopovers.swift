@@ -247,7 +247,7 @@ struct ModelEffortPopover: View {
             ProviderIcon(provider: p, size: 15)
             Text(verbatim: p.displayName).font(.footnote.weight(.semibold)).foregroundStyle(Theme.textSecondary)
             Spacer()
-            if let lim = model.quotas[agent]?.limiting(forModel: agent == "claude" ? option.current.string : p.quotaModelHint, agent: agent), let f = lim.bucket.fraction {
+            if let lim = model.quotas[agent]?.limiting(forModel: agent == "claude" || agent == "codex" ? option.current.string : p.quotaModelHint, agent: agent), let f = lim.bucket.fraction {
                 let b = lim.bucket
                 HStack(spacing: 4) {
                     RingGauge(fraction: f, size: 11, lineWidth: 1.6, tint: f < 0.4 ? quotaTint(f) : Theme.accent)
