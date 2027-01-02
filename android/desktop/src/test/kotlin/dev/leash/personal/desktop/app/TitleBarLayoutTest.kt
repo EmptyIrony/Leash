@@ -7,6 +7,7 @@ import dev.leash.personal.core.InMemorySettingsStore
 import dev.leash.personal.core.Settings
 import dev.leash.personal.desktop.SettingsWindowSize
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.projects.ReportSamples
 import dev.leash.personal.desktop.screens.ProjectFileScreens
 import dev.leash.personal.desktop.screens.ReportScreens
@@ -70,7 +71,7 @@ class TitleBarLayoutTest {
             DesktopTheme(false) { CompositionLocalProvider(LocalTitleBar provides bar) { content() } }
         }
         try {
-            repeat(12) { scene.render(it * 16_000_000L); yield() }
+            repeat(12) { scene.draw(it * 16_000_000L); yield() }
             return bar.regions
         } finally {
             scene.close()

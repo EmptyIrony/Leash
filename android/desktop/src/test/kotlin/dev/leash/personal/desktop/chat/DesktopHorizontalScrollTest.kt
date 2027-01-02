@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.leash.personal.core.DisplayItem
 import dev.leash.personal.core.MessageItem
+import dev.leash.personal.desktop.draw
+import dev.leash.personal.desktop.pixels
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.chat.CodeText
 import dev.leash.personal.ui.chat.LocalOpenFile
@@ -64,7 +66,7 @@ class DesktopHorizontalScrollTest {
         val topPad = list.layoutInfo.beforeContentPadding.toFloat()
         val cardTop = topPad + rowInfo.offset
         val cardBottom = cardTop + rowInfo.size
-        val bmp = Bitmap.makeFromImage(scene.render(t))
+        val bmp = scene.pixels(t)
 
         // Find the bottom of the last row's text so we can verify the scrollbar sits cleanly below it.
         val lastRowY = end("手机端保持触摸滑动不受桌面改动影响并且不增加额外占位").y
@@ -249,7 +251,7 @@ class DesktopHorizontalScrollTest {
             bounds("手机端保持触摸滑动不受桌面改动影响并且不增加额外占位").bottom,
         )
         val afterTop = bounds("表格之后的结尾段落。").top
-        val bmp = Bitmap.makeFromImage(scene.render(t))
+        val bmp = scene.pixels(t)
         val cardBg = bmp.getColor(CARD_LEFT + 4, (lastRowBottom + 2f).toInt())
         val barY = findScrollbarY(
             bmp,
@@ -392,14 +394,14 @@ class DesktopHorizontalScrollTest {
         // Also verify dragging a CodeBlock's scrollbar inside DesktopTranscript selects no text.
         chat(answer("Before\n\n```kotlin\n$longLine\n```\n\nAfter"), width = NARROW_WIDTH, height = 560) {
             val codeY = end("segment_1").y
-            val beforeBmp = Bitmap.makeFromImage(scene.render(t))
+            val beforeBmp = scene.pixels(t)
             val cardBg = beforeBmp.getColor(CARD_LEFT + 4, (codeY - 12f).toInt())
             val barY = findScrollbarY(beforeBmp, (codeY + 8f).toInt(), (codeY + 40f).toInt(), CARD_LEFT + 4, NARROW_WIDTH - CARD_LEFT - 4, cardBg)
             assertTrue("wide CodeBlock in transcript must show horizontal scrollbar", barY != null)
             val thumb = thumbPixelRange(beforeBmp, barY!!, CARD_LEFT + 4, NARROW_WIDTH - CARD_LEFT - 4, cardBg)!!
             drag(Offset((thumb.first + thumb.last) / 2f, barY.toFloat()), Offset(NARROW_WIDTH - CARD_LEFT - 20f, barY.toFloat()))
             frames(6)
-            val afterBmp = Bitmap.makeFromImage(scene.render(t))
+            val afterBmp = scene.pixels(t)
             val moved = diffPixelsInRect(beforeBmp, afterBmp, CARD_LEFT + 8, (codeY - 8f).toInt(), NARROW_WIDTH - CARD_LEFT - 8, (codeY + 8f).toInt())
             assertTrue("dragging CodeBlock scrollbar must scroll code pixels (diff=$moved)", moved > 80)
             assertNull("dragging CodeBlock scrollbar must select no text", copy())
@@ -424,7 +426,7 @@ class DesktopHorizontalScrollTest {
             assertTrue("the bottom of the table card (including its scrollbar) must fit inside the viewport", cardBottom <= list.layoutInfo.viewportEndOffset)
 
             // Dragging the scrollbar and Shift+wheeling must keep the transcript pinned at the exact end.
-            val bmp = Bitmap.makeFromImage(scene.render(t))
+            val bmp = scene.pixels(t)
             val barY = cardBottom - 8
             val cardBg = bmp.getColor(NARROW_WIDTH / 2, (cardBottom - 3).coerceIn(0, bmp.height - 1))
             val thumb = thumbPixelRange(bmp, barY, CARD_LEFT + 6, NARROW_WIDTH - CARD_LEFT - 6, cardBg)!!
@@ -460,12 +462,12 @@ class DesktopHorizontalScrollTest {
             }
         }
         try {
-            val frame0 = Bitmap.makeFromImage(scene.render(0L))
+            val frame0 = scene.pixels(0L)
             val h0 = measuredHeight
             yield()
-            scene.render(16_666_667L)
+            scene.draw(16_666_667L)
             yield()
-            val frame2 = Bitmap.makeFromImage(scene.render(33_333_334L))
+            val frame2 = scene.pixels(33_333_334L)
             val h2 = measuredHeight
             return CardFrames(h0, h2, frame0, frame2)
         } finally {
@@ -489,12 +491,12 @@ class DesktopHorizontalScrollTest {
         try {
             var t = 0L
             suspend fun pump(n: Int = 6) = repeat(n) {
-                scene.render(t)
+                scene.draw(t)
                 t += 16_000_000L
                 yield()
             }
             pump(8)
-            val beforeBmp = Bitmap.makeFromImage(scene.render(t))
+            val beforeBmp = scene.pixels(t)
             val cardBottom = 12 + cardHeight
             val cardBg = beforeBmp.getColor(width / 2, (cardBottom - 3).coerceAtLeast(16))
             val barY = findScrollbarY(beforeBmp, (cardBottom - 24).coerceAtLeast(16), cardBottom - 1, CARD_LEFT + 4, width - CARD_LEFT - 4, cardBg)
@@ -513,7 +515,7 @@ class DesktopHorizontalScrollTest {
             }
             scene.sendPointerEvent(PointerEventType.Release, end, timeMillis = t / 1_000_000L, button = PointerButton.Primary)
             pump(6)
-            val afterBmp = Bitmap.makeFromImage(scene.render(t))
+            val afterBmp = scene.pixels(t)
             val thumbAfter = thumbPixelRange(afterBmp, barY, CARD_LEFT + 4, width - CARD_LEFT - 4, cardBg)!!
             assertTrue("$name dragging scrollbar thumb must move thumb right ($thumbBefore -> $thumbAfter)", thumbAfter.first > thumbBefore.first + 40)
             val contentMoved = diffPixelsInRect(beforeBmp, afterBmp, CARD_LEFT + 8, 16, width - CARD_LEFT - 8, barY - 6)
@@ -549,7 +551,7 @@ class DesktopHorizontalScrollTest {
             try {
                 var t = 0L
                 repeat(8) {
-                    scene.render(t)
+                    scene.draw(t)
                     t += 16_000_000L
                     yield()
                 }

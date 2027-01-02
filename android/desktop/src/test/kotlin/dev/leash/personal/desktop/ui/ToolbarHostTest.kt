@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import dev.leash.personal.desktop.draw
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
@@ -39,7 +40,7 @@ class ToolbarHostTest {
         }
         var t = 0L
         try {
-            test { scene.render(t); t += 16_000_000L; yield() }
+            test { scene.draw(t); t += 16_000_000L; yield() }
         } finally {
             scene.close()
         }

@@ -41,6 +41,7 @@ import dev.leash.personal.core.protocol.ProjectTint
 import dev.leash.personal.core.protocol.ProjectWakes
 import dev.leash.personal.desktop.chat.DesktopTranscript
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.components.LocalAppModel
 import dev.leash.personal.ui.components.LocalChatVersion
@@ -186,18 +187,21 @@ class ProjectThreadReturnTest {
         suspend fun stepFrame(deltaMs: Long = 16L): org.jetbrains.skia.Image {
             clock.nowNanos += deltaMs * 1_000_000L
             clock.fireDue()
-            val img = scene.render(clock.nowNanos)
+            scene.draw(clock.nowNanos)
             yield()
             // Run a second pass if coroutine work (e.g. LaunchedEffect) queued state right on this tick
             clock.fireDue()
-            val img2 = scene.render(clock.nowNanos)
+            val img = scene.render(clock.nowNanos)
             yield()
-            return img2
+            return img
         }
 
         suspend fun pump(frames: Int, deltaMs: Long = 16L): org.jetbrains.skia.Image {
             lateinit var last: org.jetbrains.skia.Image
-            repeat(frames) { last = stepFrame(deltaMs) }
+            repeat(frames) { n ->
+                if (n > 0) last.close()
+                last = stepFrame(deltaMs)
+            }
             return last
         }
 

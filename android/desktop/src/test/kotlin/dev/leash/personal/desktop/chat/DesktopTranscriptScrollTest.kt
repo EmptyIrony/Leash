@@ -38,6 +38,7 @@ import dev.leash.personal.core.protocol.ProjectNote
 import dev.leash.personal.core.protocol.ProjectNoteKind
 import dev.leash.personal.core.protocol.ProjectTaskStatus
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.projects.DesktopProjectThreads
 import dev.leash.personal.desktop.projects.LocalProjectThreads
 import dev.leash.personal.desktop.ui.DesktopTheme
@@ -97,7 +98,7 @@ class DesktopTranscriptScrollTest {
     private suspend fun pump(scene: ImageComposeScene, frames: Int = 8, startNanos: Long = 0L): Long {
         var t = startNanos
         repeat(frames) {
-            scene.render(t)
+            scene.draw(t)
             t += 16_000_000L
             yield()
         }
@@ -154,7 +155,7 @@ class DesktopTranscriptScrollTest {
             version++
 
             // Even on the very first frame after history arrives, SideEffect placed it near the end (no top flash)
-            scene.render(t)
+            scene.draw(t)
             t += 16_000_000L
             yield()
             assertTrue("expected no top flash on first loaded frame, firstVisible=${listState.firstVisibleItemIndex}", listState.firstVisibleItemIndex > 20)
@@ -223,7 +224,7 @@ class DesktopTranscriptScrollTest {
             },
         )
         try {
-            scene.render(0L)
+            scene.draw(0L)
             yield()
             assertTrue("first frame must already be near bottom, firstVisible=${listState.firstVisibleItemIndex}", listState.firstVisibleItemIndex > 180)
             pump(scene, frames = 8, startNanos = 16_000_000L)
@@ -793,7 +794,7 @@ class DesktopTranscriptScrollTest {
         )
         try {
             // Frame 0 measures the loader button + initial[0] before LaunchedEffect starts loadOlder()
-            scene.render(0L)
+            scene.draw(0L)
             val anchorBeforeLoad = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == initial[0].id }
             assertNotNull("first real row should be visible below the loader row", anchorBeforeLoad)
             val offsetBefore = anchorBeforeLoad!!.offset

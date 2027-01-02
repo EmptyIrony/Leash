@@ -17,6 +17,7 @@ import dev.leash.personal.core.Settings
 import dev.leash.personal.desktop.app.DesktopSettingsRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.res.Res
 import dev.leash.personal.desktop.res.set_notif_off
 import dev.leash.personal.desktop.res.set_notif_off_detail
@@ -61,7 +62,7 @@ class NotificationsSettingsTest {
         try {
             var t = 0L
             suspend fun frames(n: Int = 30) = repeat(n) {
-                scene.render(t)
+                scene.draw(t)
                 t += 16_000_000L
                 delay(1)
             }

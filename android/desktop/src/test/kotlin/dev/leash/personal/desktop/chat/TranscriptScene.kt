@@ -52,6 +52,7 @@ import dev.leash.personal.core.UnsupportedThoughtTranslationBackend
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.chat.LocalOpenFile
 import dev.leash.personal.ui.components.LocalAppModel
@@ -95,7 +96,7 @@ internal abstract class PointerScene {
     var t = 0L
 
     suspend fun frames(n: Int = 8) = repeat(n) {
-        scene.render(t)
+        scene.draw(t)
         t += 16_000_000L
         yield()
     }

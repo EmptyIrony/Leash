@@ -23,6 +23,7 @@ import dev.leash.personal.core.LeashLink
 import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.InspectorTarget
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.notify.ToastContent
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
@@ -273,7 +274,7 @@ class ProjectFilesTest {
         val projectShown get() = dev.leash.personal.desktop.app.DesktopNavigation.projectId(shell.navigation.selection)
 
         suspend fun frames(n: Int = 30) = repeat(n) {
-            scene.render(t)
+            scene.draw(t)
             t += 16_000_000L
             delay(1)
         }
