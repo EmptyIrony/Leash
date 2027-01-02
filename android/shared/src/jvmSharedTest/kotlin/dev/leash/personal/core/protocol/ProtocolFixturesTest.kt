@@ -164,6 +164,8 @@ class ProtocolFixturesTest {
         "WorkspaceCommandState" to serializer<WorkspaceCommandState>(),
         "WorkspaceContextArgs" to serializer<WorkspaceContextArgs>(),
         "WorkspaceContext" to serializer<WorkspaceContext>(),
+        "WorkspaceSameComputerArgs" to serializer<WorkspaceSameComputerArgs>(),
+        "WorkspaceSameComputerResult" to serializer<WorkspaceSameComputerResult>(),
         "SessionWorkspaceRef" to serializer<SessionWorkspaceRef>(),
         "LeashMeta" to serializer<LeashMeta>(),
         "CallProblem" to serializer<CallProblem>(),

@@ -55,6 +55,10 @@ pub struct TaskRec {
     pub brief: String,
     /// where its agent works (on that agent's computer)
     pub cwd: String,
+    /// It works in `cwd` through the Leash app on the bridge's own computer, as its agent does not see that computer's files
+    /// (own.rs). Only in a project that is bound to no computer; what a bound one's tasks get is in `ProjRec.workspace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<SessionWorkspaceRef>,
     /// its conversation has the brief
     pub briefed: bool,
     /// when its agent got it
@@ -104,7 +108,7 @@ impl TaskRec {
     pub fn moving(&self) -> bool { self.starting || self.tidying || self.task.handoff.is_some() }
     pub fn tree_is_active(&self) -> bool { self.task.worktree.as_ref().is_some_and(|w| w.state == ProjectWorktreeState::Active) }
     /// Its conversation works in a worktree that is gone: it cannot go on there.
-    pub fn homeless(&self) -> bool { !self.tree_is_active() && self.tree.as_ref().is_some_and(|t| t.cwd == self.cwd && t.agent == self.task.agent) }
+    pub fn homeless(&self) -> bool { !self.tree_is_active() && self.tree.as_ref().is_some_and(|t| t.cwd == self.cwd && (t.agent == self.task.agent || self.workspace.is_some())) }
 
     pub fn entry(&mut self, kind: ProjectEntryKind, fill: impl FnOnce(&mut ProjectEntry)) {
         let mut e = ProjectEntry { id: crate::crypto::random_hex(5), at: rt::now_ms(), kind, agent: None, text: None, work: None, status: None, reason: None, to: None };

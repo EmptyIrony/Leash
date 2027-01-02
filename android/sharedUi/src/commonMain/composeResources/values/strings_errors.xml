@@ -63,6 +63,8 @@
     <string name="call_agent_exited">The agent stopped. Try again once it is running.</string>
     <string name="call_timed_out">The computer took too long to answer.</string>
     <string name="call_workspace_offline">The desktop workspace computer is offline. Open Leash there with Local Workspace enabled.</string>
+    <string name="call_workspace_folder_not_allowed">Leash on that computer does not let agents work in this folder yet. Add the folder there in Settings › Local › Allowed Folders.</string>
+    <string name="call_workspace_folder_not_allowed_path">Leash on that computer does not let agents work in %1$s yet. Add the folder there in Settings › Local › Allowed Folders.</string>
     <string name="call_bridge_stopping">The bridge is shutting down.</string>
     <string name="call_cannot_resume">%1$s cannot open earlier conversations.</string>
     <string name="call_unknown_agent">The bridge has no agent called %1$s.</string>

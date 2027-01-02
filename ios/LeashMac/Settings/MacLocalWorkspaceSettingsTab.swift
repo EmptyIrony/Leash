@@ -145,7 +145,7 @@ struct MacLocalWorkspaceSettingsTab: View {
         } header: {
             Text("Local Workspace")
         } footer: {
-            Text("Projects on the bridge are not affected. Choose the computer when you start a conversation.")
+            Text("Choose the computer when you start a conversation. A project on this Mac also uses it for tasks it gives to an agent that cannot open its folder itself, such as one in a container here.")
         }
     }
 

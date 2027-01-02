@@ -38,6 +38,7 @@ mod gitstate;
 mod glob;
 mod inside;
 mod kept;
+pub mod own;
 pub mod peer;
 mod regex;
 mod render;
@@ -53,7 +54,7 @@ mod tests;
 
 pub use client::RemoteWorkspaceClient;
 pub use ext::WorkspaceExtension;
-pub use peer::{LocalMcpExtension, PeerCallError, WorkspacePeers, LOCAL_MCP_SERVER};
+pub use peer::{LocalMcpExtension, NotHere, PeerCallError, WorkspacePeers, LOCAL_MCP_SERVER};
 pub use server::WorkspaceServer;
 pub use settings::{agent_enabled, workspace_setting, TunnelConfig, WorkspaceConfig, WorkspaceSetting};
 

@@ -105,8 +105,8 @@ pub fn materialize(entry: &Value, d: &Deps) -> Value {
         "codex-local" => {
             let adapter = find_codex_adapter(d);
             let (command, args) = adapter_run(&adapter, d);
-            // no browser sign-in from a phone
-            let mut o = spread(obj! { "home" => d.home.as_str(), "env" => obj! { "NO_BROWSER" => "1" }, "command" => command, "args" => args }, entry);
+            // no browser sign-in from a phone; default quota="codex" so saved configs without "quota" inherit it
+            let mut o = spread(obj! { "home" => d.home.as_str(), "quota" => "codex", "env" => obj! { "NO_BROWSER" => "1" }, "command" => command, "args" => args }, entry);
             o.set("adapter", adapter_json(&adapter));
             o
         }

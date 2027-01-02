@@ -33,6 +33,7 @@
   "abilities": [
     "tools",
     "backgroundCommands",
-    "projectContext"
+    "projectContext",
+    "sameComputer"
   ]
 }
