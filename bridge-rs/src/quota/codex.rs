@@ -228,87 +228,6 @@ pub fn normalize_codex_rate_limits(result: &Value) -> Option<Value> {
     })
 }
 
-/// Redact emails, bearer/JWT/API tokens, and accountId fragments from any error string before it
-/// can reach a log or an app.
-pub fn sanitize_codex_error(raw: &str) -> String {
-    let cleaned = super::tail::tui_text(raw, None, 220);
-    let cleaned = cleaned.strip_prefix(": ").unwrap_or(&cleaned);
-    let mut out = String::with_capacity(cleaned.len());
-    let mut redact_next = false;
-    for tok in cleaned.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        let lower = tok.to_ascii_lowercase();
-        if redact_next {
-            out.push_str("<redacted>");
-            redact_next = false;
-            continue;
-        }
-        if lower == "bearer" {
-            out.push_str("Bearer");
-            redact_next = true;
-            continue;
-        }
-        if is_secret_token(tok, &lower) {
-            out.push_str("<redacted>");
-            continue;
-        }
-        if let Some(redacted) = redact_key_value(tok) {
-            out.push_str(&redacted);
-            continue;
-        }
-        out.push_str(tok);
-    }
-    let count = out.chars().count();
-    if count > 160 {
-        format!("{}…", out.chars().take(159).collect::<String>())
-    } else {
-        out
-    }
-}
-
-fn is_secret_token(tok: &str, lower: &str) -> bool {
-    let trimmed = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '}' | '{'));
-    let tl = lower.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '(' | '}' | '{'));
-    // JWTs (`eyJ... . ...`), OpenAI API / session keys (`sk-...`, `sess-...`), or very long opaque tokens
-    if trimmed.starts_with("eyJ") && trimmed.matches('.').count() >= 2 {
-        return true;
-    }
-    if (tl.starts_with("sk-") || tl.starts_with("sess-")) && trimmed.len() >= 12 {
-        return true;
-    }
-    false
-}
-
-fn redact_key_value(tok: &str) -> Option<String> {
-    let (sep_idx, sep) = tok
-        .find('=')
-        .map(|i| (i, '='))
-        .or_else(|| tok.find(':').map(|i| (i, ':')))?;
-    let key = tok[..sep_idx]
-        .trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | '(' | '['))
-        .to_ascii_lowercase();
-    let sensitive = matches!(
-        key.as_str(),
-        "accountid"
-            | "account_id"
-            | "chatgpt_account_id"
-            | "email"
-            | "token"
-            | "access_token"
-            | "accesstoken"
-            | "refresh_token"
-            | "refreshtoken"
-            | "id_token"
-            | "idtoken"
-            | "authorization"
-            | "api_key"
-            | "apikey"
-    );
-    sensitive.then(|| format!("{}{}<redacted>", &tok[..sep_idx], sep))
-}
-
 fn map_rpc_error(err: &Value) -> String {
     let raw = err.get("message").as_str().unwrap_or("");
     let lower = raw.to_ascii_lowercase();
@@ -321,14 +240,16 @@ fn map_rpc_error(err: &Value) -> String {
     {
         return "Codex is not signed in".into();
     }
-    if lower.contains("unauthorized") || lower.contains("401") || lower.contains("token_expired") || lower.contains("token_revoked") {
+    if lower.contains("unauthorized")
+        || lower.contains("401")
+        || lower.contains("token_expired")
+        || lower.contains("token_revoked")
+    {
         return "Codex sign-in expired".into();
     }
-    let clean = sanitize_codex_error(raw);
-    if clean.is_empty() {
-        "codex rate limits unavailable".into()
-    } else {
-        clean
+    match err.get("code").as_f64().filter(|c| c.is_finite() && c.fract() == 0.0) {
+        Some(code) => format!("codex rate limits unavailable (code {})", code as i64),
+        None => "codex rate limits unavailable".into(),
     }
 }
 
@@ -338,8 +259,8 @@ fn write_line(stdin: &Arc<Mutex<Option<ChildStdin>>>, msg: &Value) -> Result<(),
         return Err("codex stdin closed".into());
     };
     let line = format!("{}\n", msg.to_json());
-    s.write_all(line.as_bytes()).map_err(|e| format!("write to codex failed: {}", crate::acp::io_code(&e)))?;
-    s.flush().map_err(|e| format!("flush to codex failed: {}", crate::acp::io_code(&e)))
+    s.write_all(line.as_bytes()).map_err(|_| "write to codex failed".to_string())?;
+    s.flush().map_err(|_| "flush to codex failed".to_string())
 }
 
 fn id_is(msg: &Value, expected: i64) -> bool {
@@ -401,7 +322,7 @@ impl CodexQuotaPoller {
             return Err("codex CLI not found".into());
         };
         let spec = platform::spawn_spec(&bin, &self.args, self.platform, &self.env)
-            .map_err(|e| sanitize_codex_error(&e))?;
+            .map_err(|_| "failed to start codex".to_string())?;
         let mut cmd = platform::command_for(&spec);
         cmd.env_clear()
             .envs(self.env.iter())
@@ -410,7 +331,7 @@ impl CodexQuotaPoller {
             .stderr(Stdio::piped());
 
         let mut child = platform::spawn(cmd, true)
-            .map_err(|e| format!("failed to start codex: {}", crate::acp::io_code(&e)))?;
+            .map_err(|_| "failed to start codex".to_string())?;
         let pid = child.id();
         {
             let mut g = self.active_pid.lock().unwrap();
@@ -434,18 +355,12 @@ impl CodexQuotaPoller {
             exited_reaper.resolve(status);
         });
 
-        let stderr_buf: Deferred<String> = Deferred::new();
-        let stderr_done = stderr_buf.clone();
+        // Drain stderr so the child never blocks on a full pipe; never forward its text.
         rt::spawn("codex-quota-stderr", move || {
-            let mut buf = Vec::new();
             if let Some(mut se) = stderr {
-                let mut limited = se.by_ref().take(4096);
-                let _ = limited.read_to_end(&mut buf);
-                // Drain remaining bytes so the child never blocks on a full stderr pipe.
                 let mut sink = [0u8; 1024];
                 while se.read(&mut sink).unwrap_or(0) > 0 {}
             }
-            stderr_done.resolve(String::from_utf8_lossy(&buf).into_owned());
         });
 
         let outcome: Deferred<QuotaResult> = Deferred::new();
@@ -494,18 +409,8 @@ impl CodexQuotaPoller {
 
         if let Err(ref mut msg) = result {
             if msg == "codex app-server exited early" {
-                let code_part = status
-                    .and_then(|s| s.code())
-                    .map(|c| format!(" (exit {})", c))
-                    .unwrap_or_default();
-                let tail = stderr_buf
-                    .wait_timeout(200)
-                    .map(|s| sanitize_codex_error(&s))
-                    .unwrap_or_default();
-                if tail.is_empty() {
-                    *msg = format!("codex app-server exited early{}", code_part);
-                } else {
-                    *msg = format!("codex app-server exited early{}: {}", code_part, tail);
+                if let Some(code) = status.and_then(|s| s.code()) {
+                    *msg = format!("codex app-server exited early (exit {})", code);
                 }
             }
         }
@@ -539,7 +444,7 @@ fn run_protocol(stdin: &Arc<Mutex<Option<ChildStdin>>>, stdout: Option<std::proc
         line.clear();
         let n = reader
             .read_line(&mut line)
-            .map_err(|e| format!("read from codex failed: {}", crate::acp::io_code(&e)))?;
+            .map_err(|_| "read from codex failed".to_string())?;
         if n == 0 {
             return Err("codex app-server exited early".into());
         }

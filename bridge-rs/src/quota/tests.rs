@@ -269,16 +269,6 @@ fn resolve_codex_bin_prefers_env_then_path_then_bundled() {
     );
 }
 
-#[test]
-fn sanitize_codex_error_redacts_secrets_and_emails() {
-    let raw = "auth failed for alice@example.com accountId=acct_999 Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig sk-live1234567890abcdef";
-    let clean = sanitize_codex_error(raw);
-    assert!(!clean.contains("alice@example.com"), "{}", clean);
-    assert!(!clean.contains("acct_999"), "{}", clean);
-    assert!(!clean.contains("eyJhbGci"), "{}", clean);
-    assert!(!clean.contains("sk-live1234567890"), "{}", clean);
-}
-
 #[cfg(unix)]
 #[test]
 fn codex_poller_handles_notifications_cache_errors_malformed_timeout_and_stop() {
@@ -302,8 +292,8 @@ if (mode === 'hang') {
   process.on('SIGTERM', () => {}); // ignore SIGTERM so SIGKILL escalation is exercised
   setInterval(() => {}, 10000);
 } else if (mode === 'early_exit') {
-  process.stderr.write('fatal for user@example.com token=eyJhbGciOiJIUzI1NiJ9.a.b\n');
-  process.exit(2);
+  process.stderr.write('fatal for user@example.com accountId: abc123 {"accountId": "acct_json"} Bearer eyJhbGciOiJIUzI1NiJ9.a.b sk-secret1234567890\n');
+  process.exit(3);
 } else {
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
@@ -323,6 +313,17 @@ rl.on('line', (line) => {
     }
     if (mode === 'api_key') {
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'chatgpt authentication required to read rate limits' } }) + '\n');
+      return;
+    }
+    if (mode === 'unknown_rpc_error') {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        error: {
+          code: -32603,
+          message: 'failed for user@example.com accountId: abc123 {"accountId": "acct_json"} Bearer eyJhbGciOiJIUzI1NiJ9.a.b sk-secret1234567890'
+        }
+      }) + '\n');
       return;
     }
     if (mode === 'hang_after_init') {
@@ -416,12 +417,11 @@ rl.on('line', (line) => {
     let pid_m: u32 = std::fs::read_to_string(&pid_mal).unwrap().trim().parse().unwrap();
     assert!(!crate::platform::signal(pid_m, 0, false), "child must be killed on malformed output");
 
-    // 4. Early exit redacts email and JWT from stderr.
+    // 4. Unknown RPC error and early exit never forward codex text (email, accountId, JSON, tokens).
+    let p_rpc = make_poller("unknown_rpc_error", "", "", 5000);
+    assert_eq!(p_rpc.refresh(0).unwrap_err(), "codex rate limits unavailable (code -32603)");
     let p_die = make_poller("early_exit", "", "", 5000);
-    let e_die = p_die.refresh(0).unwrap_err();
-    assert!(e_die.contains("exited early (exit 2)"), "{}", e_die);
-    assert!(!e_die.contains("user@example.com"), "{}", e_die);
-    assert!(!e_die.contains("eyJhbGci"), "{}", e_die);
+    assert_eq!(p_die.refresh(0).unwrap_err(), "codex app-server exited early (exit 3)");
 
     // 5. Timeout kills hung child (even ignoring SIGTERM) before refresh() returns.
     let pid_to = format!("{}/to.pid", work);

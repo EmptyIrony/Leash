@@ -15,7 +15,7 @@ mod tail;
 #[cfg(test)]
 mod tests;
 
-pub use codex::{normalize_codex_rate_limits, resolve_codex_bin, sanitize_codex_error, CodexQuotaPoller};
+pub use codex::{normalize_codex_rate_limits, resolve_codex_bin, CodexQuotaPoller};
 pub use statusline::{sink_main, QuotaPoller, SpawnFn, SpawnReq, Spawned};
 pub use tail::tui_tail;
 
