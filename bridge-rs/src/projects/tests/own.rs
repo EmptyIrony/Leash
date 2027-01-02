@@ -33,8 +33,10 @@ fn start(container: Option<bool>) -> Own {
     let mut t = setup_with(|id, o| {
         o.extensions = Some(host.clone());
         o.workspace_peers = Some(peers.clone());
-        if id == "codex" { o.remote = Some(true); o.container = container; }
+        if id == "codex" { o.remote = Some(true); o.container = container; o.agent_env.insert("MOCK_MCP_ACP".into(), "1".into()); }
     }, false);
+    // both mocks number their conversations from s1: advance claude so WorkspacePeers (keyed by sessionId) never collides
+    for _ in 0..9 { let _ = t.claude.new_session(None, obj! { "cwd" => t.home.as_str() }); }
     t.ext = Some(ext);
     t.p.stop();
     t.p = Projects::new(ProjectsOptions::new(vec![]));
