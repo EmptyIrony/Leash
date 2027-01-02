@@ -818,6 +818,65 @@ class DesktopComposerBarTest {
         }
     }
 
+    @Test
+    fun codexComposerBarShowsWeeklyQuotaAndModelScopedPool() {
+        val codexQuota = QuotaInfo(
+            fetchedAt = 0L,
+            pools = listOf(
+                QuotaPool(
+                    id = "codex",
+                    label = "Codex",
+                    model = null,
+                    countsInSummary = true,
+                    buckets = listOf(QuotaBucket(id = "codex-weekly", window = "weekly", remainingFraction = 0.72)),
+                ),
+                QuotaPool(
+                    id = "spark",
+                    label = "Codex Spark",
+                    model = "gpt-5.3-codex-spark",
+                    countsInSummary = false,
+                    buckets = listOf(QuotaBucket(id = "spark-weekly", window = "weekly", remainingFraction = 0.25)),
+                ),
+            ),
+        )
+        fun codexStore(modelId: String) = ChatStore("codex-bar").apply {
+            agent = "codex"
+            configOptions = listOf(
+                ConfigOption(
+                    id = "model",
+                    name = "Model",
+                    category = "model",
+                    type = "select",
+                    current = JsonPrimitive(modelId),
+                    choices = listOf(
+                        ConfigChoice("gpt-5.4", "GPT-5.4", null, null),
+                        ConfigChoice("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", null, null),
+                    ),
+                ),
+            )
+        }
+        val stateWithQuota = AppState(connection = LinkState.Connected, quotas = mapOf("codex" to codexQuota))
+
+        withBarScene(stateWithQuota, codexStore("gpt-5.4"), locale = Locale.US) { measureAt ->
+            val snap = measureAt(760)
+            assertTrue("expected weekly Codex quota, got ${snap.texts.map { it.first }}", snap.hasText("Week 72%"))
+            assertNotNull("expected Codex quota tooltip", snap.control { it == "Codex" })
+        }
+
+        withBarScene(stateWithQuota, codexStore("gpt-5.3-codex-spark"), locale = Locale.US) { measureAt ->
+            val snap = measureAt(760)
+            assertTrue("expected model-scoped Codex quota, got ${snap.texts.map { it.first }}", snap.hasText("Week 25%"))
+            assertNotNull("expected scoped pool tooltip", snap.control { it == "Codex Spark" })
+        }
+
+        val stateWithoutQuota = AppState(connection = LinkState.Connected, quotas = emptyMap())
+        withBarScene(stateWithoutQuota, codexStore("gpt-5.4"), locale = Locale.US) { measureAt ->
+            val snap = measureAt(760)
+            assertTrue("expected placeholder Quota label without bridge reading, got ${snap.texts.map { it.first }}", snap.hasText("Quota"))
+            assertFalse("must not show a percentage without bridge reading", snap.texts.any { "%" in it.first })
+        }
+    }
+
     private companion object {
         const val PLACEHOLDER = "问 Claude…"
     }
