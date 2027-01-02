@@ -10,6 +10,7 @@ use crate::protocol::*;
 use std::process::Command;
 
 mod approve;
+mod own;
 
 // ------------------------------------------------------------------ on their own
 
@@ -992,7 +993,7 @@ fn stub_task(id: &str, agent: &str, cwd: &str) -> TaskRec {
             wait: None, running: false, step: String::new(), summary: None, isolation: ProjectIsolation::Shared, worktree: None, handoff: None,
             outputs: vec![], spans: vec![], stats: ProjectStats::default(), created_at: 0, updated_at: 0,
         },
-        entries: vec![], brief: String::new(), cwd: cwd.into(), briefed: true, since: 0, tree: None, paths: vec![], summed_up: false, marked: false,
+        entries: vec![], brief: String::new(), cwd: cwd.into(), workspace: None, briefed: true, since: 0, tree: None, paths: vec![], summed_up: false, marked: false,
         follow: Default::default(), follow_turn: Default::default(), live: None, ended: (0, 0), starting: false, called_off: false, sending: vec![], tidying: false, by_user: false, user_sent: false,
     }
 }

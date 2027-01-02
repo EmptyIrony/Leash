@@ -112,6 +112,8 @@ pub enum CallFailure {
     CommandRunning,
     /// Desktop workspace peer is offline or disconnected.
     WorkspaceOffline,
+    /// The Leash app on the computer that has the folder `path` does not open it to agents (the user has to allow it there).
+    WorkspaceFolderNotAllowed,
 }
 
 /// What an agent cannot do (`unsupported`).
@@ -192,7 +194,8 @@ pub struct CallProblem {
     pub size: Option<Count>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<Count>,
-    /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far).
+    /// `fileNotFound`, `fileUnreadable`: the path (absolute when the bridge got that far). `workspaceFolderNotAllowed`: the
+    /// folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// `fileUnreadable`: the system's error code (`EACCES`, `EISDIR`, …), shown as it is.

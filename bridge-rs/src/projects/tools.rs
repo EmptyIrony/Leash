@@ -33,7 +33,7 @@ impl Projects {
                 "prompt" => text("The brief, in English: the goal, what to look at, the limits, and what to report back"),
                 "agent" => obj! { "type" => "string", "enum" => self.order.clone(), "description" => format!("Leave this out: the task then goes to your own kind of agent. Name another one only when the user asked for that agent. {}", agents.join(", ")) },
                 "isolation" => obj! { "type" => "string", "enum" => arr!["shared", "worktree"], "description" => "shared (default): in the project's folder. worktree: in a git worktree and on a branch of its own, for tasks that write to the same repository at the same time" },
-                "folder" => text("Only for an agent on another computer: the project's folder there, when you are told it is not known"),
+                "folder" => text("Leave this out at first, also for an agent on another computer: the bridge often knows the way. Only when you are told that the project's folder there is not known: that folder, as the user names it"),
             }, arr!["title", "prompt"]),
             tool("list_tasks", "List Tasks", "Every task of the project with its status and latest line.", Value::object(), arr![]),
             tool("read_task", "Read Task", "One task in full: its brief, status, last answer, what it produced, and its recent record.", obj! { "task_id" => id() }, arr!["task_id"]),
@@ -166,7 +166,7 @@ impl Projects {
     fn with(&self, pid: &str, f: impl FnOnce(&super::ProjRec) -> String) -> Result<String, String> { self.lock().project(pid).map(f).ok_or_else(|| "The project is gone.".into()) }
 
     fn spawn_task(&self, pid: &str, title: String, brief: String, agent: &str, isolation: &str, folder: &str) -> Result<String, String> {
-        let (own, home, peer_id, tid) = {
+        let (own, home, mut peer_id, tid) = {
             let st = self.lock();
             room(&st, pid)?;
             let p = st.project(pid).ok_or("The project is gone.")?;
@@ -174,6 +174,7 @@ impl Projects {
         };
         let agent = if agent.is_empty() { own.clone() } else { self.order.iter().find(|id| id.eq_ignore_ascii_case(agent) || self.label(id).eq_ignore_ascii_case(agent)).cloned().ok_or_else(|| format!("No agent \"{}\". The agents: {}.", agent, self.order.join(", ")))? };
         let h = self.hub(&agent).map_err(|e| e.message)?;
+        let mut workspace = None;
         let (cwd, learned) = if let Some(ref pid_peer) = peer_id {
             let peer = self.workspace_peers.as_ref().and_then(|wp| wp.peer(pid_peer));
             let plat = peer_platform(&home, peer.as_ref().map(|p| p.platform));
@@ -181,7 +182,15 @@ impl Projects {
             let dir = resolve_peer_task_folder(&home, folder, peer_home, plat)?;
             (dir, false)
         } else {
-            self.folder_for((&own, &home), (&own, &home), &h, Some(folder)).map_err(|_| format!("{} works on another computer. Ask the user which folder there has this project, then pass it as folder.", h.label))?
+            match self.folder_for((&own, &home), (&own, &home), &h, Some(folder)) {
+                Ok(found) => found,
+                Err(_) => {
+                    workspace = self.bind_here(&own, &h, &home).map_err(|e| e.message)?;
+                    let Some(ws) = &workspace else { return Err(format!("{} works on another computer. Ask the user which folder there has this project, then pass it as folder.", h.label)) };
+                    peer_id = Some(ws.peer_id.clone());
+                    (home.clone(), false)
+                }
+            }
         };
         if learned { self.places.keep(); }
         let title = clip_str(&title, 120);
@@ -207,7 +216,7 @@ impl Projects {
             return Err(e);
         }
         let cwd = tree.as_ref().map(|(t, _)| t.cwd.clone()).unwrap_or(cwd);
-        self.add_task(&mut st, pid, NewTask { title: title.clone(), brief, agent, cwd, id: tid.clone(), tree });
+        self.add_task(&mut st, pid, NewTask { title: title.clone(), brief, agent, cwd, id: tid.clone(), tree, workspace });
         Ok(format!("Started task [{}] \"{}\" with {}.{} You are told when it is through.", tid, title, h.label, note))
     }
 

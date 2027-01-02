@@ -19318,12 +19318,22 @@
         }
       }
     },
-    "Projects on the bridge are not affected. Choose the computer when you start a conversation.": {
+    "Leash on that computer does not let agents work in %@ yet. Add the folder there in Settings › Local › Allowed Folders.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bridge 上的项目不受影响。新建对话时可以选择在哪台电脑上工作。"
+            "value": "那台电脑上的 Leash 尚未允许 Agent 在 %@ 中工作。请在那里的“设置 › 本机 › 允许访问的文件夹”中添加。"
+          }
+        }
+      }
+    },
+    "Choose the computer when you start a conversation. A project on this Mac also uses it for tasks it gives to an agent that cannot open its folder itself, such as one in a container here.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建对话时可以选择在哪台电脑上工作。这台 Mac 上的项目把任务交给打不开其文件夹的 Agent（例如运行在本机容器里的 Agent）时，也会用到它。"
           }
         }
       }

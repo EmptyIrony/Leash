@@ -267,7 +267,7 @@ fn make_hub(p: &Planned, s: &Shared) -> Hub {
             Some(obj! { "command" => found, "args" => plan.args, "env" => env_json(&run_env(&m)) })
         })),
         state_dir: Some(config::config_dir()), extensions: Some(s.host.clone()), prompt_via: is_agy.then(|| "antigravity".into()), default_mode, orchestrator, on_orchestrator_change,
-        remote: Some(is_remote), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), prompt_cache, update_agent, local_helper,
+        remote: Some(is_remote), container: a.get("container").as_bool(), phone: Some(s.phone.clone()), usage: Some(s.usage.clone()), prompt_cache, update_agent, local_helper,
         ..Default::default()
     });
     *hub_cell.lock().unwrap() = Some(hub.downgrade());
@@ -375,6 +375,7 @@ pub fn serve(cfg: Value, d: Deps) -> i32 {
     // names both a URL and a token. A `tunnel://` URL additionally starts the reverse tunnel listener (only when
     // `workspace.tunnel.listen` is configured) and routes requests over it instead of the HTTP fetch.
     let workspace_peers = crate::workspace::WorkspacePeers::new(Some(&dir));
+    if let Some(folder) = crate::workspace::own::private_folder() { workspace_peers.keep_words_in(folder); }
     let ws_setting = crate::workspace::workspace_setting(&cfg, &platform::process_env());
     let mut workspace_run: Option<crate::workspace::WorkspaceConfig> = None;
     let mut static_ws_client: Option<Arc<crate::workspace::RemoteWorkspaceClient>> = None;

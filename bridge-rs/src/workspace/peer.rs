@@ -19,11 +19,12 @@ use crate::json::{self, Value};
 use crate::protocol::{
     self, CallFailure, CallProblem, SessionWorkspaceRef, WorkspaceAbility, WorkspaceAnnounceFrame, WorkspaceCancelPush,
     WorkspaceMcpServerInfo, WorkspacePeerSummary, WorkspaceRequestKind, WorkspaceRequestPush,
-    WorkspaceResponseFrame, WorkspaceSkillInfo, WorkspacesPush,
+    WorkspaceResponseFrame, WorkspaceSameComputerArgs, WorkspaceSameComputerResult, WorkspaceSkillInfo, WorkspacesPush,
 };
 use crate::rt::{Cancel, Deferred};
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use super::own::Word;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const LOCAL_MCP_SERVER: &str = "local_mcp";
 const MAX_REMEMBERED_SESSIONS: usize = 500;
@@ -31,6 +32,8 @@ const MCP_LIST_TIMEOUT_MS: u64 = 8_000;
 const MCP_CALL_TIMEOUT_MS: u64 = 120_000;
 const MAX_PERMISSION_STRING: usize = 2000;
 const MAX_TITLE_CHARS: usize = 120;
+const PROOF_TIMEOUT_MS: u64 = 5_000;
+const LOOK_TIMEOUT_MS: u64 = 10_000;
 
 /// Structured failure from calling a desktop workspace peer, so RPC endpoints return protocol `CallFailure` kinds
 /// (`WorkspaceOffline` / `TimedOut`) instead of raw English sentences.
@@ -71,6 +74,27 @@ impl PeerCallError {
 struct PeerConn {
     client: ClientRef,
     info: WorkspacePeerSummary,
+    /// this connection has shown that the app is on the bridge's own computer (own.rs)
+    own: bool,
+}
+
+/// The app on this computer as it was when it was last connected.
+struct Left { name: String, switched_off: bool }
+
+/// Why the app on this computer cannot open a folder for an agent, as far as the bridge knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotHere {
+    /// No connected app has shown to be on this computer since the bridge started. Whether Leash is closed here or its
+    /// local workspace is off cannot be told: an app with it off says nothing of itself.
+    Unseen,
+    /// It was connected and is not any more.
+    Left { name: String },
+    /// The user switched its local workspace off while it was connected.
+    SwitchedOff { name: String },
+    /// It is connected and did not answer in time.
+    Silent { name: String },
+    /// It does not open this folder (`why`: its own words).
+    Refused { name: String, why: String },
 }
 
 struct PendingCall {
@@ -91,6 +115,10 @@ struct State {
     waits: HashMap<String, PendingCall>,
     /// Persisted sessionId -> desktop workspace binding (oldest first, capped at MAX_REMEMBERED_SESSIONS).
     sessions: VecDeque<(String, SessionWorkspaceRef)>,
+    /// Peers that conversations were bound to because they were on this computer, kept with `sessions`. Another computer
+    /// can come under the same id (a copied home folder): nothing is asked of a connection that has not shown it is here.
+    own_only: BTreeSet<String>,
+    left: Option<Left>,
 }
 
 pub(crate) fn sanitize_mcp_segment(s: &str) -> String {
@@ -115,6 +143,8 @@ pub struct WorkspacePeers {
     st: Mutex<State>,
     /// Serializes atomic disk writes of `workspace-sessions.json` outside `st`.
     saving: Mutex<()>,
+    /// Where own.rs writes its words; unset: no app can show that it is on this computer.
+    private: OnceLock<String>,
 }
 
 impl WorkspacePeers {
@@ -123,7 +153,9 @@ impl WorkspacePeers {
         let mut st = State::default();
         if let Some(ref f) = state_file {
             if let Ok(raw) = std::fs::read_to_string(f) {
-                match json::parse(&raw).ok().and_then(|v| v.get("sessions").as_object().cloned()) {
+                let read = json::parse(&raw).unwrap_or_default();
+                st.own_only = read.get("ownOnly").items().iter().filter_map(|x| x.as_str().map(String::from)).collect();
+                match read.get("sessions").as_object().cloned() {
                     Some(map) => {
                         for (sid, val) in map.iter() {
                             if let Ok(binding) = protocol::from_value::<SessionWorkspaceRef>(val) {
@@ -139,7 +171,65 @@ impl WorkspacePeers {
                 }
             }
         }
-        Arc::new(WorkspacePeers { state_file, st: Mutex::new(st), saving: Mutex::new(()) })
+        Arc::new(WorkspacePeers { state_file, st: Mutex::new(st), saving: Mutex::new(()), private: OnceLock::new() })
+    }
+
+    /// Apps can show from here on that they are on this computer, with words in `folder` (own::private_folder).
+    pub fn keep_words_in(&self, folder: String) { let _ = self.private.set(folder); }
+
+    /// Whether an app can show at all that it is on this computer.
+    pub fn can_prove(&self) -> bool { self.private.get().is_some() }
+
+    /// This connection of the peer's has shown that it is on the bridge's own computer.
+    pub fn is_own(&self, peer_id: &str) -> bool {
+        self.st.lock().unwrap_or_else(|p| p.into_inner()).peers.get(peer_id).is_some_and(|p| p.own)
+    }
+
+    /// Has the peer show that it is on the bridge's own computer, unless its connection did before. Anything but the right
+    /// answer, in time, on the same connection is a no. Blocks.
+    pub fn prove(self: &Arc<Self>, peer_id: &str) -> bool {
+        let Some(base) = self.private.get() else { return false };
+        let asked = {
+            let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(p) = st.peers.get(peer_id) else { return false };
+            if p.own { return true; }
+            if !st.abilities.get(peer_id).is_some_and(|a| a.contains(&WorkspaceAbility::SameComputer)) { return false; }
+            p.client.id
+        };
+        let Ok(word) = Word::write(base) else { return false };
+        let args = protocol::to_value(&WorkspaceSameComputerArgs { id: word.id.clone() });
+        let said = self.call_peer_typed(peer_id, WorkspaceRequestKind::SameComputer, None, args, PROOF_TIMEOUT_MS, None);
+        let right = said.ok().and_then(|v| protocol::from_value::<WorkspaceSameComputerResult>(&v).ok()).is_some_and(|r| r.word == word.word);
+        if !right { return false; }
+        let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(p) = st.peers.get_mut(peer_id).filter(|p| p.client.id == asked) else { return false };
+        p.own = true;
+        st.left = None;
+        true
+    }
+
+    /// The app on the bridge's own computer that opens `folder` to agents. The app itself looks at the folder, as it does
+    /// for every request. From here on its id stands for this computer (see `own_only`). Blocks.
+    pub fn on_this_computer(self: &Arc<Self>, folder: &str) -> Result<WorkspacePeerSummary, NotHere> {
+        let mut why = None;
+        for p in self.peers() {
+            if !self.prove(&p.peer_id) { continue; }
+            match self.call_peer_typed(&p.peer_id, WorkspaceRequestKind::Browse, Some(folder), Value::object(), LOOK_TIMEOUT_MS, None) {
+                Ok(_) => {
+                    self.st.lock().unwrap_or_else(|e| e.into_inner()).own_only.insert(p.peer_id.clone());
+                    return Ok(p);
+                }
+                Err(PeerCallError::Other(e)) => why = Some(NotHere::Refused { name: p.name, why: e }),
+                Err(PeerCallError::TimedOut { .. } | PeerCallError::Cancelled) => why = why.or(Some(NotHere::Silent { name: p.name })),
+                // it went this moment: `left` has it
+                Err(PeerCallError::Offline { .. }) => {}
+            }
+        }
+        Err(why.unwrap_or_else(|| match &self.st.lock().unwrap_or_else(|p| p.into_inner()).left {
+            Some(l) if l.switched_off => NotHere::SwitchedOff { name: l.name.clone() },
+            Some(l) => NotHere::Left { name: l.name.clone() },
+            None => NotHere::Unseen,
+        }))
     }
 
     /// Process a `workspace_announce` frame from a desktop client. Returns `true` if the online peer snapshot changed.
@@ -150,7 +240,9 @@ impl WorkspacePeers {
         }
         let (changed, dropped, reason) = {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            let own = st.peers.values().find(|p| p.client.id == client.id && p.own).map(|p| p.info.name.clone());
             if !frame.enabled {
+                if let Some(name) = own { st.left = Some(Left { name, switched_off: true }); }
                 let before = st.peers.len();
                 let removed_ids: Vec<String> = st.peers.iter().filter(|(_, p)| p.client.id == client.id).map(|(id, _)| id.clone()).collect();
                 st.peers.retain(|_, p| p.client.id != client.id);
@@ -194,7 +286,7 @@ impl WorkspacePeers {
                 }
                 st.abilities.insert(peer_id.clone(), frame.abilities.unwrap_or_default());
                 st.known_peers.insert(peer_id.clone(), next.clone());
-                st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next });
+                st.peers.insert(peer_id, PeerConn { client: client.clone(), info: next, own: own.is_some() });
                 let dropped = displaced_client.map(|old_id| drain_client_waits(&mut st, old_id)).unwrap_or_default();
                 (changed, dropped, "the desktop workspace peer reconnected")
             }
@@ -210,6 +302,8 @@ impl WorkspacePeers {
     pub fn on_disconnect(&self, client_id: u64) -> bool {
         let (changed, dropped) = {
             let mut st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+            let own = st.peers.values().find(|p| p.client.id == client_id && p.own).map(|p| p.info.name.clone());
+            if let Some(name) = own { st.left = Some(Left { name, switched_off: false }); }
             let before = st.peers.len();
             let gone: Vec<String> = st.peers.iter().filter(|(_, p)| p.client.id == client_id).map(|(id, _)| id.clone()).collect();
             for id in &gone {
@@ -339,7 +433,9 @@ impl WorkspacePeers {
                 for (sid, b) in &st.sessions {
                     sessions.set(sid.clone(), protocol::to_value(b));
                 }
-                obj! { "sessions" => sessions }.to_json_pretty() + "\n"
+                let mut all = obj! { "sessions" => sessions };
+                if !st.own_only.is_empty() { all.set("ownOnly", st.own_only.iter().map(|x| Value::from(x.as_str())).collect::<Vec<_>>()); }
+                all.to_json_pretty() + "\n"
             })
         };
         if let Some(text) = snapshot {
@@ -401,6 +497,9 @@ impl WorkspacePeers {
         if cancel.is_some_and(Cancel::is_cancelled) {
             return Err(PeerCallError::Cancelled);
         }
+        // a new connection of an app that stands for this computer shows that first
+        let proving = kind == WorkspaceRequestKind::SameComputer;
+        if !proving && self.unproven(peer_id) { self.prove(peer_id); }
         let req_id = format!("ws-{}", crate::crypto::uuid());
         let tx: Deferred<Result<Value, PeerCallError>> = Deferred::new();
         // Look up peer and register the waiter under ONE lock so a disconnect cannot slip in between (BR S6).
@@ -415,6 +514,12 @@ impl WorkspacePeers {
                     ),
                 });
             };
+            if !proving && !peer.own && st.own_only.contains(peer_id) {
+                return Err(PeerCallError::Offline {
+                    peer_id: peer_id.to_string(),
+                    detail: format!("the app connected as workspace peer '{}' has not shown that it is on the bridge's computer, where this work belongs — open Leash there with Local Workspace enabled", peer_id),
+                });
+            }
             let client = peer.client.clone();
             st.waits.insert(req_id.clone(), PendingCall { client_id: client.id, peer_id: peer_id.to_string(), tx: tx.clone() });
             client
@@ -457,6 +562,12 @@ impl WorkspacePeers {
                 Err(PeerCallError::TimedOut { peer_id: peer_id.to_string(), timeout_secs: (timeout_ms / 1000).max(1) })
             }
         }
+    }
+
+    /// Stands for this computer and is connected, but this connection has not shown it.
+    fn unproven(&self, peer_id: &str) -> bool {
+        let st = self.st.lock().unwrap_or_else(|p| p.into_inner());
+        st.own_only.contains(peer_id) && st.peers.get(peer_id).is_some_and(|p| !p.own)
     }
 
     pub fn call_peer(
@@ -1191,6 +1302,132 @@ mod tests {
         let mcp_tools = mcp_ext.fallback_tools("win-1", None);
         assert!(mcp_tools.iter().any(|t| t.get("name").as_str() == Some("db__query")));
         assert!(mcp_tools.iter().any(|t| t.get("name").as_str() == Some("db__migrate")));
+    }
+
+    /// An app under a peer id that answers what it is asked: the word in `private`, or `says` instead of it (None: nothing at all).
+    fn app_that_shows(peers: &Arc<WorkspacePeers>, client: u64, private: &str, says: Option<Result<&'static str, &'static str>>) -> (ClientRef, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (s, p, private) = (seen.clone(), Arc::downgrade(peers), private.to_string());
+        let c = Client::new(client, Box::new(move |m| {
+            if m.get("op").as_str() != Some("workspace_request") { return; }
+            let (id, kind) = (m.get("id").to_js_string(), m.get("kind").to_js_string());
+            s.lock().unwrap().push(kind.clone());
+            let q = json::parse(m.get("payload").str_or_empty()).unwrap();
+            let r = if kind == "sameComputer" {
+                match says {
+                    Some(Ok("the word")) => {
+                        let asked = q.get("id").str_or_empty().to_string();
+                        assert!(asked.len() == 32 && asked.bytes().all(|b| b.is_ascii_hexdigit()) && m.get("root").is_null() && !m.to_json().contains(&private), "only the file's name goes out");
+                        std::fs::read_to_string(std::path::Path::new(&private).join(super::super::own::FOLDER).join(asked)).map(|w| obj! { "word" => w }.to_json()).map_err(|e| e.to_string())
+                    }
+                    Some(r) => r.map(String::from).map_err(String::from),
+                    None => return,
+                }
+            } else { Ok("{}".into()) };
+            let p = p.clone();
+            crate::rt::spawn("app", move || {
+                let (ok, payload, error) = match r { Ok(v) => (true, Some(v), None), Err(e) => (false, None, Some(e)) };
+                if let Some(p) = p.upgrade() { p.on_response(client, WorkspaceResponseFrame { id, ok, payload, error }); }
+            });
+        }), Map::new());
+        (c, seen)
+    }
+    fn can_show(peer_id: &str) -> WorkspaceAnnounceFrame {
+        WorkspaceAnnounceFrame { platform: WorkspacePeerPlatform::Macos, abilities: Some(vec![WorkspaceAbility::Tools, WorkspaceAbility::SameComputer]), ..announce_frame(peer_id, "MacBook Pro", true) }
+    }
+    fn private_dir() -> String {
+        let dir = std::env::temp_dir().join(format!("leash-own-word-{}", crate::crypto::random_hex(4)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+    const RIGHT: Option<Result<&str, &str>> = Some(Ok("the word"));
+
+    #[test]
+    fn an_app_is_on_this_computer_only_with_the_word_this_user_can_read_here() {
+        let (here, elsewhere) = (private_dir(), private_dir());
+        let peers = WorkspacePeers::new(None);
+        // nowhere to put a word that only this user reads: nobody can show it, and nobody is asked
+        let (c, seen) = app_that_shows(&peers, 1, &here, RIGHT);
+        peers.announce(&c, can_show("mac-1"));
+        assert!(!peers.can_prove() && !peers.prove("mac-1") && seen.lock().unwrap().is_empty());
+        peers.keep_words_in(here.clone());
+        assert!(peers.prove("mac-1") && peers.is_own("mac-1"));
+        assert_eq!(std::fs::read_dir(format!("{}/{}", here, super::super::own::FOLDER)).unwrap().count(), 0, "the word is gone");
+        // kept by this connection, also when it has news of itself
+        peers.announce(&c, WorkspaceAnnounceFrame { roots: vec![], ..can_show("mac-1") });
+        assert!(peers.is_own("mac-1") && peers.prove("mac-1"));
+        assert_eq!(seen.lock().unwrap().len(), 1, "asked once");
+
+        // the same name and platform on another computer, wrong words, errors, silence, and an app that cannot be asked
+        let zeros = r#"{"word":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
+        for (n, (dir, says)) in [(&elsewhere, RIGHT), (&here, Some(Ok(zeros))), (&here, Some(Ok("{}"))), (&here, Some(Ok("not json"))), (&here, Some(Err("no"))), (&here, None)].into_iter().enumerate() {
+            let id = format!("other-{}", n);
+            let (c, _) = app_that_shows(&peers, 10 + n as u64, dir, says);
+            peers.announce(&c, can_show(&id));
+            assert!(!peers.prove(&id) && !peers.is_own(&id), "{}", n);
+        }
+        let (c, seen) = app_that_shows(&peers, 30, &here, RIGHT);
+        peers.announce(&c, WorkspaceAnnounceFrame { abilities: Some(vec![WorkspaceAbility::Tools]), ..can_show("old") });
+        assert!(!peers.prove("old") && seen.lock().unwrap().is_empty());
+        assert!(!peers.prove("nobody"));
+        for d in [here, elsewhere] { let _ = std::fs::remove_dir_all(d); }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_word_is_only_written_where_nobody_else_has_a_hand() {
+        use super::super::own::FOLDER;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let base = private_dir();
+        let dir = format!("{}/{}", base, FOLDER);
+        {
+            let w = Word::write(&base).unwrap();
+            let at = |p: &str| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!((at(&dir), at(&format!("{}/{}", dir, w.id))), (0o700, 0o600));
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Word::write(&base).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::create_dir(format!("{}/real", base)).unwrap();
+        symlink(format!("{}/real", base), &dir).unwrap();
+        assert!(Word::write(&base).is_err(), "not through a link");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn another_computer_under_the_same_id_gets_none_of_this_ones_work() {
+        let (here, elsewhere, state) = (private_dir(), private_dir(), private_dir());
+        let peers = WorkspacePeers::new(Some(&state));
+        peers.keep_words_in(here.clone());
+        let (c, _) = app_that_shows(&peers, 1, &here, RIGHT);
+        peers.announce(&c, can_show("mac-1"));
+        let p = peers.on_this_computer("/Users/me/Game").unwrap();
+        peers.bind_session("s-1", SessionWorkspaceRef { peer_id: p.peer_id, peer_name: None, root: "/Users/me/Game".into(), mcp_servers: None, skills: None });
+        let run = |peers: &Arc<WorkspacePeers>| peers.call_peer_typed("mac-1", WorkspaceRequestKind::Shell, Some("/Users/me/Game"), Value::object(), 5_000, None);
+        assert!(run(&peers).is_ok());
+
+        // after a restart a copy of that Mac is there first: it is asked to show itself, and nothing more
+        let peers = WorkspacePeers::new(Some(&state));
+        peers.keep_words_in(here.clone());
+        let (copy, seen) = app_that_shows(&peers, 2, &elsewhere, RIGHT);
+        peers.announce(&copy, can_show("mac-1"));
+        assert!(matches!(run(&peers), Err(PeerCallError::Offline { .. })));
+        assert_eq!(*seen.lock().unwrap(), ["sameComputer"]);
+        // the right one on a new connection shows it on its own accord
+        let (c, seen) = app_that_shows(&peers, 3, &here, RIGHT);
+        peers.announce(&c, can_show("mac-1"));
+        assert!(run(&peers).is_ok());
+        assert_eq!(*seen.lock().unwrap(), ["sameComputer", "shell"]);
+        // taken over by the copy again
+        peers.announce(&copy, can_show("mac-1"));
+        assert!(!peers.is_own("mac-1") && run(&peers).is_err());
+        // a peer the user chose by hand has nothing to show
+        let (other, seen) = app_that_shows(&peers, 4, &elsewhere, RIGHT);
+        peers.announce(&other, can_show("win-1"));
+        assert!(peers.call_peer_typed("win-1", WorkspaceRequestKind::Shell, None, Value::object(), 5_000, None).is_ok());
+        assert_eq!(*seen.lock().unwrap(), ["shell"]);
+        for d in [here, elsewhere, state] { let _ = std::fs::remove_dir_all(d); }
     }
 
     #[test]

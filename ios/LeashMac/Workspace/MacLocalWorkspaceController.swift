@@ -19,7 +19,7 @@ final class MacLocalWorkspaceController {
     private(set) var damagedConfig: (aside: String?, found: Bool) = (nil, false)
 
     /// What the bridge may ask of this version of the app.
-    static let abilities: [WorkspaceAbility] = [.tools, .backgroundCommands, .projectContext]
+    static let abilities: [WorkspaceAbility] = [.tools, .backgroundCommands, .projectContext, .sameComputer]
 
     var configPath: String { home.configPath }
 

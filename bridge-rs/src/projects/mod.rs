@@ -15,6 +15,7 @@
 //! - approve.rs: the tasks follow the coordinator's approve-all (Turbo, Bypass permissions, Full access)
 //! - worktree.rs: git worktrees on the agent's computer (bridge/remote/helper.mjs)
 //! - handoff.rs: a task to another agent (with handoff/)
+//! - own.rs: an agent in a container gets a project on this computer through the Leash app here
 //! - wakes.rs: news to the coordinator, and when a round is through
 //! - words.rs: what the agents are told
 //!
@@ -26,6 +27,7 @@ mod calls;
 mod coordinator;
 mod handoff;
 mod outputs;
+mod own;
 mod state;
 mod tasks;
 mod tools;

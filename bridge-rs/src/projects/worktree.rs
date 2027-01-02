@@ -32,6 +32,8 @@ pub fn branch_name(title: &str, id: &str) -> String {
 
 impl Projects {
     pub(super) fn git_lock(&self, peer_id: Option<&str>) -> Arc<Mutex<()>> {
+        // the app on this computer works in the same repositories as the bridge itself
+        let peer_id = peer_id.filter(|p| !self.workspace_peers.as_ref().is_some_and(|w| w.is_own(p)));
         let mut locks = self.git_locks.lock().unwrap();
         locks.entry(peer_id.map(String::from)).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
     }
@@ -79,13 +81,13 @@ impl Projects {
     pub(super) fn look_at_git(&self, pid: &str, t: &TaskRec, commit_unseen: bool) {
         let tree = t.tree.clone().zip(t.task.worktree.clone()).filter(|_| t.tree_is_active());
         if tree.is_none() && !commit_unseen { return; }
-        let (me, pid, tid, agent, cwd) = (self.clone(), pid.to_string(), t.task.id.clone(), t.task.agent.clone(), t.cwd.clone());
+        let (me, pid, tid, agent, cwd, own) = (self.clone(), pid.to_string(), t.task.id.clone(), t.task.agent.clone(), t.cwd.clone(), t.workspace.clone());
         rt::spawn("project-git", move || {
             match tree {
                 Some((tree, w)) => me.refresh_worktree(&pid, &tid, &tree, &w),
                 None => {
                     let Some(h) = me.hubs.get(&agent) else { return };
-                    let peer_id = me.lock().project(&pid).and_then(|p| p.workspace.as_ref().map(|w| w.peer_id.clone()));
+                    let peer_id = own.or_else(|| me.lock().project(&pid).and_then(|p| p.workspace.clone())).map(|w| w.peer_id);
                     let r = me.git(h, peer_id.as_deref(), Some(&cwd), &["worktree-status", &cwd]).unwrap_or_default();
                     let Some(hash) = r.get("head").as_str().filter(|x| !x.is_empty()) else { return };
                     let mut st = me.lock();

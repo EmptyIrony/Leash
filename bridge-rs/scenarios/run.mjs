@@ -26,7 +26,7 @@ async function startBridge(sc) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'leash-sc-rust-'));
   fs.mkdirSync(path.join(home, '.leash'));
   sc.setup?.(home);
-  const agents = (sc.agents ?? ['mock']).map(id => ({ id, label: id.toUpperCase(), command: process.execPath, args: [MOCK, ...(sc.mockArgs ?? [])], cwd: home, ...(sc.agentExtra ?? {}) }));
+  const agents = (sc.agents ?? ['mock']).map(id => ({ id, label: id.toUpperCase(), command: process.execPath, args: [MOCK, ...(sc.mockArgs ?? [])], cwd: home, ...(sc.agentExtra ?? {}), ...(sc.each?.(id, repo) ?? {}) }));
   fs.writeFileSync(path.join(home, '.leash/config.json'), JSON.stringify({ token: 'sekrit', port: 8787, bind: '127.0.0.1', agents, ...(sc.config ?? {}) }));
   const port = await freePort();
   const env = { ...process.env, HOME: home, USERPROFILE: home, LEASH_PORT: String(port) };
@@ -148,6 +148,7 @@ async function runOne(sc) {
 let failed = 0;
 for (const sc of scenarios) {
   if (only && sc.name !== only) continue;
+  if (sc.on && sc.on !== process.platform) { console.log('skip ' + sc.name + ' (only on ' + sc.on + ')'); continue; }
   const { steps, errors } = await runOne(sc);
   if (show) for (const s of steps) console.log(sc.name, s.name, '\n  ' + s.msgs.join('\n  '));
   console.log((errors.length ? 'FAIL ' : 'pass ') + sc.name + ' (' + steps.reduce((k, s) => k + s.msgs.length, 0) + ' messages)');

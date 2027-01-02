@@ -8,10 +8,12 @@ final class MacLocalWorkspaceExecutor: Sendable {
     private let requests = MacRequestRegistry()
     private let locks = MacPathLocks()
     private let commands: MacBackgroundCommands
+    private let sameComputer: MacSameComputer
 
-    init(home: MacLocalHome = .user, path: MacToolPath = .user) {
+    init(home: MacLocalHome = .user, path: MacToolPath = .user, sameComputer: MacSameComputer = .user) {
         self.home = home
         self.path = path
+        self.sameComputer = sameComputer
         commands = MacBackgroundCommands(folder: home.commandsPath)
     }
 
@@ -46,7 +48,8 @@ final class MacLocalWorkspaceExecutor: Sendable {
         let cancel = requests.begin(req.id)
         defer { requests.end(req.id) }
         do {
-            // before the user has chosen a folder nothing is open, also not what works without one. The other kinds need a root
+            // before the user has chosen a folder nothing is open, also not what works without one. The other kinds need a root,
+            // but for the one that only says which computer this is
             if config.permittedRoots.isEmpty, [.mcpListTools, .mcpCallTool, .readSkill].contains(req.kind) { throw MacWorkspaceRoots.nothingAllowed }
             let payload: String
             switch req.kind {
@@ -58,7 +61,7 @@ final class MacLocalWorkspaceExecutor: Sendable {
                     throw MacWorkspaceError("missing serverId or tool")
                 }
                 payload = try await mcp.callTool(serverId: serverId, tool: tool, arguments: (call["arguments"] as? [String: Any]) ?? [:], cancel: cancel)
-            case .workspaceTool, .readSkill, .browse, .readFile, .readFileChunk, .shell, .worktree, .projectContext:
+            case .workspaceTool, .readSkill, .browse, .readFile, .readFileChunk, .shell, .worktree, .projectContext, .sameComputer:
                 payload = try await MacWorkerThread.run { [self] in try answer(req, config: config, cancel: cancel) }
             }
             return WorkspaceResponseFrame(id: req.id, ok: true, payload: payload, error: nil)
@@ -102,6 +105,9 @@ final class MacLocalWorkspaceExecutor: Sendable {
             let root = try roots.validated(req.root)
             let context = MacProjectContext(roots: roots, path: path, shell: shell, cancel: cancel)
             return String(decoding: try JSONEncoder().encode(context.gather(root, Self.decoded(req.payload, what: "project context request"))), as: UTF8.self)
+        case .sameComputer:
+            let asked: WorkspaceSameComputerArgs = try Self.decoded(req.payload, what: "same computer request")
+            return String(decoding: try JSONEncoder().encode(WorkspaceSameComputerResult(word: sameComputer.word(asked.id))), as: UTF8.self)
         case .mcpListTools, .mcpCallTool:
             throw MacWorkspaceError("not a file request")
         }
