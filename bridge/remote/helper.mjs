@@ -1173,7 +1173,7 @@ async function git(cwd, args, { timeout = 20_000 } = {}) {
   }
 }
 const gitOk = (cwd, args) => git(cwd, args).then(() => true, () => false);
-const isDirty = async cwd => (await git(cwd, ['status', '--porcelain'], { timeout: WORKTREE_GIT_TIMEOUT_MS })) !== '';
+const isDirty = async cwd => (await git(cwd, ['--no-optional-locks', 'status', '--porcelain'], { timeout: WORKTREE_GIT_TIMEOUT_MS })) !== '';
 
 async function worktreeCreate(cwd, project, task, branch) {
   for (const id of [project, task]) if (!/^[\w-]+$/.test(id || '')) throw refused('bad id');
