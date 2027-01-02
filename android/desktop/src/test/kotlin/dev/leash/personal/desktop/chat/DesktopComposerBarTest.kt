@@ -43,6 +43,7 @@ import dev.leash.personal.core.protocol.QuotaPool
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.chat.DraftKind
 import java.io.File
@@ -201,7 +202,7 @@ class DesktopComposerBarTest {
             val measureAt: suspend (Int) -> BarSnapshot = { w ->
                 widthDp = w
                 repeat(4) {
-                    scene.render(frame * 16_000_000L)
+                    scene.draw(frame * 16_000_000L)
                     frame++
                     yield()
                 }
@@ -613,7 +614,7 @@ class DesktopComposerBarTest {
         var frame = 0
         suspend fun pump() {
             repeat(4) {
-                scene.render(frame * 16_000_000L)
+                scene.draw(frame * 16_000_000L)
                 frame++
                 yield()
             }

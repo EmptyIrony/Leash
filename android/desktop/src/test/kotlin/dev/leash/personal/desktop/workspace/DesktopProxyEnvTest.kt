@@ -649,12 +649,12 @@ class DesktopProxyEnvTest {
                 assertEquals("$expectedUrl|$expectedUrl", bgOut)
 
                 // Stdio MCP server path (DesktopLocalMcpProcess -> DesktopLocalProcess.configured)
-                fun mcpEnv(extraEnv: Map<String, String>): List<String> {
+                fun mcpEnv(extraEnv: Map<String, String>, http: String = "http_proxy"): List<String> {
                     val cfg = DesktopLocalMcpServerConfig(
                         id = "proxy-mcp",
                         name = "proxy-mcp",
                         command = FakeMcpServer.launcher,
-                        args = FakeMcpServer.arguments("env", "http_proxy", "https_proxy", "no_proxy", "GRADLE_OPTS"),
+                        args = FakeMcpServer.arguments("env", http, "https_proxy", "no_proxy", "GRADLE_OPTS"),
                         env = extraEnv,
                     )
                     val ans = DesktopLocalMcpProcess(cfg, 30_000, DesktopLocalJobs.Job())
@@ -669,8 +669,8 @@ class DesktopProxyEnvTest {
                 assertTrue(".corp.example" in injected[2])
                 assertTrue("-Dhttp.proxyPort=${proxy.port}" in injected[3])
 
-                // User-configured MCP env proxy wins over system proxy
-                val overridden = mcpEnv(mapOf("HTTP_PROXY" to "http://127.0.0.1:9"))
+                // User-configured MCP env proxy wins over system proxy (asked for as it was set: outside Windows case counts)
+                val overridden = mcpEnv(mapOf("HTTP_PROXY" to "http://127.0.0.1:9"), http = "HTTP_PROXY")
                 assertEquals("http://127.0.0.1:9", overridden[0])
                 assertEquals("", overridden[1])
                 assertEquals("", overridden[2])

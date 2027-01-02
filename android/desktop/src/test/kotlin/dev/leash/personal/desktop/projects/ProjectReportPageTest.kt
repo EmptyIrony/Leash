@@ -21,6 +21,7 @@ import dev.leash.personal.desktop.app.DesktopRoot
 import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalDesktopShell
 import dev.leash.personal.desktop.app.runShortcut
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.ui.DesktopTheme
 import dev.leash.personal.ui.design.LocalReduceMotion
 import java.io.ByteArrayInputStream
@@ -306,7 +307,7 @@ class ProjectReportPageTest {
         lateinit var picture: (dev.leash.personal.core.protocol.ProjectReport) -> ByteArray
 
         suspend fun frames(n: Int = 30) = repeat(n) {
-            scene.render(t)
+            scene.draw(t)
             t += 16_000_000L
             delay(1)
         }

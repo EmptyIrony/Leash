@@ -15,6 +15,7 @@ import dev.leash.personal.desktop.app.DesktopShell
 import dev.leash.personal.desktop.app.LocalTitleBar
 import dev.leash.personal.desktop.app.TitleBar
 import dev.leash.personal.desktop.desktopModel
+import dev.leash.personal.desktop.draw
 import dev.leash.personal.desktop.ui.DesktopTheme
 import java.io.File
 import java.util.Locale
@@ -101,7 +102,7 @@ private fun renderPng(dark: Boolean, spec: ScreenSpec, content: @Composable () -
     try {
         var t = 0L
         suspend fun frames(n: Int) = repeat(n) {
-            scene.render(t)
+            scene.draw(t)
             t += FRAME_NANOS
             yield()   // the effects that frame dispatched
         }

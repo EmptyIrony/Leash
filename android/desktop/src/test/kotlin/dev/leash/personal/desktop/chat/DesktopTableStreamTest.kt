@@ -39,7 +39,6 @@ import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.yield
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
-import org.jetbrains.skia.Image
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -182,16 +181,17 @@ class DesktopTableStreamTest {
         var t = 0L
         var turned = 0
         suspend fun frame(shown: Int, record: Boolean = true) {
-            val image: Image = scene.render(t)
-            t += 16_666_667L
-            yield()
-            if (!record) return
-            val bmp = Bitmap.makeFromImage(image)
-            val row = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index == items.lastIndex }
-            // the picture was drawn before the effects of this frame ran: read the table against what it shows
-            if (row != null) frames += Frame(shown, row.size, row.offset, if (density == 1f) readTable(bmp, 0) else null, !listState.canScrollForward, turned)
-            if (pictures && frames.size % 40 == 0) {
-                File(out, "$name-${frames.size.toString().padStart(4, '0')}.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+            scene.render(t).use { image ->
+                t += 16_666_667L
+                yield()
+                if (!record) return
+                val row = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index == items.lastIndex }
+                // the picture was drawn before the effects of this frame ran: read the table against what it shows
+                val table = if (row != null && density == 1f) Bitmap.makeFromImage(image).use { readTable(it, 0) } else null
+                if (row != null) frames += Frame(shown, row.size, row.offset, table, !listState.canScrollForward, turned)
+                if (pictures && frames.size % 40 == 0) {
+                    File(out, "$name-${frames.size.toString().padStart(4, '0')}.png").writeBytes(image.encodeToData(EncodedImageFormat.PNG)!!.bytes)
+                }
             }
         }
         try {
